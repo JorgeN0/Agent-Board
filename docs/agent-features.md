@@ -19,23 +19,25 @@ Every new command gets the narrowest possible entry in `ALLOWED`. All functions 
 - `checkpoint(folder)` -> `{ id }`: saves the files as they are now, tracked and untracked but not ignored, as a commit object that no branch has, kept by a ref under `refs/agent-board/<name of the folder>/`. Uses a copy of the index; changes nothing the agent can see. `{ skipped: reason }` if the new files are together over 200 MB. Keeps the last 50 of a folder.
 - `restore(folder, id)` -> `{ saved, files }`: first makes a checkpoint of the present state (`saved`), then makes the files equal to checkpoint `id`, including removing files that did not exist then. Never touches ignored files, the index, HEAD or any branch.
 - `health(task)` -> `{ uncommitted, ahead, behind }`: compared with the task's base branch.
-- `mergeCheck(main, task)` -> `{ ok: true, base, commits, files }` or `{ ok: false, reason, code }`. Codes: `uncommitted`, `mainDirty`, `mainElsewhere` (main folder is not on the base branch), `conflict` (found with `merge-tree`, without touching anything), `nothing`, `busy` (a merge, rebase or similar is under way).
-- `merge(main, task)`: checks again, then a merge commit in the main folder (`--no-ff`, with a plain message). If it fails half-way it aborts and the main folder is as before.
-- `removalCheck(main, task)` -> `{ ok: true, ignored: [paths, folders collapsed] }` or `{ ok: false, reason, code }`. Codes: `uncommitted`, `unmerged`, `main` (it is the main folder).
-- `removeTask(main, task)`: checks again, then `worktree remove` and `branch -d`, without force, then the task's checkpoint refs.
-- `compareFiles(taskA, taskB)` -> paths that either task changed and whose content differs between the two folders.
+- `changesSince(folder, id)` -> `{ commit: id, files }`, in the same form as `listChanges`: what changed since that checkpoint.
+- `listFiles(folder)` -> paths of all files that Git does not ignore, for `@` completion.
+- `mergeCheck(main, task)` -> `{ ok: true, base, commit, commits, files }` (`commits` and `files` are numbers, `commit` is the task's last one) or `{ ok: false, reason, code }`. Codes: `uncommitted`, `mainDirty`, `mainElsewhere` (main folder is not on the base branch), `conflict` (found with `merge-tree`, without touching anything), `nothing`, `busy` (a merge, rebase or similar is under way).
+- `merge(main, task, commit)`: checks again, refuses if the task's last commit is no longer `commit`, then a merge commit in the main folder (`--no-ff`, with a plain message). If it fails half-way it aborts and the main folder is as before.
+- `removalCheck(main, task)` -> `{ ok: true, base, commit, ignored: [paths, folders collapsed] }` or `{ ok: false, reason, code }`. Codes: `uncommitted`, `unmerged`, `mainElsewhere`, `busy`, `main` (it is the main folder).
+- `removeTask(main, task, { commit, ignored })`, with what the user was shown: checks again, refuses if either is different now, then `worktree remove` and `branch -d`, without force, then the task's checkpoint refs.
+- `compareFiles(main, taskA, taskB)` -> `[{ path, inA, inB }]`: files that either task changed and that differ between the two folders. `inA` and `inB` say where the file exists.
 
 ## Sessions
 
-`start...Session({ ..., options, fork, onEvent })` returns `{ send(text, images), answer(id, choice, more), stop(), compact(), refresh(), dispose(now) }`.
+`start...Session({ ..., options, fork, onEvent })` returns `{ send(text, images), answer(id, choice, more), setOptions(options), stop(), compact(), refresh(), dispose(now) }`.
 
-- `options` = `{ model, effort, mode }`. `null` or missing means the program's own default. They are fixed for the life of a session; to change them the host ends the idle program and resumes with other options.
-- `mode`: `ask` (default), `plan`, `edits`, `auto`. Claude: `--permission-mode manual | plan | acceptEdits | auto`. Codex: `ask` = the user's own Codex settings, `plan` = read-only sandbox and a first line in the message that asks for a plan only, `auto` = Codex's own automatic reviewer if the schema has it without the experimental capability, `edits` not offered (its default already edits inside the folder). A review ignores `mode` and stays read-only.
+- `options` = `{ model, effort, mode }`. `null` or missing means the program's own default. `setOptions(options)` returns `true` if the change is in use now or from the next turn, `false` if the program must be started again for it; the host then ends the program when it is idle and resumes. Claude changes model and mode at once with the control requests `set_model` (`{model}`) and `set_permission_mode` (`{mode}`: `default`, `plan`, `acceptEdits`, `auto`); effort needs a restart. Codex takes everything with the next `turn/start`; such values stay for later turns, so going back to `ask` must send the original values that `thread/start` or `thread/resume` reported.
+- `mode`: `ask` (default), `plan`, `edits`, `auto`. Claude: `--permission-mode manual | plan | acceptEdits | auto`. Codex: `ask` = the user's own Codex settings, `plan` = read-only sandbox and a first line in the message that asks for a plan only, `auto` = Codex's own automatic reviewer (`approvalPolicy: 'on-request'`, `approvalsReviewer: 'auto_review'`, sandbox unchanged), `edits` not offered (its default already edits inside the folder). A review ignores `mode` and stays read-only.
 - `images` = `[{ path, mime }]`, at most 5. Claude: base64 image blocks. Codex: `localImage`.
 - `send` while a turn runs hands the text to the running turn (Claude: just written; Codex: `turn/steer`, or the next turn if that fails). The queue lives in the host.
 - `fork: true` with `resume`: continues in a new conversation that begins with the old one's history.
 - `compact()`: Claude `/compact` as a message, Codex `thread/compact/start`.
-- `refresh()`: asks for `limits` and context again. Never sends a message to a model.
+- `refresh()`: asks for `limits` and context again. Never sends a message to a model. Claude: control requests `get_usage` (`rate_limits.five_hour` and `.seven_day`, each `{utilization, resets_at}` or `null`; `subscription_type`) and `get_context_usage` (`totalTokens`, `maxTokens`, `percentage`). Codex: `account/rateLimits/read` and its update notification.
 
 New events:
 
@@ -61,7 +63,8 @@ New events:
 - History: every conversation is a file of its own. `listLogs(storage, where)` -> `[{id, title, at, messages}]`, newest first. `startOver` keeps the old one. The user can open an old one, and fork.
 - Exports of `lib/chat.js`: `setUp(context, { onAction, onChange, onLimits })`, `getChat`, `findChat`, `workingChat`, `waiting`, `showChat(task, agent, isReview)`, `startChat(task, agent, isReview, { text, prompt, options, images })`, `showStart()` (the page without a chat), `openSideBySide([{task, agent, isReview}])` (at most 4, in a grid), `insert(text)` (into the chat shown last), `endTask(folder)` (ends its programs and closes its tabs), `closeAll`.
 - A chat has `status()` (`needs you`, `working`, `idle`), `summary()` -> `{ unread, failed, lastText, at }`, `markRead()`, `markUnread()`. It becomes unread when a turn ends while no page shows it, and read when it is shown.
-- `onAction(name, task, data)` names: `reviewChanges`, `handOver`, `finish`, `newTask` with `data = { text, agent, options, images }`, where `agent` is `claude`, `astra` or `both`.
+- Exports for the limits: `limits()` -> `{claude, astra}` (each `{windows, note, at}` or `null`, kept in global state) and `refreshLimits()`, which asks running programs, and starts a short one without a message for an agent that has none. Only call it when the user asks for it.
+- `onAction(name, task, data)` names: `reviewChanges`, `changesSince` with `data = { id }` (a checkpoint), `handOver`, `finish`, `newTask` with `data = { text, agent, options, images }`, where `agent` is `claude`, `astra` or `both`.
 - The page can ask the host for: undo (confirmation, then `git.restore`; refused while an agent works; the agent is told with the next message), changes since a message, copy to the other agent's chat, history, export as Markdown.
 
 ## The page
