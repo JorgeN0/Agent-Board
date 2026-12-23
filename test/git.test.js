@@ -128,8 +128,11 @@ test('counts committed, uncommitted, staged, untracked and deleted files', async
     'new and committed.txt': 'A',
     'stage me.txt': 'M',
   });
-  assert.equal(await lib.readOriginal(task.folder, commit, 'commit me.txt'), '1\n');
-  assert.equal(await lib.readOriginal(task.folder, commit, 'delete me.txt'), '1\n');
+  for (const file of ['commit me.txt', 'delete me.txt']) {
+    assert.equal(String(await lib.readOriginal(task.folder, { commit, file })), '1\n');
+    assert.equal(await lib.originalSize(task.folder, { commit, file }), 2);
+  }
+  await assert.rejects(lib.readOriginal(task.folder, { commit: '--output=x', file: 'a' }), /Not a commit id/);
 });
 
 test('a renamed file counts as one deleted and one added', async (t) => {
@@ -207,6 +210,61 @@ test('refuses places that only look free, before creating anything', async (t) =
   assert.equal(run(main, 'branch', '--list', 'claude/*', 'astra/*'), '');
 });
 
+test('refuses a submodule and a project whose Git data is elsewhere', async (t) => {
+  const { root, main } = makeRepo(t);
+  const parent = path.join(root, 'parent');
+  run(root, 'init', '-q', '-b', 'main', parent);
+  run(parent, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', main, 'sub');
+  run(root, 'clone', '-q', '--separate-git-dir', path.join(root, 'data.git'), main, path.join(root, 'split'));
+  for (const folder of [path.join(parent, 'sub'), path.join(root, 'split')]) {
+    await assert.rejects(lib.createTask(await mainOf(folder), 'claude', 'x'), /is a submodule, or keeps its Git data/);
+    assert.equal(run(folder, 'branch', '--list', 'claude/*'), '');
+  }
+});
+
+test('explains names that are too long and folders that cannot be written to', async (t) => {
+  const { root, main } = makeRepo(t);
+  const long = path.join(root, 'p'.repeat(230));
+  fs.renameSync(main, long);
+  await assert.rejects(lib.createTask(await mainOf(long), 'claude', 'a'.repeat(50)), /name that is too long/);
+  if (process.getuid() === 0) return; // Nothing is read-only for root.
+  fs.chmodSync(root, 0o555);
+  try {
+    await assert.rejects(lib.createTask(await mainOf(long), 'claude', 'x'), /not allowed to create folders/);
+  } finally {
+    fs.chmodSync(root, 0o755);
+  }
+  assert.equal(run(long, 'branch', '--list', 'claude/*'), '');
+});
+
+test('two windows using the same name at once: one task, and no talk of leftovers', async (t) => {
+  const { main } = makeRepo(t);
+  const project = await mainOf(main);
+  const results = await Promise.allSettled([1, 2, 3].map(() => lib.createTask(project, 'claude', 'same')));
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  for (const { reason } of results.filter((r) => r.status === 'rejected')) {
+    assert.doesNotMatch(reason.message, /partly created/);
+  }
+  assert.equal((await lib.listTasks(main)).tasks.length, 1);
+});
+
+test('counts submodules and unreadable names, and marks them as having no diff', async (t) => {
+  const { root, main } = makeRepo(t);
+  const other = path.join(root, 'other');
+  run(root, 'clone', '-q', main, other);
+  run(main, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', other, 'sub');
+  commitAll(main, 'submodule');
+  const task = await lib.createTask(await mainOf(main), 'claude', 'x');
+  run(task.folder, 'update-index', '--cacheinfo', `160000,${'1'.repeat(40)},sub`);
+  if (process.platform === 'linux') {
+    fs.writeFileSync(Buffer.concat([Buffer.from(`${task.folder}/bad-`), Buffer.from([0xff])]), 'x');
+  }
+  write(task.folder, 'good.txt', 'x');
+  const { files } = await lib.listChanges(task, await mainOf(main));
+  assert.deepEqual(files.filter((f) => !f.noDiff), [{ path: 'good.txt', status: 'A' }]);
+  assert.equal(files.filter((f) => f.noDiff).length, process.platform === 'linux' ? 2 : 1);
+});
+
 test('says what is left behind when creating a task fails half-way', async (t) => {
   const { main } = makeRepo(t);
   const hook = path.join(main, '.git/hooks/post-checkout');
@@ -227,7 +285,7 @@ test('refuses every Git command that could push, merge, delete or undo work', as
     ['branch', '-D', 'x'], ['worktree', 'remove', 'x'], ['worktree', 'prune'], ['stash'], ['commit'],
     ['-c', 'alias.show=!true', 'show'], ['credential', 'fill'], ['config', '--global', 'x.y', 'z'],
     ['config', '--local', '--unset', 'x.y'], ['config', '--local', 'core.hooksPath', 'x'],
-    ['diff', '--name-status', '--output=a.txt', 'HEAD'], ['show', '--no-ext-diff', '--outp=a.txt', 'HEAD'],
+    ['diff', '--raw', '--output=a.txt', 'HEAD'], ['show', '--no-ext-diff', '--outp=a.txt', 'HEAD'],
     ['worktree', 'add', '-f', '-B', 'main', '../x'], ['worktree', 'add', '--no-track', '-b', 'x', '-f', '--', '../x'],
   ]) {
     await assert.rejects(lib.git(main, args), /does not run/, args.join(' '));

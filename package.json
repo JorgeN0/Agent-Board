@@ -13,6 +13,9 @@
     "Other"
   ],
   "main": "./extension.js",
+  "activationEvents": [
+    "onFileSystem:agent-board-original"
+  ],
   "extensionKind": [
     "workspace"
   ],

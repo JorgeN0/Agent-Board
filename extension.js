@@ -11,10 +11,17 @@ const tabs = require('./lib/tabs');
 const { AGENTS, shortName } = agentsLib;
 const VIEW = 'agentBoard.tasks';
 const ORIGINAL_SCHEME = 'agent-board-original';
+// VS Code loads every file of a diff at once. Thousands of them take gigabytes of memory.
+const MAX_DIFFS = 300;
 
 function activate(context) {
   const changed = new vscode.EventEmitter();
-  const refresh = () => changed.fire();
+  // One action often causes several refreshes (the command ends, a tab opens). They become one.
+  let timer;
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => changed.fire(), 100);
+  };
   const view = vscode.window.createTreeView(VIEW, {
     treeDataProvider: {
       onDidChangeTreeData: changed.event,
@@ -50,9 +57,8 @@ function activate(context) {
   context.subscriptions.push(
     changed,
     view,
-    vscode.workspace.registerTextDocumentContentProvider(ORIGINAL_SCHEME, {
-      provideTextDocumentContent: readOriginalAt,
-    }),
+    { dispose: () => clearTimeout(timer) },
+    vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
     command('newTask', newTask),
     command('refresh', () => {}),
     command('openAgent', (row) => row && openAgent(row)),
@@ -183,7 +189,10 @@ async function reviewChanges(row) {
   const { task, main } = await reload(row);
   const changes = await changesOf(task, main);
   if (!changes) return;
-  const resources = changes.files.map(({ path: file, status }) => {
+  const files = changes.files.filter((file) => !file.noDiff);
+  explainMissingDiffs(changes.files, files);
+  if (!files.length) return;
+  const resources = files.slice(0, MAX_DIFFS).map(({ path: file, status }) => {
     const modified = vscode.Uri.file(path.join(task.folder, file));
     const original = originalUri(task.folder, changes.commit, file);
     return [modified, status === 'A' ? undefined : original, status === 'D' ? undefined : modified];
@@ -262,13 +271,47 @@ async function changesOf(task, main) {
   return null;
 }
 
+function explainMissingDiffs(all, diffs) {
+  const skipped = all.filter((file) => file.noDiff).map((file) => file.path);
+  if (skipped.length) {
+    const names = skipped.slice(0, 5).join(', ') + (skipped.length > 5 ? ` and ${skipped.length - 5} more` : '');
+    vscode.window.showWarningMessage(
+      `Changed, but not shown: ${names}. Submodules, and files whose names are not valid UTF-8, cannot be opened as a diff.`,
+    );
+  }
+  if (diffs.length > MAX_DIFFS) {
+    vscode.window.showWarningMessage(
+      `Showing the first ${MAX_DIFFS} of ${diffs.length} changed files, because opening all of them could freeze VS Code. If most are new files made by a tool, add their folder to .gitignore.`,
+    );
+  }
+}
+
 // The left side of a diff is not a file on disk. Its address says what to read from Git.
 const originalUri = (folder, commit, file) =>
   vscode.Uri.from({ scheme: ORIGINAL_SCHEME, path: `/${file}`, query: JSON.stringify({ folder, commit, file }) });
 
-function readOriginalAt(uri) {
-  const { folder, commit, file } = JSON.parse(uri.query);
-  return gitLib.readOriginal(folder, commit, file);
-}
+const readAddress = (uri) => {
+  const { folder, ...original } = JSON.parse(uri.query);
+  return [folder, original];
+};
+
+const refuse = () => {
+  throw new Error('Agent Board only reads original files.');
+};
+
+// Hands out bytes, not text, so VS Code decodes both sides of a diff in the same way.
+const originals = {
+  onDidChangeFile: () => ({ dispose() {} }), // What is in a commit never changes.
+  watch: () => ({ dispose() {} }),
+  readFile: (uri) => gitLib.readOriginal(...readAddress(uri)),
+  stat: async (uri) =>
+    ({ type: vscode.FileType.File, ctime: 0, mtime: 0, size: await gitLib.originalSize(...readAddress(uri)) }),
+  // VS Code does not accept a file system without these.
+  readDirectory: refuse,
+  createDirectory: refuse,
+  writeFile: refuse,
+  delete: refuse,
+  rename: refuse,
+};
 
 module.exports = { activate, deactivate() {} };

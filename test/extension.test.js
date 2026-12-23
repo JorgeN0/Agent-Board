@@ -43,6 +43,7 @@ function start(folder, { settings = {}, tabGroups = [] } = {}) {
   vscode = {
     Uri,
     ViewColumn: { Active: -1, One: 1, Two: 2 },
+    FileType: { File: 1 },
     ThemeIcon: class { constructor(id) { this.id = id; } },
     TreeItem: class { constructor(label) { this.label = label; } },
     EventEmitter: class { event = listen; fire() { board.refreshes += 1; } dispose() {} },
@@ -71,7 +72,13 @@ function start(folder, { settings = {}, tabGroups = [] } = {}) {
     workspace: {
       workspaceFolders: folder ? [{ uri: Uri.file(folder) }] : undefined,
       getConfiguration: () => ({ get: (key) => settings[key] }),
-      registerTextDocumentContentProvider: (scheme, provider) => { board.originals = provider; return listen(); },
+      registerFileSystemProvider: (scheme, provider) => {
+        for (const name of ['stat', 'readFile', 'readDirectory', 'createDirectory', 'writeFile', 'delete', 'rename']) {
+          assert.equal(typeof provider[name], 'function', `VS Code needs ${name}`);
+        }
+        board.originals = provider;
+        return listen();
+      },
       onDidChangeWorkspaceFolders: listen,
     },
     commands: {
@@ -226,10 +233,25 @@ test('Review Changes opens one diff per file, with the right sides', async (t) =
   const [title, resources] = board.diffs[0];
   assert.equal(title, 'Changes: x');
   const sides = resources.map(([uri, original, modified]) => [path.basename(uri.path), Boolean(original), Boolean(modified)]);
-  assert.deepEqual(sides, [['added.txt', false, true], ['edit #1?.txt', true, true], ['gone.txt', true, false]]);
-  assert.equal(await board.originals.provideTextDocumentContent(resources[1][1]), 'old\n');
-  assert.equal(await board.originals.provideTextDocumentContent(resources[2][1]), 'was here\n');
+  assert.deepEqual(sides, [['edit #1?.txt', true, true], ['gone.txt', true, false], ['added.txt', false, true]]);
+  assert.equal(String(await board.originals.readFile(resources[0][1])), 'old\n');
+  assert.equal(String(await board.originals.readFile(resources[1][1])), 'was here\n');
+  assert.equal((await board.originals.stat(resources[1][1])).size, 9);
   assert.equal((await board.items())[0].description, 'Claude · 3 files changed · tab open');
+});
+
+test('Review Changes opens at most 300 files, your own edits first, and says so', async (t) => {
+  const { main } = makeRepo(t, { 'z-edited.txt': 'old\n' });
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const [row] = await board.rows();
+  write(row.task.folder, 'z-edited.txt', 'new\n');
+  for (let i = 0; i < 400; i += 1) write(row.task.folder, `generated/${i}.txt`, 'x');
+  await board.run('reviewChanges', row);
+  const [, resources] = board.diffs[0];
+  assert.equal(resources.length, 300);
+  assert.equal(path.basename(resources[0][0].path), 'z-edited.txt');
+  assert.match(board.infos[0], /first 300 of 401 changed files.*\.gitignore/);
 });
 
 test('Hand Over opens the other agent read-only, in the same folder, beside the first', async (t) => {
@@ -301,15 +323,21 @@ test('an agent never reviews its own work, even when the branch name points to t
   assert.equal(board.terminals[1].name, 'Astra review: project-x');
 });
 
-test('closing a tab updates the list, also when the user renamed it; other terminals do not', async (t) => {
+const settled = () => new Promise((resolve) => { setTimeout(resolve, 150); }); // Refreshes wait 100 ms.
+
+test('closing a tab updates the list once, also when the user renamed it; other terminals do not', async (t) => {
   const { main } = makeRepo(t);
   const board = start(main);
   await board.run('newTask', undefined, 'x', 'Claude', '');
   const terminal = Object.assign(board.terminals.pop(), { name: 'renamed', exitStatus: { code: 0 } });
+  await settled();
   const before = board.refreshes;
   board.closed({ name: 'zsh', exitStatus: { code: 0 } });
+  await settled();
   assert.equal(board.refreshes, before);
   board.closed(terminal);
+  board.closed(terminal);
+  await settled();
   assert.equal(board.refreshes, before + 1);
 });
 

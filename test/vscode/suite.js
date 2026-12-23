@@ -17,6 +17,7 @@ const STEPS = [
   'Review Changes opens the diff with the original text',
   'Hand Over opens a read-only review beside the first tab',
   'Open Agent does not start a second tab',
+  'Review Changes stays quick with 20,000 new files',
 ];
 
 /** Waits up to 10 seconds for `check` to return something truthy. */
@@ -38,6 +39,7 @@ async function run() {
   const before = new Set(vscode.window.terminals);
 
   let answers = [];
+  let notices = [];
   let errors = [];
   const answer = (question) => {
     if (!answers.length) errors.push(`unexpected question: ${question}`);
@@ -49,7 +51,7 @@ async function run() {
       const label = answer(options.title);
       return (await items).find((item) => item.label === label);
     },
-    showWarningMessage: async (message) => answer(message),
+    showWarningMessage: async (message, options) => (options?.modal ? answer(message) : void notices.push(message)),
     showErrorMessage: async (message) => { errors.push(message); },
   };
   const notStubbed = Object.entries(stubs).filter(([name, stub]) => {
@@ -62,6 +64,7 @@ async function run() {
     assert.deepEqual(notStubbed, [], 'cannot replace these vscode.window functions');
     answers = replies;
     errors = [];
+    notices = [];
     await vscode.commands.executeCommand(`agentBoard.${name}`, row);
     assert.deepEqual(errors, []);
     assert.deepEqual(answers, [], 'not every answer was asked for');
@@ -134,6 +137,7 @@ async function run() {
       const { folder } = row.task;
       fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n');
       fs.rmSync(path.join(folder, 'gone.txt'));
+      fs.writeFileSync(path.join(folder, 'utf16.txt'), Buffer.from('\ufefftea\n', 'utf16le'));
       fs.writeFileSync(path.join(folder, 'new file.txt'), 'new\n');
 
       let resources;
@@ -142,7 +146,7 @@ async function run() {
         if (id === 'vscode.changes') resources = args[1];
         return real(id, ...args);
       };
-      try { vscode.commands.executeCommand = spy; } catch { /* the URI is built below instead */ }
+      try { vscode.commands.executeCommand = spy; } catch { /* noticed below: resources stays empty */ }
       const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs)
         .filter((tab) => tab.label.includes('Changes: one')).length;
       const had = tabs();
@@ -153,17 +157,11 @@ async function run() {
       }
       await until(() => tabs() > had, 'a "Changes: one" tab');
 
-      let original = resources?.find(([uri]) => path.basename(uri.fsPath) === 'a.txt')?.[1];
-      if (!original) {
-        const { main } = await gitLib.listTasks(project);
-        const { commit } = await gitLib.listChanges(row.task, main);
-        original = vscode.Uri.from({
-          scheme: 'agent-board-original',
-          path: '/a.txt',
-          query: JSON.stringify({ folder, commit, file: 'a.txt' }),
-        });
+      assert.ok(resources, 'could not see what was passed to vscode.changes');
+      for (const [file, text] of [['a.txt', 'one\n'], ['utf16.txt', 'café\n']]) {
+        const [, original] = resources.find(([uri]) => path.basename(uri.fsPath) === file);
+        assert.equal((await vscode.workspace.openTextDocument(original)).getText(), text);
       }
-      assert.equal((await vscode.workspace.openTextDocument(original)).getText(), 'one\n');
     },
     async () => {
       const row = await rowFor('one');
@@ -179,6 +177,17 @@ async function run() {
       await command('openAgent', row);
       assert.equal(vscode.window.terminals.length, count);
     },
+    async () => {
+      const row = await rowFor('two');
+      const generated = path.join(row.task.folder, 'generated');
+      fs.mkdirSync(generated);
+      for (let i = 0; i < 20_000; i += 1) fs.writeFileSync(path.join(generated, `${i}.txt`), 'x\n');
+      const start = Date.now();
+      await command('reviewChanges', row);
+      const seconds = (Date.now() - start) / 1000;
+      assert.match(notices.join(), /first 300 of 20000 changed files/);
+      assert.ok(seconds < 10, `took ${seconds} seconds`);
+    },
   ];
 
   const results = [];
@@ -193,6 +202,7 @@ async function run() {
       }
       // Written after every step, so a run that is stopped for taking too long still says how far it got.
       fs.writeFileSync(report, JSON.stringify(results, null, 2));
+      if (!results[0].ok) break; // Nothing else can work if the extension did not start.
     }
   } finally {
     for (const t of vscode.window.terminals) if (!before.has(t)) t.dispose();

@@ -49,6 +49,8 @@ Good to know:
 - Tabs are matched to tasks by folder, so a task keeps its tab even if the agent switches branch. If you rename a tab yourself, Agent Board loses track of it after a window reload. Two worktrees you made by hand with the same folder name can also be mixed up after a reload.
 - During a rebase a task disappears from the list, because it is not on a branch. It comes back when the rebase is finished.
 - If several folders are open in one window, only the first is used.
+- **Review Changes** opens at most 300 files, your edits first, because thousands of diffs can freeze VS Code. If you hit this, a generated folder is probably missing from `.gitignore`.
+- Submodules are counted as changes but not shown as diffs. You cannot create tasks inside a submodule.
 
 ### Turn off terminal revival
 

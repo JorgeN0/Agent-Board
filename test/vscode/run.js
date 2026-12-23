@@ -13,7 +13,9 @@ const LIMIT = 60_000;
 const repo = path.resolve(__dirname, '../..');
 
 const cleanups = [];
-const { root, main } = makeRepo({ after: (fn) => cleanups.push(fn) }, { 'a.txt': 'one\n', 'gone.txt': 'bye\n' });
+const { root, main } = makeRepo({ after: (fn) => cleanups.push(fn) }, {
+  'a.txt': 'one\n', 'gone.txt': 'bye\n', 'utf16.txt': Buffer.from('\ufeffcafé\n', 'utf16le'),
+});
 
 function setUp() {
   const out = path.join(root, 'out');
