@@ -71,3 +71,14 @@ test('a disk that cannot be written to is no reason to refuse work', (t) => {
     release();
   }
 });
+
+test('the folder stays taken until the last holder in this window has given it back', (t) => {
+  const { storage, about } = place(t);
+  const first = folderLock.take(storage, about);
+  const second = folderLock.take(storage, about);
+  first();
+  first(); // Twice counts once.
+  assert.equal(fs.readdirSync(storage).length, 1);
+  second();
+  assert.deepEqual(fs.readdirSync(storage), []);
+});

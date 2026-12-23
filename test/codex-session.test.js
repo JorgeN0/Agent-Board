@@ -12,13 +12,14 @@ const FAKE = path.join(__dirname, 'fakes', 'codex.js');
 function start(t, { env = {}, ...options } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-codex-'));
   const out = path.join(folder, 'out');
+  const log = path.join(folder, 'received.log');
   fs.mkdirSync(out);
   const events = [];
   let check = () => {};
   const session = startCodexSession({
     program: FAKE,
     args: ['app-server'],
-    env: { AGENT_BOARD_TEST_OUT: out, ...env },
+    env: { AGENT_BOARD_TEST_OUT: out, FAKE_CODEX_LOG: log, ...env },
     cwd: folder,
     model: 'some-model',
     onEvent: (event) => {
@@ -27,8 +28,8 @@ function start(t, { env = {}, ...options } = {}) {
     },
     ...options,
   });
-  t.after(() => {
-    session.dispose();
+  t.after(async () => {
+    await session.dispose(true);
     // Nothing about the account may ever reach the page.
     assert.doesNotMatch(JSON.stringify(events), /example\.invalid|planType|apiKey|plus/);
     fs.rmSync(folder, { recursive: true, force: true });
@@ -40,7 +41,9 @@ function start(t, { env = {}, ...options } = {}) {
     check();
   });
   const records = () => fs.readdirSync(out).map((name) => JSON.parse(fs.readFileSync(path.join(out, name), 'utf8')));
-  return { session, events, of, next, records, folder };
+  const received = (method) => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse)
+    .filter((message) => message.method === method).map((message) => message.params);
+  return { session, events, of, next, records, received, folder };
 }
 
 const idle = async (chat, turns = 1) => {
@@ -60,7 +63,8 @@ test('answers with reasoning, a plan, Markdown and usage, each text once', async
   assert.equal(chat.of('thinking').at(-1).text, 'Thinking');
   assert.deepEqual(chat.of('plan')[0].steps, [{ text: 'Look', status: 'done' }, { text: 'Answer', status: 'active' }]);
   assert.deepEqual(chat.of('usage')[0], { type: 'usage', used: 120, size: 1000 });
-  assert.deepEqual(chat.of('session'), [{ type: 'session', id: 'thread-1', model: 'some-model' }]);
+  const reported = { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: own.sandboxPolicy };
+  assert.deepEqual(chat.of('session'), [{ type: 'session', id: 'thread-1', model: 'some-model', own: reported }]);
   assert.deepEqual(chat.of('turn'), [{ type: 'turn', status: 'done' }]);
   assert.deepEqual(chat.of('busy').map((event) => event.busy), [true, false]);
 });
@@ -95,17 +99,31 @@ for (const [resume, message] of [[undefined, /could not start a conversation: no
   });
 }
 
-test('messages sent while busy wait for the turn to end', async (t) => {
+test('a message sent while busy is handed to the running turn', async (t) => {
   const chat = start(t);
-  chat.session.send('run');
+  chat.session.send('hold');
   chat.session.send('hello');
-  const ask = await chat.next('ask');
-  assert.equal(chat.of('plan').length, 0);
-  chat.session.answer(ask.id, 'allow');
-  assert.equal((await idle(chat, 2)).at(-1), '**Hello** from Codex.');
+  assert.deepEqual(await idle(chat), ['steered: hello']);
   await chat.next('busy', 2);
+  assert.equal(chat.received('turn/start').length, 1);
+  assert.equal(chat.received('turn/steer')[0].expectedTurnId, 'turn-1');
   assert.deepEqual(chat.of('busy').map((event) => event.busy), [true, false]);
 });
+
+for (const [first, turns] of [['closing', 'the turn just ended'], ['run', 'the turn cannot take it']]) {
+  test(`a message is not lost or sent twice when ${turns}`, async (t) => {
+    const chat = start(t);
+    chat.session.send(first);
+    chat.session.send('one');
+    chat.session.send('two');
+    if (first === 'run') chat.session.answer((await chat.next('ask')).id, 'allow');
+    await chat.next('turn', 3);
+    await chat.next('busy', 2);
+    const texts = chat.received('turn/start').map((params) => params.input[0].text);
+    assert.deepEqual(texts, [first, 'one', 'two']);
+    assert.deepEqual(chat.of('busy').map((event) => event.busy), [true, false]);
+  });
+}
 
 for (const [choice, decision, status] of [['allow', 'accept', 'done'], ['allowSession', 'acceptForSession', 'done'], ['deny', 'decline', 'declined']]) {
   test(`command: ${choice}, answered once`, async (t) => {
@@ -281,3 +299,206 @@ for (const resume of [undefined, 'earlier']) {
     assert.deepEqual(chat.of('turn'), []);
   });
 }
+
+const turnSettings = (chat) => chat.received('turn/start').map(({ threadId, input, ...settings }) => settings);
+/** Sends a message and waits for its turn to end. */
+async function say(chat, text) {
+  const turns = chat.of('turn').length;
+  chat.session.send(text);
+  await chat.next('turn', turns + 1);
+}
+const own = {
+  approvalPolicy: 'on-request', approvalsReviewer: 'user',
+  sandboxPolicy: { type: 'workspaceWrite', networkAccess: false, writableRoots: [] },
+};
+
+test('tells what Codex offers and what is in use', async (t) => {
+  const chat = start(t);
+  assert.deepEqual(await chat.next('about'), {
+    type: 'about',
+    models: [{ id: 'fake-astra', label: 'Fake Astra', detail: 'The usual one', efforts: ['low', 'high'], defaultEffort: 'low', images: true }],
+    commands: [{ name: '$tidy', detail: 'Tidy up', hint: '' }],
+    modes: chat.of('about')[0].modes,
+  });
+  assert.deepEqual(chat.of('about')[0].modes.map((m) => m.id), ['ask', 'plan', 'auto']);
+  assert.deepEqual(chat.of('options'), [{ type: 'options', model: 'some-model', effort: 'low', mode: 'ask' }]);
+});
+
+test('a change holds for later turns, and going back sends the original values', async (t) => {
+  const chat = start(t);
+  await say(chat, 'hi');
+  assert.equal(chat.session.setOptions({ mode: 'plan', effort: 'high', model: 'fake-astra' }), true);
+  await say(chat, 'hi');
+  assert.equal(chat.session.setOptions({ mode: 'auto' }), true);
+  await say(chat, 'hi');
+  chat.session.setOptions({ mode: 'ask' });
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [
+    {},
+    { model: 'fake-astra', effort: 'high', approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly' } },
+    { ...own, approvalsReviewer: 'auto_review', model: 'some-model', effort: 'low' },
+    { ...own, model: 'some-model', effort: 'low' },
+  ]);
+  const texts = chat.received('turn/start').map((params) => params.input[0].text);
+  assert.match(texts[1], /^Plan only: .*\n\nhi$/);
+  assert.deepEqual([texts[0], texts[2], texts[3]], ['hi', 'hi', 'hi']);
+  assert.deepEqual(chat.of('options').at(-1), { type: 'options', model: 'some-model', effort: 'low', mode: 'ask' });
+});
+
+test('without its own effort reported, going back needs a new start', async (t) => {
+  const chat = start(t, { env: { CODEX_FAKE_CONFIG: '{"reasoningEffort":null}' }, options: { effort: 'high' } });
+  await say(chat, 'hi');
+  assert.equal(chat.session.setOptions({}), false);
+});
+
+test('never asks for no sandbox or no approvals, even to restore them', async (t) => {
+  const config = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } };
+  const chat = start(t, { env: { CODEX_FAKE_CONFIG: JSON.stringify(config) } });
+  assert.equal((await chat.next('options')).mode, 'other');
+  for (const mode of ['auto', 'plan', 'ask']) {
+    chat.session.setOptions({ mode });
+    await say(chat, 'hi');
+  }
+  assert.doesNotMatch(JSON.stringify(chat.received('turn/start')), /"never"|dangerFullAccess|danger-full/);
+  assert.deepEqual(chat.received('turn/start').at(-1).sandboxPolicy, { type: 'workspaceWrite' });
+  for (const mode of ['edits', 'bypassPermissions', 'other']) assert.throws(() => chat.session.setOptions({ mode }), /cannot use the mode/);
+});
+
+test('shows settings Codex changes to something unsafe as other', async (t) => {
+  const chat = start(t);
+  await say(chat, 'dangerous');
+  assert.equal(chat.of('options').at(-1).mode, 'other');
+});
+
+test('a review sends no approval or sandbox settings', async (t) => {
+  const chat = start(t, { isReview: true, options: { mode: 'auto', effort: 'high' } });
+  await say(chat, 'hi');
+  chat.session.setOptions({ mode: 'plan' });
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [{ effort: 'high' }, { effort: 'low' }]);
+  assert.equal(chat.received('turn/start')[1].input[0].text, 'hi');
+});
+
+test('a fork opens a new thread from the old one', async (t) => {
+  const chat = start(t, { resume: 'earlier', fork: true });
+  assert.equal((await chat.next('session')).id, 'thread-fork');
+  assert.equal(chat.records()[0].method, 'thread/fork');
+  assert.equal(chat.records()[0].thread.threadId, 'earlier');
+});
+
+test('a fork with another provider sends nothing', async (t) => {
+  const chat = start(t, { resume: 'earlier', fork: true, env: { CODEX_FAKE_PROVIDER: 'other' } });
+  chat.session.send('hi');
+  chat.session.refresh();
+  await chat.next('end');
+  for (const method of ['turn/start', 'model/list', 'account/rateLimits/read']) assert.deepEqual(chat.received(method), []);
+});
+
+test('sends images by their path, and refuses what may not be sent', async (t) => {
+  const chat = start(t);
+  const image = path.join(chat.folder, 'a.png');
+  fs.writeFileSync(image, 'png');
+  assert.throws(() => chat.session.send('hi', [{ path: image, mime: 'text/plain' }]), /not a PNG/);
+  chat.session.send('hi', [{ path: image, mime: 'image/png' }]);
+  await chat.next('turn');
+  assert.deepEqual(chat.received('turn/start')[0].input, [{ type: 'text', text: 'hi' }, { type: 'localImage', path: image }]);
+});
+
+test('compacts between turns', async (t) => {
+  const chat = start(t);
+  chat.session.send('run');
+  chat.session.compact();
+  chat.session.answer((await chat.next('ask')).id, 'allow');
+  await chat.next('turn', 2);
+  await chat.next('busy', 2);
+  assert.deepEqual(chat.received('thread/compact/start'), [{ threadId: 'thread-1' }]);
+  assert.equal(chat.of('usage').at(-1).used, 10);
+});
+
+test('refresh gives the limits with labels from their length, merged with updates', async (t) => {
+  const chat = start(t);
+  chat.session.refresh();
+  assert.deepEqual(await chat.next('limits'), { type: 'limits', windows: [
+    { label: '5 hours', usedPercent: 12, resetsAt: 1798015304000 },
+    { label: '7 days', usedPercent: 34 },
+  ] });
+  assert.deepEqual(chat.received('turn/start'), []);
+  await say(chat, 'spend');
+  assert.deepEqual(chat.of('limits').at(-1).windows, [{ label: '7 days', usedPercent: 34 }]);
+});
+
+test('usage data of the wrong types is left out', async (t) => {
+  const rateLimits = { primary: { usedPercent: 'many', windowDurationMins: 300 }, secondary: 7 };
+  const chat = start(t, { env: { CODEX_FAKE_LIMITS: JSON.stringify({ rateLimits }) } });
+  chat.session.refresh();
+  assert.deepEqual(await chat.next('limits'), { type: 'limits', windows: [] });
+});
+
+test('answers a question of Codex', async (t) => {
+  const chat = start(t);
+  chat.session.send('question');
+  const ask = await chat.next('ask');
+  assert.deepEqual(ask.questions, [{ id: 'colour', header: 'Colour', text: 'Which colour?', options: [{ label: 'Red', detail: 'Warm' }], multi: false }]);
+  chat.session.answer(ask.id, 'allow');
+  chat.session.answer(ask.id, 'submit', { answers: { colour: ['Red'] } });
+  assert.deepEqual(JSON.parse((await idle(chat))[0]), { answers: { colour: { answers: ['Red'] } } });
+});
+
+test('the reason for skipping is said to Codex', async (t) => {
+  const chat = start(t);
+  chat.session.send('question');
+  chat.session.answer((await chat.next('ask')).id, 'deny', { text: 'Ask later' });
+  await chat.next('turn', 1);
+  await chat.next('busy', 2);
+  const sent = [...chat.received('turn/steer'), ...chat.received('turn/start').slice(1)];
+  assert.equal(sent.at(-1).input[0].text, 'Ask later');
+});
+
+test('a secret question is refused', async (t) => {
+  const chat = start(t);
+  chat.session.send('secret');
+  assert.match((await idle(chat))[0], /never handles passwords/);
+  assert.deepEqual(chat.of('ask'), []);
+});
+
+/** A conversation that was left in `mode`, then resumed by a new program. */
+async function resumed(t, mode, more) {
+  const first = start(t);
+  first.session.setOptions({ mode });
+  await say(first, 'hi');
+  const { id, own: kept } = first.of('session')[0];
+  await first.session.dispose(true);
+  // The same fake records, so that what the thread kept is found again.
+  const env = { AGENT_BOARD_TEST_OUT: path.join(first.folder, 'out') };
+  return start(t, { env, resume: id, ...more(kept) });
+}
+
+for (const mode of ['auto', 'plan']) {
+  test(`back to Ask after ${mode}: a resumed thread gets the user's own permissions again`, async (t) => {
+    const chat = await resumed(t, mode, (kept) => ({ earlier: { own: kept } }));
+    await say(chat, 'hi');
+    assert.deepEqual(turnSettings(chat), [own]);
+    assert.equal(chat.of('options').at(-1).mode, 'ask');
+    assert.equal(chat.of('session')[0].own, undefined);
+  });
+}
+
+test('without saved settings, Ask after another mode asks the user and may write in the folder', async (t) => {
+  const chat = await resumed(t, 'plan', () => ({ earlier: {} }));
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [{ approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'workspaceWrite' } }]);
+});
+
+test('saved settings without approvals or sandbox are still never sent', async (t) => {
+  const saved = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } };
+  const chat = await resumed(t, 'auto', () => ({ earlier: { own: saved } }));
+  await say(chat, 'hi');
+  assert.doesNotMatch(JSON.stringify(turnSettings(chat)), /"never"|dangerFullAccess/);
+});
+
+test('a resumed review stays read-only whatever was saved', async (t) => {
+  const chat = start(t, { isReview: true, resume: 'earlier', earlier: { own: {} } });
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [{}]);
+  assert.equal(chat.records()[0].thread.sandbox, 'read-only');
+});

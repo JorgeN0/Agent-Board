@@ -1,8 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
-const { agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
+const { agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, taskPrompt, reviewPrompt, tabName, checkOptions, checkImages } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
   const args = (agent, action) => {
@@ -76,15 +79,18 @@ test('finds programs by full path or on the PATH, and ignores folders and plain 
 test('exact arguments for the chat panel', () => {
   const base = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages',
-    '--permission-prompt-tool', 'stdio', '--disallowedTools',
+    '--permission-prompt-tool', 'stdio',
   ];
+  const tail = ['--verbose', '--permission-mode'];
   const claude = buildChatLaunch('claude');
-  assert.deepEqual([claude.program, ...claude.args], ['claude', ...base, 'AskUserQuestion', '--verbose']);
+  assert.deepEqual([claude.program, ...claude.args], ['claude', ...base, ...tail, 'manual']);
   assert.equal(claude.env.ANTHROPIC_API_KEY, null);
   assert.deepEqual(buildChatLaunch('claude', { resume: 'abc' }).args.slice(-2), ['--resume', 'abc']);
-  assert.deepEqual(buildChatLaunch('claude', { isReview: true }).args, [
-    ...base, 'AskUserQuestion,ExitPlanMode,Edit,Write,NotebookEdit', '--verbose', '--permission-mode', 'plan',
-  ]);
+  assert.deepEqual(buildChatLaunch('claude', { resume: 'abc', fork: true }).args.slice(-3), ['--resume', 'abc', '--fork-session']);
+  assert.deepEqual(buildChatLaunch('claude', { fork: true }).args.at(-1), 'manual');
+  const review = [...base, '--disallowedTools', 'AskUserQuestion,ExitPlanMode,Edit,Write,NotebookEdit', ...tail, 'plan'];
+  assert.deepEqual(buildChatLaunch('claude', { isReview: true }).args, review);
+  assert.deepEqual(buildChatLaunch('claude', { isReview: true, options: { mode: 'auto' } }).args, review);
   assert.deepEqual(buildChatLaunch('astra'), { program: 'codex', args: ['app-server'], env: {}, model: 'gpt-6.3-astra' });
 });
 
@@ -96,4 +102,41 @@ test('every way of starting Claude removes every billing variable', () => {
       assert.equal(env[name], null, name);
     }
   }
+});
+
+test('chat options become arguments, and each mode has its permission mode', () => {
+  const args = (options) => buildChatLaunch('claude', { options }).args;
+  for (const [mode, flag] of [['ask', 'manual'], ['plan', 'plan'], ['edits', 'acceptEdits'], ['auto', 'auto'], [null, 'manual']]) {
+    assert.deepEqual(args({ mode }).slice(-2), ['--permission-mode', flag]);
+  }
+  assert.deepEqual(args({ model: 'claude-opus-5-6[1m]', effort: 'xhigh' }).slice(-4), ['--model', 'claude-opus-5-6[1m]', '--effort', 'xhigh']);
+});
+
+test('refused modes and unsafe values are errors the user can read', () => {
+  for (const agent of ['claude', 'astra']) {
+    for (const mode of ['bypassPermissions', 'dontAsk', 'manual', 'other', 'danger-full-access']) {
+      assert.throws(() => buildChatLaunch(agent, { options: { mode } }), /cannot use the mode/);
+    }
+    for (const model of ['--dangerously-skip-permissions', 'a b', 'x;y', '', 5]) {
+      assert.throws(() => buildChatLaunch(agent, { options: { model } }), /cannot use the model/);
+    }
+  }
+  assert.throws(() => checkOptions('claude', { effort: 'extreme' }), /Claude cannot use the effort "extreme"/);
+  assert.throws(() => checkOptions('astra', { effort: '-x' }), /cannot use the effort/);
+  assert.throws(() => checkOptions('astra', { mode: 'edits' }), /cannot use the mode/);
+  assert.deepEqual(checkOptions('astra'), { model: null, effort: null, mode: 'ask' });
+});
+
+test('refuses too many, too large and unknown images', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'images-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'a.png');
+  fs.writeFileSync(file, 'x');
+  const image = { path: file, mime: 'image/png' };
+  assert.equal(checkImages(Array(5).fill(image)).length, 5);
+  assert.throws(() => checkImages(Array(6).fill(image)), /At most 5 images/);
+  assert.throws(() => checkImages([{ ...image, mime: 'image/svg+xml' }]), /not a PNG/);
+  assert.throws(() => checkImages([{ ...image, path: folder }]), /cannot be read/);
+  fs.truncateSync(file, 5 * 1024 * 1024 + 1);
+  assert.throws(() => checkImages([image]), /a\.png is larger than 5 MB/);
 });

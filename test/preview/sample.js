@@ -5,12 +5,14 @@
 (() => {
   const query = new URLSearchParams(location.search);
   const wanted = query.get('state') || 'chat';
-  if (query.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+  const theme = query.get('theme') === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  document.body.classList.add(`vscode-${theme}`);
 
   const chat = [
     { type: 'session', id: 'sample', model: 'sample' },
     { type: 'busy', busy: true },
-    { type: 'user', text: 'The login form submits twice when you press Enter. Can you fix it and add a test?' },
+    { type: 'user', id: 'u1', checkpoint: 'sample', text: 'The login form submits twice when you press Enter. Can you fix it and add a test?' },
     { type: 'thinking', id: 'th1', text: 'The form probably has both a keydown handler and a native submit.' },
     { type: 'plan', steps: [
       { text: 'Find why Enter submits twice', status: 'done' },
@@ -23,6 +25,7 @@
     { type: 'text', id: 'a1', text: 'The form had **two** ways to submit: the browser\'s own, and a `keydown` handler. I removed the handler.\n\n```js\nform.addEventListener(\'submit\', onSubmit);\n```\n\nNext:\n\n- [x] one `submit` listener\n- [ ] a test that presses Enter once\n\nSee [the HTML spec](https://html.spec.whatwg.org/#implicit-submission).' },
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
     { type: 'usage', used: 68000, size: 200000 },
+    { type: 'notice', level: 'info', undo: 'sample', text: 'The files were changed back (2 files). Commits stayed.' },
   ];
   const ask = [
     { type: 'tool', id: 't4', kind: 'command', title: 'Install jsdom', detail: 'npm install --save-dev jsdom', status: 'running' },
@@ -30,12 +33,22 @@
       { id: 'allow', label: 'Allow' }, { id: 'allowSession', label: 'Allow for this conversation' }, { id: 'deny', label: 'Deny' },
     ] },
   ];
+  const extra = {
+    plan: { type: 'ask', id: 'p1', kind: 'plan', title: 'Plan', markdown: 'The fix:\n\n1. Find the handler\n2. Remove it\n\n- then run the tests', choices: [{ id: 'planAsk' }, { id: 'planEdits' }, { id: 'deny', label: 'Keep planning' }] },
+    question: { type: 'ask', id: 'p2', kind: 'question', title: 'Questions', questions: [{ id: 'a', header: 'Tests', text: 'Which test runner?', options: [{ label: 'node:test', detail: 'Built in' }, { label: 'Jest' }] }, { id: 'b', text: 'Also run', multi: true, options: [{ label: 'The linter' }, { label: 'The type check' }] }], choices: [{ id: 'submit' }, { id: 'deny', label: 'Skip' }] },
+    queue: { type: 'queue', items: [{ id: '1', text: 'Also update the README when you are done', images: [] }] },
+  }[wanted];
+  const about = {
+    models: [{ id: 'default', label: 'Default', efforts: ['low', 'high'], defaultEffort: 'high' }],
+    commands: [{ name: 'init', detail: 'Write a guide to this project' }],
+  };
+  const limits = { claude: { windows: [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 3600000 }, { label: '7 days', usedPercent: 24 }] }, astra: { windows: [{ label: '5 hours', usedPercent: 12 }] } };
   const events = {
     chat: [...chat, { type: 'text', id: 'a2', text: 'The test failed because there is no DOM in Node. I will write it against a small fake form instead.' }, { type: 'busy', busy: false }, { type: 'turn', status: 'done' }],
     ask: [...chat, ...ask],
     empty: [],
     ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.' }],
-  }[wanted] || chat;
+  }[wanted] || (extra ? [...chat, extra] : chat);
 
   let saved;
   const send = (data) => window.postMessage(data, '*');
@@ -47,13 +60,27 @@
       if (message.type === 'ready') {
         const place = query.get('place') || 'tab';
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(wanted === 'none' ? { type: 'init', place, key: '', events: [] } : { type: 'init', place, key: 'sample', task, events });
+        send(wanted === 'none' ? { type: 'init', place, key: '', events: [], limits, about: { claude: about } } : { type: 'init', place, key: 'sample', task, events, limits, about });
+        // ?open=model or ?open=slash shows that menu.
+        setTimeout(() => {
+          const input = document.getElementById('input');
+          if (query.get('open') === 'model') document.getElementById(wanted === 'none' ? 'start-model' : 'model').click();
+          if (query.get('open') === 'more') document.getElementById('more').click();
+          if (query.get('open') === 'slash') {
+            input.focus();
+            input.value = '/';
+            input.setSelectionRange(1, 1);
+            input.dispatchEvent(new Event('input'));
+          }
+        }, 100);
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {
         send({ type: 'event', event: { type: 'asked', id: message.id, choice: message.choice } });
       } else if (message.type === 'stop') {
         send({ type: 'event', event: { type: 'busy', busy: false } });
+      } else if (message.type === 'complete') {
+        send({ type: 'completions', key: message.key, seq: message.seq, items: [{ label: 'src/login.js', insert: '@src/login.js' }] });
       } else if (message.type === 'pickFile') {
         send({ type: 'insert', key: message.key, text: '@src/login.js ' });
       }

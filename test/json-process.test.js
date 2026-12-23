@@ -63,3 +63,10 @@ test('ends although a program it started still holds the pipes open', { timeout:
   process.kill(messages[0].pid);
   assert.deepEqual(end, { code: 0 });
 });
+
+test('a message that the caller cannot handle does not stop the ones after it', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { messages } = await run('console.log(\'{"a":1}\\n{"b":2}\')', { use: (child, m) => { if (m.a) throw new TypeError('bad'); } });
+  assert.deepEqual(messages, [{ a: 1 }, { b: 2 }]);
+  assert.equal(console.error.mock.callCount(), 1);
+});

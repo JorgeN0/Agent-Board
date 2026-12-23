@@ -2,6 +2,10 @@
 'use strict';
 
 // Stands in for `codex app-server`. What it does depends on a word in the message.
+// AGENT_BOARD_TEST_OUT: a folder to record how threads were opened. FAKE_CODEX_LOG: a file that gets
+// every line it receives. CODEX_FAKE_CONFIG: the user's settings it reports, as JSON.
+// CODEX_FAKE_LIMITS: the reply to account/rateLimits/read, as JSON.
+// As the real one may, it keeps the permissions of a turn for the thread and reports them on resume.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,6 +19,30 @@ let turnId;
 let turns = 0;
 let lastRequest = 0;
 let timer;
+let onSteer;
+
+const CONFIG = {
+  approvalPolicy: 'on-request',
+  approvalsReviewer: 'user',
+  sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: [] },
+  reasoningEffort: 'low',
+  ...JSON.parse(process.env.CODEX_FAKE_CONFIG || '{}'),
+};
+const effort = (reasoningEffort) => ({ reasoningEffort, description: reasoningEffort });
+const MODELS = [
+  { id: 'fake-astra', model: 'fake-astra', displayName: 'Fake Astra', description: 'The usual one', hidden: false,
+    supportedReasoningEfforts: [effort('low'), effort('high')], defaultReasoningEffort: 'low', inputModalities: ['text', 'image'] },
+  { id: 'secret-model', model: 'secret-model', hidden: true },
+];
+const SKILLS = [{ cwd: '.', errors: [], skills: [
+  { name: 'tidy', description: 'Tidy up', path: '/x/SKILL.md', scope: 'user', enabled: true },
+  { name: 'off', description: 'Off', path: '/y/SKILL.md', scope: 'user', enabled: false },
+] }];
+const LIMITS = { rateLimits: {
+  primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1798015304 },
+  secondary: { usedPercent: 34, windowDurationMins: 10080, resetsAt: null },
+  planType: 'plus',
+} };
 
 const notify = (method, params) => send({ method, params: { threadId, turnId, ...params } });
 const started = (item) => notify('item/started', { item });
@@ -130,6 +158,35 @@ const turnKinds = {
     notify('turn/completed', { threadId: 'a-helper', turn: { id: 'other', status: 'completed' } });
     notify('turn/completed', { turn: { id: turnId, status: 'failed', error: { message: 'It broke' } } });
   },
+  secret() {
+    const questions = [{ id: 'key', header: 'Key', question: 'Your password?', isSecret: true }];
+    request('item/tool/requestUserInput', { itemId: newId('question'), isBlocking: true, questions }, report);
+  },
+  question() {
+    const options = [{ label: 'Red', description: 'Warm' }];
+    const questions = [{ id: 'colour', header: 'Colour', question: 'Which colour?', options }];
+    request('item/tool/requestUserInput', { itemId: newId('question'), isBlocking: true, questions }, report);
+  },
+  dangerous() {
+    const threadSettings = { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' }, model: 'fake-astra', effort: 'low' };
+    notify('thread/settings/updated', { threadSettings });
+    finish();
+  },
+  // Waits for a second message to be steered into this turn.
+  hold() {
+    onSteer = (id, text) => {
+      send({ id, result: { turnId } });
+      say([`steered: ${text}`]);
+      finish();
+    };
+  },
+  // Ends just as a second message arrives for it.
+  closing() {
+    onSteer = (id) => {
+      finish();
+      send({ id, error: { code: -32600, message: 'no active turn to steer' } });
+    };
+  },
   answer() {
     const id = newId('reasoning');
     started({ type: 'reasoning', id, summary: [], content: [] });
@@ -143,11 +200,24 @@ const turnKinds = {
   },
 };
 
-function record(params) {
+// Beside the folder of the records, so that it is not taken for one.
+const stickyFile = process.env.AGENT_BOARD_TEST_OUT && `${process.env.AGENT_BOARD_TEST_OUT}.sticky`;
+
+function sticky(thread, settings) {
+  if (!stickyFile) return {};
+  const all = fs.existsSync(stickyFile) ? JSON.parse(fs.readFileSync(stickyFile, 'utf8')) : {};
+  if (settings) {
+    all[thread] = settings;
+    fs.writeFileSync(stickyFile, JSON.stringify(all));
+  }
+  return all[thread] || {};
+}
+
+function record(method, params) {
   const folder = process.env.AGENT_BOARD_TEST_OUT;
   if (!folder) return;
   const file = path.join(folder, `codex-${process.pid}-${Date.now()}.json`);
-  const content = { args: process.argv.slice(2), cwd: process.cwd(), key: process.env.ANTHROPIC_API_KEY ?? null, thread: params };
+  const content = { method, args: process.argv.slice(2), cwd: process.cwd(), key: process.env.ANTHROPIC_API_KEY ?? null, thread: params };
   fs.writeFileSync(`${file}.part`, JSON.stringify(content));
   fs.renameSync(`${file}.part`, file);
 }
@@ -162,16 +232,41 @@ function handle({ id, method, params, result, error }) {
   } else if (method === 'account/read') {
     const type = process.env.CODEX_FAKE_API_KEY ? 'apiKey' : 'chatgpt';
     send({ id, result: { account: { type, planType: 'plus', email: 'someone@example.invalid' } } });
-  } else if (method === 'thread/start' || method === 'thread/resume') {
-    record(params);
+  } else if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
+    record(method, params);
     if (process.env.CODEX_FAKE_NO_THREAD) return send({ id, error: { code: -32000, message: 'no such thread' } });
     cwd = params.cwd;
-    threadId = params.threadId || 'thread-1';
+    threadId = method === 'thread/fork' ? 'thread-fork' : params.threadId || 'thread-1';
     const modelProvider = process.env.CODEX_FAKE_PROVIDER || 'openai';
-    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider } });
+    const kept = method === 'thread/start' ? sticky(threadId, {}) : sticky(params.threadId);
+    if (method === 'thread/fork') sticky(threadId, kept);
+    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...kept } });
+  } else if (method === 'model/list') {
+    send({ id, result: { data: MODELS, nextCursor: null } });
+  } else if (method === 'skills/list') {
+    send({ id, result: { data: SKILLS } });
+  } else if (method === 'account/rateLimits/read') {
+    const limits = process.env.CODEX_FAKE_LIMITS;
+    send({ id, result: limits ? JSON.parse(limits) : LIMITS });
+  } else if (method === 'thread/compact/start') {
+    turns += 1;
+    turnId = `turn-${turns}`;
+    send({ id, result: {} });
+    notify('turn/started', { turn: { id: turnId } });
+    completed({ type: 'contextCompaction', id: newId('compaction') });
+    notify('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 10 }, modelContextWindow: 1000 } });
+    finish();
+  } else if (method === 'turn/steer') {
+    const then = onSteer;
+    onSteer = undefined;
+    if (then && params.expectedTurnId === turnId) then(id, params.input[0].text);
+    else send({ id, error: { code: -32600, message: 'this turn cannot be steered' } });
   } else if (method === 'turn/start') {
     turns += 1;
     turnId = `turn-${turns}`;
+    const { approvalPolicy, approvalsReviewer, sandboxPolicy: sandbox } = params;
+    const given = Object.entries({ approvalPolicy, approvalsReviewer, sandbox }).filter(([, value]) => value);
+    if (given.length) sticky(threadId, { ...sticky(threadId), ...Object.fromEntries(given) });
     const { text } = params.input[0];
     send({ id, result: { turn: { id: turnId } } });
     notify('turn/started', { turn: { id: turnId } });
@@ -184,5 +279,8 @@ function handle({ id, method, params, result, error }) {
 }
 
 readline.createInterface({ input: process.stdin })
-  .on('line', (line) => handle(JSON.parse(line)))
+  .on('line', (line) => {
+    if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, `${line}\n`);
+    handle(JSON.parse(line));
+  })
   .on('close', () => process.exit(0));

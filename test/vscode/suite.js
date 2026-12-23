@@ -8,6 +8,7 @@ const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const gitLib = require('../../lib/git');
 const agentsLib = require('../../lib/agents');
+const { run: git } = require('../helpers');
 
 // Each group runs in a VS Code of its own, at the same time as the other.
 const STEPS = {
@@ -20,6 +21,7 @@ const STEPS = {
     'Hand Over opens a read-only review beside the first tab',
     'Open Agent does not start a second tab',
     'Review Changes stays quick with 20,000 new files',
+    'Finish Task merges the work and removes the folder and branch',
   ],
   chats: [
     'New Task shows the chats of Claude and Astra in the side bar',
@@ -27,6 +29,8 @@ const STEPS = {
     'an answer in the chat reaches the agent',
     'Hand Over shows a review chat in the side bar',
     'closing a tab stops nothing, and the chat goes on in the side bar',
+    'the list takes groups and a pin',
+    'Show Agents Side by Side opens two chats in two columns',
   ],
 };
 
@@ -59,6 +63,7 @@ async function run() {
     showInputBox: async (options) => answer(options.title),
     showQuickPick: async (items, options) => {
       const label = answer(options.title);
+      if (options.canPickMany) return (await items).filter((item) => label.includes(item.label));
       return (await items).find((item) => item.label === label);
     },
     showWarningMessage: async (message, options) => (options?.modal ? answer(message) : void notices.push(message)),
@@ -223,6 +228,21 @@ async function run() {
       assert.match(notices.join(), /first 300 of 20000 changed files/);
       assert.ok(seconds < 10, `took ${seconds} seconds`);
     },
+    async () => {
+      await newTask('done', 'claude', 'finish me');
+      const row = await rowFor('done');
+      const { folder, branch } = row.task;
+      // Its tab has to go first: an agent at work blocks finishing.
+      terminal('Claude: project-done').dispose();
+      await until(() => !terminal('Claude: project-done'), 'the tab to close');
+      fs.writeFileSync(path.join(folder, 'finished.txt'), 'x\n');
+      git(folder, 'add', '-A');
+      git(folder, 'commit', '-q', '-m', 'finished');
+      await command('finish', row, 'Merge', 'Remove Folder and Branch');
+      assert.equal(fs.existsSync(path.join(project, 'finished.txt')), true);
+      assert.equal(fs.existsSync(folder), false);
+      assert.equal(git(project, 'branch', '--list', branch), '');
+    },
   ];
 
   const chats = [
@@ -269,6 +289,21 @@ async function run() {
       await until(() => chat.isReady(), 'the page in the side bar');
       await chat.send('and again');
       await until(() => chat.status() === 'idle' && eventsOf(chat, 'user').length === 2, 'the second answer');
+    },
+    async () => {
+      // VS Code refuses items it does not understand; the list is shown to make it build them.
+      await vscode.commands.executeCommand('agentBoard.tasks.focus');
+      await command('pin', await rowFor('three'));
+      await command('markDone', await rowFor('four'));
+      await command('toggleGroups');
+      await command('toggleGroups');
+      await command('restore', await rowFor('four'));
+      await command('unpin', await rowFor('three'));
+    },
+    async () => {
+      await vscode.window.tabGroups.close(chatTabs());
+      await command('sideBySide', undefined, ['three', 'four']);
+      assert.notEqual(await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four'));
     },
   ];
 

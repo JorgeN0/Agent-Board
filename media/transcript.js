@@ -11,6 +11,7 @@
   const create = () => ({
     entries: [], byKey: new Map(), thinking: null, plan: null, asks: new Set(),
     session: null, usage: null, busy: false, ended: false, endError: '',
+    options: null, about: null, limits: null, queue: [],
   });
 
   /** Applies one event and returns the entries that were added or changed. */
@@ -78,9 +79,20 @@
         state.asks.delete(ask);
         changed.push(ask);
       }
+    } else if (type === 'options') {
+      state.options = { model: event.model ?? null, effort: event.effort ?? null, mode: event.mode ?? null };
+    } else if (type === 'about') {
+      state.about = { models: event.models, modes: event.modes, commands: event.commands };
+    } else if (type === 'limits') {
+      state.limits = { windows: event.windows, note: event.note };
+    } else if (type === 'queue') {
+      state.queue = event.items || [];
     } else if (type === 'user' || type === 'notice') {
       if (type === 'user') state.ended = false; // It starts the program again.
-      add({ ...event });
+      // A message can get its checkpoint after it was first shown.
+      const known = type === 'user' && event.id !== undefined && find('user', event.id);
+      if (known) changed.push(Object.assign(known, event));
+      else add({ ...event }, type === 'user' && event.id !== undefined ? `user ${event.id}` : undefined);
     } else if (type === 'turn') {
       closeThinking();
       closePlan(); // The next turn's plan appears where the user is looking.
@@ -115,11 +127,13 @@
   }
 
   /** Events that lead to this state again, with at most the last `most` entries. */
-  function toEvents({ entries, session, usage, busy }, most = Infinity) {
+  function toEvents({ entries, session, usage, busy, options, queue }, most = Infinity) {
     return [
       ...entries.slice(-most),
       ...(session ? [{ type: 'session', ...session }] : []),
       ...(usage ? [{ type: 'usage', ...usage }] : []),
+      ...(options ? [{ type: 'options', ...options }] : []),
+      ...(queue.length ? [{ type: 'queue', items: queue }] : []),
       { type: 'busy', busy },
     ];
   }

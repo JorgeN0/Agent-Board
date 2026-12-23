@@ -11,7 +11,7 @@ const { startClaudeSession } = require('../lib/claude-session');
 const FAKE = path.join(__dirname, 'fakes', 'claude.js');
 const options = { timeout: 2000 };
 
-function start(t, env = {}) {
+function start(t, env = {}, given = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-session-'));
   const log = path.join(cwd, 'received.log');
   const events = [];
@@ -20,9 +20,10 @@ function start(t, env = {}) {
     program: FAKE, args: [], cwd,
     env: { ANTHROPIC_API_KEY: null, AGENT_BOARD_TEST_OUT: null, FAKE_CLAUDE_LOG: log, ...env },
     onEvent: (event) => { events.push(event); check(); },
+    ...given,
   });
-  t.after(() => {
-    session.dispose();
+  t.after(async () => {
+    await session.dispose(true);
     // Nothing from `account` may ever reach an event.
     assert.doesNotMatch(JSON.stringify(events), /someone@example|subscriptionType|apiKeySource|apiProvider|Claude Pro|firstParty/);
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -61,7 +62,8 @@ test('streams thinking and text without doubling them', options, async (t) => {
   assert.equal(s.of('usage')[0].used, 100);
   assert.deepEqual(s.of('turn'), [{ type: 'turn', status: 'done' }]);
   assert.deepEqual(s.of('busy').map((e) => e.busy), [true, false]);
-  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'user']);
+  await s.next('usage', 2);
+  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'user', 'get_context_usage']);
 });
 
 test('with an API key it sends no message and ends', options, async (t) => {
@@ -74,13 +76,27 @@ test('with an API key it sends no message and ends', options, async (t) => {
   assert.deepEqual(s.received().map((m) => m.type), ['control_request']);
 });
 
-test('messages sent while busy wait for the turn to end', options, async (t) => {
+test('messages sent while busy are written at once, into the running turn', options, async (t) => {
+  const s = start(t);
+  s.session.send('slow');
+  await s.next('text');
+  s.session.send('second');
+  while (s.received().filter((m) => m.type === 'user').length < 2) await sleep(10);
+  assert.deepEqual(s.of('turn'), []);
+  s.session.stop();
+  await s.idle();
+  await sleep(50);
+  assert.deepEqual(s.of('turn').map((e) => e.status), ['stopped']);
+  assert.equal(s.of('busy').at(-1).busy, false);
+});
+
+test('a message written during a turn that gets its own turn is busy again', options, async (t) => {
   const s = start(t);
   s.session.send('first');
   s.session.send('second');
   await s.idle(2);
   const order = s.events.filter((e) => e.type === 'turn' || e.type === 'busy').map((e) => e.busy ?? e.status);
-  assert.deepEqual(order.slice(0, 5), [true, 'done', 'done', false]);
+  assert.deepEqual(order, [true, 'done', false, true, 'done', false]);
 });
 
 for (const choice of ['allow', 'allowSession', 'deny']) {
@@ -144,8 +160,9 @@ test('stop while asking denies first, and the session stays usable', options, as
   await s.idle();
   assert.deepEqual(s.of('asked'), [{ type: 'asked', id: ask.id, choice: 'deny' }]);
   assert.equal(s.of('turn')[0].status, 'stopped');
-  while (s.received().length < 4) await sleep(10); // The turn can end before the interrupt is read.
-  const sent = s.received().slice(2);
+  const written = () => s.received().filter((m) => m.type === 'control_response' || m.request?.subtype === 'interrupt');
+  while (written().length < 2) await sleep(10); // The turn can end before the interrupt is read.
+  const sent = written();
   assert.equal(sent[0].response.response.behavior, 'deny');
   assert.equal(sent[1].request.subtype, 'interrupt');
   s.session.send('hi');
@@ -300,4 +317,165 @@ test('a path that leaves the task folder through a link is shown whole, with a n
   const { ask } = await asked(t, 'Write', { file_path: 'link/secret', content: 'new\n' }, undefined, link);
   assert.deepEqual(ask.notes, ['Outside the task folder', 'Replaces the whole file']);
   assert.equal(ask.files[0].diff, '@@\n+new');
+});
+
+const controls = (s) => s.received().filter((m) => m.type === 'control_request' && m.request.subtype.startsWith('set_'))
+  .map((m) => m.request);
+const said = (s) => JSON.parse(s.of('text').filter((e) => e.text).at(-1).text);
+
+test('tells what Claude offers and what is in use after the plan check', options, async (t) => {
+  const s = start(t);
+  const about = await s.next('about');
+  assert.deepEqual(about.models[0], {
+    id: 'default', label: 'Default', detail: 'The usual one', efforts: ['low', 'high'], images: true,
+  });
+  assert.deepEqual(about.models[1].efforts, []);
+  assert.deepEqual(about.modes.map((m) => m.id), ['ask', 'plan', 'edits', 'auto']);
+  assert.deepEqual(about.commands, [{ name: 'compact', detail: 'Make room', hint: '<what to keep>' }]);
+  assert.deepEqual(await s.next('options'), { type: 'options', model: null, effort: null, mode: 'ask' });
+});
+
+test('changes model and mode at once, and effort only with a new start', options, async (t) => {
+  const s = start(t, {}, { options: { effort: 'low' } });
+  await s.next('about');
+  assert.equal(s.session.setOptions({ model: 'small', mode: 'plan', effort: 'low' }), true);
+  await s.next('options', 3);
+  assert.deepEqual(s.of('options').at(-1), { type: 'options', model: 'small', effort: 'low', mode: 'plan' });
+  assert.deepEqual(controls(s), [
+    { subtype: 'set_model', model: 'small' }, { subtype: 'set_permission_mode', mode: 'plan' },
+  ]);
+  assert.equal(s.session.setOptions({ model: 'small', mode: 'plan', effort: 'high' }), false);
+  assert.equal(s.session.setOptions({ effort: 'low' }), true);
+  await s.next('options', 5);
+  assert.deepEqual(controls(s).slice(2), [
+    { subtype: 'set_model', model: 'default' }, { subtype: 'set_permission_mode', mode: 'default' },
+  ]);
+});
+
+test('options given at the start are in use before the first message', options, async (t) => {
+  const s = start(t, {}, { options: { mode: 'edits', model: 'small' } });
+  s.session.send('hi');
+  await s.idle();
+  assert.deepEqual(s.received().slice(1, 4).map((m) => m.request?.subtype || m.type), ['set_model', 'set_permission_mode', 'user']);
+});
+
+test('refused modes are never sent', options, async (t) => {
+  const s = start(t);
+  await s.next('about');
+  for (const mode of ['bypassPermissions', 'dontAsk', 'other']) assert.throws(() => s.session.setOptions({ mode }), /cannot use the mode/);
+  assert.throws(() => s.session.setOptions({ model: '--x' }), /cannot use the model/);
+  assert.deepEqual(controls(s), []);
+});
+
+test('a mode Claude reports and must not be in is shown as other', options, async (t) => {
+  const s = start(t);
+  s.session.send('bypass');
+  await s.idle();
+  assert.equal(s.of('options').at(-1).mode, 'other');
+  assert.deepEqual(controls(s), []);
+});
+
+test('sends images as blocks before the text, and refuses too many', options, async (t) => {
+  const s = start(t);
+  const image = path.join(s.cwd, 'a.png');
+  fs.writeFileSync(image, 'png');
+  assert.throws(() => s.session.send('hi', Array(6).fill({ path: image, mime: 'image/png' })), /At most 5/);
+  assert.deepEqual(s.events, []);
+  s.session.send('hi', [{ path: image, mime: 'image/png' }]);
+  await s.idle();
+  assert.deepEqual(s.received().find((m) => m.type === 'user').message.content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from('png').toString('base64') } },
+    { type: 'text', text: 'hi' },
+  ]);
+});
+
+test('compact is the /compact message, and the context has a size', options, async (t) => {
+  const s = start(t);
+  s.session.compact();
+  await s.next('usage', 3);
+  assert.equal(s.received().find((m) => m.type === 'user').message.content, '/compact');
+  assert.deepEqual(s.of('usage').at(-1), { type: 'usage', used: 300, size: 1000 });
+});
+
+test('refresh asks for limits and context without a message', options, async (t) => {
+  const s = start(t);
+  s.session.refresh();
+  assert.deepEqual(await s.next('limits'), { type: 'limits', note: 'Pro plan', windows: [
+    { label: '5 hours', usedPercent: 61, resetsAt: Date.parse('2026-12-23T07:00:00+00:00') },
+    { label: '7 days', usedPercent: 24 },
+  ] });
+  await s.next('usage');
+  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'get_usage', 'get_context_usage']);
+});
+
+test('refresh with an API key asks for nothing', options, async (t) => {
+  const s = start(t, { ANTHROPIC_API_KEY: 'not-a-real-key' });
+  s.session.refresh();
+  await s.next('end');
+  assert.equal(s.received().length, 1);
+});
+
+test('usage data of the wrong types is left out', options, async (t) => {
+  const usage = { subscription_type: 7, rate_limits: { five_hour: { utilization: '61' }, seven_day: { utilization: 1, resets_at: 5 } } };
+  const s = start(t, { FAKE_CLAUDE_USAGE: JSON.stringify(usage) });
+  s.session.refresh();
+  assert.deepEqual(await s.next('limits'), { type: 'limits', windows: [{ label: '7 days', usedPercent: 1 }] });
+});
+
+test('answers a question of Claude by its text', options, async (t) => {
+  const s = start(t);
+  s.session.send('question');
+  const ask = await s.next('ask');
+  assert.equal(ask.kind, 'question');
+  assert.deepEqual(ask.questions[1], {
+    id: '1', header: 'More', text: 'Which others?', multi: true,
+    options: [{ label: 'Red', detail: 'Warm' }, { label: 'Blue', detail: 'Cold' }],
+  });
+  assert.deepEqual(ask.choices.map((c) => c.id), ['submit', 'deny']);
+  s.session.answer(ask.id, 'allow');
+  s.session.answer(ask.id, 'submit', { answers: { 0: ['Red'], 1: ['Red', 'my own'] } });
+  await s.idle();
+  const answer = said(s);
+  assert.equal(answer.behavior, 'allow');
+  assert.equal(answer.updatedInput.questions.length, 2);
+  assert.deepEqual(answer.updatedInput.answers, { 'Which colour?': 'Red', 'Which others?': 'Red, my own' });
+});
+
+for (const [choice, mode, sent] of [['planAsk', 'ask', 'default'], ['planEdits', 'edits', 'acceptEdits']]) {
+  test(`approving a plan with ${choice} changes the mode`, options, async (t) => {
+    const s = start(t, {}, { args: ['--permission-mode', 'plan'], options: { mode: 'plan' } });
+    s.session.send('plan');
+    const ask = await s.next('ask');
+    assert.equal(ask.kind, 'plan');
+    assert.equal(ask.markdown, '# The plan\n\nDo it.');
+    assert.match(ask.notes[0], /allowedPrompts: .*run tests/);
+    s.session.answer(ask.id, choice);
+    await s.idle();
+    while (s.of('options').at(-1).mode !== mode) await sleep(10);
+    assert.equal(controls(s).at(-1).mode, sent);
+    assert.equal(said(s).behavior, 'allow');
+    assert.equal(said(s).updatedInput.allowedPrompts, undefined);
+  });
+}
+
+for (const [text, message] of [[undefined, 'The user wants to keep planning.'], ['Smaller steps', 'Smaller steps']]) {
+  test(`keeping to plan says ${message}`, options, async (t) => {
+    const s = start(t, {}, { options: { mode: 'plan' } });
+    s.session.send('plan');
+    const ask = await s.next('ask');
+    s.session.answer(ask.id, 'deny', { text });
+    await s.idle();
+    assert.deepEqual(said(s), { behavior: 'deny', message });
+    assert.equal(s.of('options').at(-1).mode, 'plan');
+  });
+}
+
+test('a review stays in plan mode and cannot leave it', options, async (t) => {
+  const s = start(t, {}, { isReview: true, options: { mode: 'auto' } });
+  s.session.send(`ask ${JSON.stringify({ name: 'ExitPlanMode', input: { plan: 'x' } })}`);
+  await s.idle();
+  assert.deepEqual(s.of('ask'), []);
+  s.session.setOptions({ mode: 'edits' });
+  assert.deepEqual(controls(s), []);
+  assert.equal(s.responses()[0].response.behavior, 'deny');
 });

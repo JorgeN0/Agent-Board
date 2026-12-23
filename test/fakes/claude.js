@@ -3,7 +3,7 @@
 
 // Stands in for `claude` in stream-json mode. What it does depends on words in the message.
 // AGENT_BOARD_TEST_OUT: a folder to record how it was started. FAKE_CLAUDE_LOG: a file that gets
-// every line it receives.
+// every line it receives. FAKE_CLAUDE_USAGE: the reply to get_usage, as JSON.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -15,6 +15,22 @@ const sessionId = resume < 0 ? crypto.randomUUID() : args[resume + 1];
 const waiting = new Map(); // request id -> what to do with the answer
 let timer;
 let count = 0;
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+let permissionMode = flag('--permission-mode') === 'manual' ? 'default' : flag('--permission-mode') || 'default';
+const RESOLVED = { default: 'claude-fake-1', opus: 'claude-fake-1', small: 'claude-fake-2' };
+const MODELS = [
+  { value: 'default', resolvedModel: 'claude-fake-1', displayName: 'Default', description: 'The usual one', supportedEffortLevels: ['low', 'high'] },
+  { value: 'small', resolvedModel: 'claude-fake-2', displayName: 'Small', description: 'The small one' },
+];
+const COMMANDS = [{ name: 'compact', description: 'Make room', argumentHint: '<what to keep>' }];
+const USAGE = {
+  subscription_type: 'pro',
+  rate_limits: {
+    five_hour: { utilization: 61, resets_at: '2026-12-23T07:00:00+00:00' },
+    seven_day: { utilization: 24, resets_at: null },
+    seven_day_opus: null,
+  },
+};
 
 const out = process.env.AGENT_BOARD_TEST_OUT;
 if (out) {
@@ -94,11 +110,38 @@ function slow() {
 
 const limit = (info) => send({ type: 'rate_limit_event', rate_limit_info: info });
 
-function reply(text) {
-  send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model' });
+/** Uses one of the tools whose answer is the interesting part, and says what it was given. */
+function consult(name, input) {
+  const id = `toolu_${++count}`;
+  assistant(`msg_${++count}`, { type: 'tool_use', id, name, input });
+  ask({ subtype: 'can_use_tool', tool_name: name, input, tool_use_id: id }, (answer) => {
+    const content = answer.behavior === 'allow' ? 'ok' : answer.message;
+    send({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: answer.behavior !== 'allow' }] } });
+    say([['text', JSON.stringify(answer)]]);
+    finish();
+  });
+}
+
+const status = () => send({ type: 'system', subtype: 'status', status: null, permissionMode, session_id: sessionId });
+
+function reply(content) {
+  const text = Array.isArray(content) ? content.find((part) => part.type === 'text')?.text ?? '' : content;
+  send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', permissionMode });
   if (text.startsWith('ask ')) { // Exactly the question the test describes.
     const { name, input, suggestions } = JSON.parse(text.slice(4));
     useTool(name, input, () => 'ok', suggestions);
+  } else if (text.includes('question')) {
+    const options = [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cold' }];
+    consult('AskUserQuestion', { questions: [
+      { question: 'Which colour?', header: 'Colour', options, multiSelect: false },
+      { question: 'Which others?', header: 'More', options, multiSelect: true },
+    ] });
+  } else if (permissionMode === 'plan' && text.includes('plan')) {
+    consult('ExitPlanMode', { plan: '# The plan\n\nDo it.', allowedPrompts: [{ tool: 'Bash', prompt: 'run tests' }] });
+  } else if (text.includes('bypass')) {
+    permissionMode = 'bypassPermissions';
+    status();
+    finish();
   } else if (text.includes('crash')) {
     process.stderr.write('The fake claude crashed.\n', () => process.exit(1));
   } else if (text.includes('slow')) {
@@ -130,7 +173,8 @@ function reply(text) {
 }
 
 function receive(message) {
-  if (message.type === 'user') reply(message.message.content);
+  // A message that arrives during a slow turn becomes part of it.
+  if (message.type === 'user' && !timer) reply(message.message.content);
   if (message.type === 'control_response') {
     const { request_id: id, response } = message.response;
     const onAnswer = waiting.get(id);
@@ -143,9 +187,18 @@ function receive(message) {
     const account = process.env.ANTHROPIC_API_KEY
       ? { apiKeySource: 'ANTHROPIC_API_KEY', apiProvider: 'firstParty' }
       : { subscriptionType: 'Claude Pro', apiProvider: 'firstParty' };
-    answer.response = { account: { ...account, email: 'someone@example.com' } };
+    answer.response = { account: { ...account, email: 'someone@example.com' }, models: MODELS, commands: COMMANDS };
   }
+  const { subtype, model, mode } = message.request;
+  if (subtype === 'set_model') answer.response = { model: RESOLVED[model] || model };
+  if (subtype === 'set_permission_mode') {
+    permissionMode = mode;
+    answer.response = { mode };
+  }
+  if (subtype === 'get_usage') answer.response = process.env.FAKE_CLAUDE_USAGE ? JSON.parse(process.env.FAKE_CLAUDE_USAGE) : USAGE;
+  if (subtype === 'get_context_usage') answer.response = { totalTokens: 300, maxTokens: 1000, percentage: 30 };
   send({ type: 'control_response', response: answer });
+  if (subtype === 'set_permission_mode') status();
   if (message.request.subtype === 'interrupt' && timer) {
     clearInterval(timer);
     timer = undefined;
