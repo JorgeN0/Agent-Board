@@ -144,6 +144,25 @@ test('an ignored file is also safe when a folder and a file trade places', async
   assert.equal(read(folder, 'y/in.txt'), 'in a folder\n');
 });
 
+test('a file that was ignored at the checkpoint stays, whatever .gitignore says now', async (t) => {
+  const { folder } = await makeTask(t, { '.gitignore': '.env\n', 'sub/.gitignore': 'local.*\n!local.keep\n', 'a.txt': 'one\n' });
+  write(folder, '.env', 'SECRET\n');
+  fs.chmodSync(path.join(folder, '.env'), 0o600);
+  write(folder, 'sub/local.txt', 'mine\n');
+  const { id } = await lib.checkpoint(folder);
+  write(folder, '.gitignore', '\n');
+  fs.rmSync(path.join(folder, 'sub/.gitignore'));
+  write(folder, 'sub/local.keep', 'new, and never ignored\n');
+  write(folder, 'new.txt', 'new\n');
+  const { saved, files } = await lib.restore(folder, id);
+  assert.equal(read(folder, '.env'), 'SECRET\n');
+  assert.equal(fs.statSync(path.join(folder, '.env')).mode & 0o777, 0o600);
+  assert.equal(read(folder, 'sub/local.txt'), 'mine\n');
+  assert.deepEqual(files.sort(), ['.gitignore', 'new.txt', 'sub/.gitignore', 'sub/local.keep']);
+  assert.equal(fs.existsSync(path.join(folder, 'new.txt')), false);
+  assert.equal(run(folder, 'show', `${saved}:.env`), 'SECRET', 'the copy made first has everything');
+});
+
 test('a file that changes during the undo stops it, and nothing changes', async (t) => {
   const { folder, root } = await makeTask(t, { 'a.txt': 'one\n', 'z.txt': 'one\n' });
   const { id } = await lib.checkpoint(folder);
