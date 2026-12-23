@@ -80,6 +80,7 @@ function start(folder, { settings = {}, tabGroups = [] } = {}) {
     },
   };
   delete require.cache[require.resolve('../extension.js')];
+  delete require.cache[require.resolve('../lib/tabs.js')];
   require('../extension.js').activate({ subscriptions: [] });
   board.rows = () => board.provider.getChildren();
   board.items = async () => (await board.rows()).map((row) => board.provider.getTreeItem(row));

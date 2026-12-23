@@ -101,7 +101,8 @@ Plain JavaScript, with no dependencies and no build step.
 
 - `lib/git.js`: all Git access. It has a fixed list of allowed Git commands; push, merge and delete are not on it.
 - `lib/agents.js`: prompts, and the exact arguments for each agent.
-- `extension.js`: the list, the tabs and the commands.
+- `lib/tabs.js`: starting, finding and placing the agent tabs.
+- `extension.js`: the task list and its commands.
 
 - `npm test`: quick tests on throwaway repos, with a stand-in for VS Code.
 - `npm run test:vscode`: opens a real VS Code window for a few seconds, with a temporary profile, a throwaway repo and fake agents. Your own settings and logins are not used.
