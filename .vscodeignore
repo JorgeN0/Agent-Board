@@ -4,3 +4,4 @@
 test/**
 *.vsix
 CLAUDE.md
+docs/**

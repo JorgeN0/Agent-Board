@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { agentFor, buildLaunch, programExists, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
+const { agentFor, buildChatLaunch, buildLaunch, programExists, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
   const args = (agent, action) => {
@@ -71,4 +71,19 @@ test('finds programs by full path or on the PATH, and ignores folders and plain 
   assert.equal(programExists('sh', '/nowhere'), false);
   assert.equal(programExists('/bin', ''), false);
   assert.equal(programExists(__filename, ''), false);
+});
+
+test('exact arguments for the chat panel', () => {
+  const base = [
+    '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages',
+    '--permission-prompt-tool', 'stdio', '--disallowedTools',
+  ];
+  const claude = buildChatLaunch('claude');
+  assert.deepEqual([claude.program, ...claude.args], ['claude', ...base, 'AskUserQuestion', '--verbose']);
+  assert.equal(claude.env.ANTHROPIC_API_KEY, null);
+  assert.deepEqual(buildChatLaunch('claude', { resume: 'abc' }).args.slice(-2), ['--resume', 'abc']);
+  assert.deepEqual(buildChatLaunch('claude', { isReview: true }).args, [
+    ...base, 'AskUserQuestion,ExitPlanMode,Edit,Write,NotebookEdit', '--verbose', '--permission-mode', 'plan',
+  ]);
+  assert.deepEqual(buildChatLaunch('astra'), { program: 'codex', args: ['app-server'], env: {}, model: 'gpt-6.3-astra' });
 });
