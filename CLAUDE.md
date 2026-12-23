@@ -23,8 +23,9 @@ These come from the owner's brief. Ask before changing anything that touches the
 
 - **Never handle logins.** Do not read, store or ask for tokens, keys or credential files, and do not use the Claude Agent SDK. Only start the unmodified `claude` and `codex` programs.
 - **No API charges.** Claude is started without the variables in `BILLING_VARIABLES` (`lib/agents.js`), because they outrank the subscription login.
-- **Never push, merge or delete work**, in the extension or while developing it. The owner pushes.
-- **Keep each agent's safety prompts on.** No flags that skip permissions or loosen the sandbox.
+- **Never push.** The owner pushes. While developing, never merge or delete the owner's work either.
+- **Merge, remove and undo only as the owner allowed on 2026-12-22**: always after a confirmation, never with force. A merge or removal needs everything committed and no agent at work. A removal also needs the branch to be merged, and names the ignored files that go with it. An undo first saves a copy of the present files.
+- **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`) or loosens the sandbox.
 - **Text is never a command.** Programs get an argument list, never a shell string. Prompts start with a fixed word (`Task:`, `Review:`) so that a leading `-` is not read as an option.
 - **Personal use only.** The package stays `private`, and its name and logo must not use "Claude Code" or "Anthropic".
 - Do not install the extension or test on the owner's real projects. Use a throwaway repo.
