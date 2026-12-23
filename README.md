@@ -46,6 +46,8 @@ Good to know:
 - Both agents ask whether you trust a new folder the first time. Codex also asks before it commits, because a task's Git data lives in the main folder. Both are expected.
 - A reviewer starts read-only, but it can still ask for permission to change something. Say no.
 - For a second review, close the review tab and hand over again.
+- Tabs are matched to tasks by folder, so a task keeps its tab even if the agent switches branch. If you rename a tab yourself, Agent Board loses track of it after a window reload. Two worktrees you made by hand with the same folder name can also be mixed up after a reload.
+- During a rebase a task disappears from the list, because it is not on a branch. It comes back when the rebase is finished.
 - If several folders are open in one window, only the first is used.
 
 ### Turn off terminal revival
@@ -68,7 +70,7 @@ These can only be set for your computer, not by a project, so a project cannot c
 | `agentBoard.codexPath` | `codex` |
 | `agentBoard.astraModel` | `gpt-6.3-astra` |
 
-If a tab says the program cannot be found, put its full path here (`command -v claude` prints it).
+If Agent Board says it could not find a program, put its full path here (`command -v claude` prints it).
 
 ## Billing
 
@@ -91,7 +93,7 @@ Git refuses if the folder has uncommitted or new files, or if the branch is not 
 code --uninstall-extension local.agent-board
 ```
 
-Your task folders and branches stay. The only other thing left behind is two lines per task in the project's `.git/config` (`agentBoardAgent` and `agentBoardBase`), which Git removes together with the branch.
+Your task folders and branches stay. Each task also keeps two lines in the project's `.git/config` (`agentBoardAgent` and `agentBoardBase`). They do nothing without the extension, and Git removes them when you delete the branch.
 
 ## Develop
 
@@ -101,4 +103,5 @@ Plain JavaScript, with no dependencies and no build step.
 - `lib/agents.js`: prompts, and the exact arguments for each agent.
 - `extension.js`: the list, the tabs and the commands.
 
-Run `npm test`. The tests use throwaway repos and a stand-in for VS Code.
+- `npm test`: quick tests on throwaway repos, with a stand-in for VS Code.
+- `npm run test:vscode`: opens a real VS Code window for a few seconds, with a temporary profile, a throwaway repo and fake agents. Your own settings and logins are not used.

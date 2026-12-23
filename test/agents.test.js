@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { agentFor, buildLaunch, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
+const { agentFor, buildLaunch, programExists, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
   const args = (agent, action) => {
@@ -59,7 +59,16 @@ test('uses the stored agent, then the branch prefix, then nothing', () => {
   assert.equal(agentFor({ branch: 'claude' }), null);
 });
 
-test('tab names differ per agent, branch and role', () => {
-  const names = [tabName('claude', 'a'), tabName('claude', 'b'), tabName('astra', 'a'), tabName('astra', 'a', true)];
+test('tab names differ per agent, folder and role', () => {
+  assert.equal(tabName('claude', '/x/shop-fix'), 'Claude: shop-fix');
+  const names = [tabName('claude', '/a'), tabName('claude', '/b'), tabName('astra', '/a'), tabName('astra', '/a', true)];
   assert.equal(new Set(names).size, 4);
+});
+
+test('finds programs by full path or on the PATH, and ignores folders and plain files', () => {
+  assert.equal(programExists(process.execPath, ''), true);
+  assert.equal(programExists('sh', '/nowhere:/bin'), true);
+  assert.equal(programExists('sh', '/nowhere'), false);
+  assert.equal(programExists('/bin', ''), false);
+  assert.equal(programExists(__filename, ''), false);
 });

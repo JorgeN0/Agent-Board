@@ -163,6 +163,8 @@ test('notices uncommitted work in the main folder', async (t) => {
   assert.equal(await lib.hasUncommitted(main), false);
   write(main, 'new.txt', 'x');
   assert.equal(await lib.hasUncommitted(main), true);
+  run(main, 'config', 'status.showUntrackedFiles', 'no');
+  assert.equal(await lib.hasUncommitted(main), true);
 });
 
 test('reading a task never writes to its index, so it cannot block an agent\'s commit', async (t) => {
@@ -177,12 +179,56 @@ test('reading a task never writes to its index, so it cannot block an agent\'s c
   assert.ok(before.equals(fs.readFileSync(index)));
 });
 
+test('notices an edit made in the same instant as the index was written', async (t) => {
+  const { main } = makeRepo(t);
+  const task = await lib.createTask(await mainOf(main), 'claude', 'instant');
+  const file = path.join(task.folder, 'a.txt');
+  const index = path.join(run(task.folder, 'rev-parse', '--absolute-git-dir'), 'index');
+  const instant = new Date(2020, 1, 1);
+  run(main, 'config', 'core.trustctime', 'false'); // A test cannot set a file's ctime.
+  fs.utimesSync(file, instant, instant);
+  run(task.folder, 'update-index', '--refresh');
+  fs.utimesSync(index, instant, instant);
+  fs.writeFileSync(file, 'two\n'); // Same size as "one\n".
+  fs.utimesSync(file, instant, instant);
+  assert.deepEqual((await lib.listChanges(task, await mainOf(main))).files, [{ path: 'a.txt', status: 'M' }]);
+});
+
+test('refuses places that only look free, before creating anything', async (t) => {
+  const { root, main } = makeRepo(t);
+  const project = await mainOf(main);
+  fs.symlinkSync('/nowhere/at/all', path.join(root, 'project-link'));
+  await assert.rejects(lib.createTask(project, 'claude', 'link'), /already exists/);
+  run(main, 'worktree', 'add', '-q', '-b', 'old', path.join(root, 'project-old'));
+  fs.rmSync(path.join(root, 'project-old'), { recursive: true });
+  await assert.rejects(lib.createTask(project, 'claude', 'old'), /still remembers a deleted task/);
+  run(main, 'branch', 'astra');
+  await assert.rejects(lib.createTask(project, 'astra', 'x'), /A branch called "astra" exists/);
+  assert.equal(run(main, 'branch', '--list', 'claude/*', 'astra/*'), '');
+});
+
+test('says what is left behind when creating a task fails half-way', async (t) => {
+  const { main } = makeRepo(t);
+  const hook = path.join(main, '.git/hooks/post-checkout');
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, '#!/bin/sh\necho hook says no >&2\nexit 1\n', { mode: 0o755 });
+  await assert.rejects(lib.createTask(await mainOf(main), 'claude', 'x'), (error) => {
+    assert.match(error.message, /^hook says no/);
+    assert.match(error.message, /partly created.*the branch "claude\/x" and the folder ".*project-x"/);
+    return true;
+  });
+  assert.equal((await lib.listTasks(main)).tasks.length, 1); // Still usable from the list.
+});
+
 test('refuses every Git command that could push, merge, delete or undo work', async (t) => {
   const { main } = makeRepo(t);
   for (const args of [
     ['push'], ['merge', 'x'], ['pull'], ['rebase'], ['reset', '--hard'], ['clean', '-fd'], ['checkout', '.'],
     ['branch', '-D', 'x'], ['worktree', 'remove', 'x'], ['worktree', 'prune'], ['stash'], ['commit'],
     ['-c', 'alias.show=!true', 'show'], ['credential', 'fill'], ['config', '--global', 'x.y', 'z'],
+    ['config', '--local', '--unset', 'x.y'], ['config', '--local', 'core.hooksPath', 'x'],
+    ['diff', '--name-status', '--output=a.txt', 'HEAD'], ['show', '--no-ext-diff', '--outp=a.txt', 'HEAD'],
+    ['worktree', 'add', '-f', '-B', 'main', '../x'], ['worktree', 'add', '--no-track', '-b', 'x', '-f', '--', '../x'],
   ]) {
     await assert.rejects(lib.git(main, args), /does not run/, args.join(' '));
   }

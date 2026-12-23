@@ -7,10 +7,17 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const Module = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { run, makeRepo, write, commitAll } = require('./helpers');
 const manifest = require('../package.json');
+
+// Programs called `claude` and `codex` that only have to exist: these tests never start them.
+const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-bin-'));
+for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n', { mode: 0o755 });
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+test.after(() => fs.rmSync(bin, { recursive: true, force: true }));
 
 let vscode; // The stand-in for the running test. The extension asks for it with require('vscode').
 const realLoad = Module._load;
@@ -25,7 +32,7 @@ class Uri {
 
 /** Starts the extension on `folder`. `answers` are given, in order, to whatever it asks. */
 function start(folder, { settings = {}, tabGroups = [] } = {}) {
-  const board = { terminals: [], errors: [], infos: [], asked: [], diffs: [], answers: [], commands: {} };
+  const board = { terminals: [], errors: [], infos: [], asked: [], diffs: [], answers: [], commands: {}, refreshes: 0 };
   const answer = (kind, detail) => {
     board.asked.push({ kind, ...detail });
     assert.ok(board.answers.length, `unexpected question: ${JSON.stringify(detail)}`);
@@ -38,7 +45,7 @@ function start(folder, { settings = {}, tabGroups = [] } = {}) {
     ViewColumn: { Active: -1, One: 1, Two: 2 },
     ThemeIcon: class { constructor(id) { this.id = id; } },
     TreeItem: class { constructor(label) { this.label = label; } },
-    EventEmitter: class { event = listen; fire() {} dispose() {} },
+    EventEmitter: class { event = listen; fire() { board.refreshes += 1; } dispose() {} },
     window: {
       terminals: board.terminals,
       tabGroups: { all: tabGroups },
@@ -53,12 +60,13 @@ function start(folder, { settings = {}, tabGroups = [] } = {}) {
         const label = answer('pick', { title: options.title, labels: items.map((i) => i.label) });
         return items.find((i) => i.label === label);
       },
-      showWarningMessage: async (message) => answer('warning', { message }),
+      showWarningMessage: async (message, options) =>
+        (options?.modal ? answer('warning', { message }) : void board.infos.push(message)),
       showErrorMessage: (message) => board.errors.push(message),
       showInformationMessage: (message) => board.infos.push(message),
       withProgress: (options, work) => work(),
       onDidOpenTerminal: listen,
-      onDidCloseTerminal: listen,
+      onDidCloseTerminal: (handler) => { board.closed = handler; return listen(); },
     },
     workspace: {
       workspaceFolders: folder ? [{ uri: Uri.file(folder) }] : undefined,
@@ -108,7 +116,7 @@ test('New Task creates the folder and opens the agent in it', async (t) => {
   assert.equal(board.terminals.length, 1);
   const { options, shown } = board.terminals[0];
   assert.equal(shown, 1);
-  assert.equal(options.name, 'Claude: claude/fix-login');
+  assert.equal(options.name, 'Claude: project-fix-login');
   assert.equal(options.cwd, path.join(root, 'project-fix-login'));
   assert.equal(options.shellPath, 'claude');
   assert.equal(options.shellArgs.length, 1);
@@ -175,7 +183,7 @@ test('Open Agent shows an open tab, also one found again by name; otherwise it o
   assert.equal(board.terminals[0].shown, 2);
 
   board = start(main); // As after a window reload: new extension, but the terminal is still there.
-  const kept = { name: 'Astra: astra/x', shown: 0, show() { this.shown += 1; } };
+  const kept = { name: 'Astra: project-x', shown: 0, show() { this.shown += 1; } };
   board.terminals.push(kept);
   await board.run('openAgent', row);
   assert.equal(kept.shown, 1);
@@ -225,11 +233,11 @@ test('Review Changes opens one diff per file, with the right sides', async (t) =
 
 test('Hand Over opens the other agent read-only, in the same folder, beside the first', async (t) => {
   for (const [label, name, before] of [
-    ['Claude', 'Astra review: claude/x', ['-m', 'gpt-6.3-astra', '-s', 'read-only']],
-    ['Astra', 'Claude review: astra/x', ['--permission-mode', 'plan']],
+    ['Claude', 'Astra review: project-x', ['-m', 'gpt-6.3-astra', '-s', 'read-only']],
+    ['Astra', 'Claude review: project-x', ['--permission-mode', 'plan']],
   ]) {
     const { main } = makeRepo(t);
-    const tabGroups = [{ viewColumn: 1, tabs: [{ label: `${label}: ${label.toLowerCase()}/x` }] }];
+    const tabGroups = [{ viewColumn: 1, tabs: [{ label: `${label}: project-x` }] }];
     const board = start(main, { tabGroups });
     await board.run('newTask', undefined, 'x', label, '');
     const [row] = await board.rows();
@@ -248,6 +256,117 @@ test('Hand Over opens the other agent read-only, in the same folder, beside the 
     await board.run('handOver', row);
     assert.equal(board.terminals.length, 2, 'an open review is shown, not started twice');
     assert.deepEqual(board.errors, []);
+  }
+});
+
+test('a double click starts one review, not two', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const [row] = await board.rows();
+  write(row.task.folder, 'a.txt', 'two\n');
+  await Promise.all([board.run('handOver', row), board.run('handOver', row)]);
+  assert.equal(board.terminals.length, 2);
+  board.terminals.pop();
+  await board.run('handOver', row); // Not blocked afterwards.
+  assert.equal(board.terminals.length, 2);
+});
+
+test('an agent that switches branch keeps its tab, so no second agent starts in its folder', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const [old] = await board.rows();
+  run(old.task.folder, 'switch', '-q', '-c', 'something-else');
+  const [item] = await board.items();
+  assert.equal(item.label, 'something-else');
+  assert.match(item.description, /^Claude .* tab open$/);
+  for (const row of [old, (await board.rows())[0]]) await board.run('openAgent', row);
+  assert.equal(board.terminals.length, 1);
+  board.terminals[0].name = 'renamed by the user';
+  await board.run('openAgent', old);
+  assert.equal(board.terminals.length, 1);
+  assert.deepEqual(board.errors, []);
+});
+
+test('an agent never reviews its own work, even when the branch name points to the other agent', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const [row] = await board.rows();
+  run(row.task.folder, 'switch', '-q', '-c', 'astra/looks-like-the-other');
+  write(row.task.folder, 'a.txt', 'two\n');
+  await board.run('handOver', (await board.rows())[0]);
+  assert.equal(board.terminals[1].name, 'Astra review: project-x');
+});
+
+test('closing a tab updates the list, also when the user renamed it; other terminals do not', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const terminal = Object.assign(board.terminals.pop(), { name: 'renamed', exitStatus: { code: 0 } });
+  const before = board.refreshes;
+  board.closed({ name: 'zsh', exitStatus: { code: 0 } });
+  assert.equal(board.refreshes, before);
+  board.closed(terminal);
+  assert.equal(board.refreshes, before + 1);
+});
+
+test('a missing program is reported before anything is created', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main, { settings: { claudePath: '/nowhere/claude', codexPath: 'no-such-program' } });
+  await board.run('newTask', undefined, 'x', 'Claude');
+  await board.run('newTask', undefined, 'x', 'Astra');
+  assert.match(board.errors[0], /"\/nowhere\/claude".*agentBoard\.claudePath/);
+  assert.match(board.errors[1], /"no-such-program".*agentBoard\.codexPath/);
+  assert.deepEqual(await board.rows(), []);
+  assert.equal(board.terminals.length, 0);
+});
+
+test('explains what to do when there was nothing to continue', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const close = (code) => {
+    const terminal = board.terminals.pop();
+    terminal.exitStatus = { code };
+    board.closed(terminal);
+  };
+  close(1); // A new task that fails is not about continuing.
+  assert.deepEqual(board.infos, []);
+  const [row] = await board.rows();
+  await board.run('openAgent', row, 'Continue last conversation');
+  close(0);
+  assert.deepEqual(board.infos, []);
+  await board.run('openAgent', row, 'Continue last conversation');
+  close(1);
+  assert.match(board.infos[0], /Start fresh/);
+});
+
+test('a row whose folder is gone starts nothing', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main);
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  const [row] = await board.rows();
+  board.terminals.length = 0;
+  fs.rmSync(row.task.folder, { recursive: true });
+  for (const name of ['openAgent', 'reviewChanges', 'handOver']) await board.run(name, row);
+  assert.equal(board.errors.length, 3);
+  assert.match(board.errors[0], /its folder is gone/);
+  assert.equal(board.terminals.length, 0);
+});
+
+test('a review does not cover the work it reviews when the agent has tabs in both columns', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main, { tabGroups: [
+    { viewColumn: 1, tabs: [{ label: 'Claude: project-a' }] }, { viewColumn: 2, tabs: [{ label: 'Claude: project-b' }] },
+  ] });
+  for (const [name, column] of [['a', 2], ['b', 1]]) {
+    await board.run('newTask', undefined, name, 'Claude', '');
+    const row = (await board.rows()).find((r) => r.task.branch === `claude/${name}`);
+    write(row.task.folder, 'a.txt', 'two\n');
+    await board.run('handOver', row);
+    assert.equal(board.terminals.at(-1).options.location.viewColumn, column, name);
   }
 });
 

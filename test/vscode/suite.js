@@ -1,0 +1,204 @@
+'use strict';
+
+// Loaded by VS Code (see run.js). `vscode` is required inside run() so run.js can read STEPS.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+const gitLib = require('../../lib/git');
+const agentsLib = require('../../lib/agents');
+
+const STEPS = [
+  'the commands are registered',
+  'New Task starts Claude and Astra in their task folders',
+  'the two tabs are side by side in the editor area',
+  'a hostile description arrives unchanged and runs nothing',
+  'Review Changes opens the diff with the original text',
+  'Hand Over opens a read-only review beside the first tab',
+  'Open Agent does not start a second tab',
+];
+
+/** Waits up to 10 seconds for `check` to return something truthy. */
+async function until(check, what) {
+  const end = Date.now() + 10_000;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+async function run() {
+  const vscode = require('vscode');
+  const { AGENT_BOARD_TEST_OUT: out, AGENT_BOARD_TEST_REPORT: report } = process.env;
+  const root = path.dirname(report);
+  const project = vscode.workspace.workspaceFolders[0].uri.fsPath;
+  const before = new Set(vscode.window.terminals);
+
+  let answers = [];
+  let errors = [];
+  const answer = (question) => {
+    if (!answers.length) errors.push(`unexpected question: ${question}`);
+    return answers.shift();
+  };
+  const stubs = {
+    showInputBox: async (options) => answer(options.title),
+    showQuickPick: async (items, options) => {
+      const label = answer(options.title);
+      return (await items).find((item) => item.label === label);
+    },
+    showWarningMessage: async (message) => answer(message),
+    showErrorMessage: async (message) => { errors.push(message); },
+  };
+  const notStubbed = Object.entries(stubs).filter(([name, stub]) => {
+    try { vscode.window[name] = stub; } catch { /* reported by command() */ }
+    return vscode.window[name] !== stub;
+  }).map(([name]) => name);
+
+  /** Runs an Agent Board command, answering its questions in order. */
+  async function command(name, row, ...replies) {
+    assert.deepEqual(notStubbed, [], 'cannot replace these vscode.window functions');
+    answers = replies;
+    errors = [];
+    await vscode.commands.executeCommand(`agentBoard.${name}`, row);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(answers, [], 'not every answer was asked for');
+  }
+
+  async function rowFor(name) {
+    const { tasks } = await gitLib.listTasks(project);
+    const task = tasks.find((t) => t.branch.endsWith(`/${name}`));
+    assert.ok(task, `no task "${name}"`);
+    return { task, agent: task.agent };
+  }
+
+  const received = () => fs.readdirSync(out)
+    .filter((file) => file.endsWith('.json'))
+    .map((file) => JSON.parse(fs.readFileSync(path.join(out, file), 'utf8')));
+  const startedIn = (folder, matches = () => true) =>
+    until(() => received().find((r) => r.cwd === folder && matches(r)), `the fake agent in ${folder}`);
+
+  const terminal = (name) => vscode.window.terminals.find((t) => t.name === name);
+  const columnOf = (label) => until(() => vscode.window.tabGroups.all.find((group) =>
+    group.tabs.some((tab) => tab.label === label && tab.input instanceof vscode.TabInputTerminal),
+  )?.viewColumn, `an editor tab "${label}"`);
+
+  function expectedArgs(agent, task, name, description) {
+    const config = vscode.workspace.getConfiguration('agentBoard');
+    const prompt = agentsLib.taskPrompt({ ...task, name, description });
+    return agentsLib.buildLaunch(agent, 'new', prompt, {
+      claudePath: config.get('claudePath'),
+      codexPath: config.get('codexPath'),
+      astraModel: config.get('astraModel'),
+    }).args;
+  }
+
+  async function newTask(name, agent, description) {
+    const { label } = agentsLib.AGENTS[agent];
+    await command('newTask', undefined, name, label, description);
+    const { task } = await rowFor(name);
+    await until(() => terminal(`${label}: project-${name}`), `the terminal for "${name}"`);
+    const got = await startedIn(task.folder);
+    assert.equal(got.tty, true);
+    assert.deepEqual(got.args, expectedArgs(agent, task, name, description));
+    // Astra keeps the variable: that shows the dummy key did reach the terminals.
+    assert.equal(got.key, agent === 'claude' ? null : 'must-not-arrive');
+    return got;
+  }
+
+  const steps = [
+    async () => {
+      await vscode.extensions.getExtension('local.agent-board').activate();
+      const commands = await vscode.commands.getCommands(true);
+      const wanted = ['newTask', 'refresh', 'openAgent', 'reviewChanges', 'handOver'].map((n) => `agentBoard.${n}`);
+      assert.deepEqual(wanted.filter((id) => !commands.includes(id)), []);
+    },
+    async () => {
+      await newTask('one', 'claude', 'first');
+      await newTask('two', 'astra', 'second');
+    },
+    async () => {
+      assert.notEqual(await columnOf('Claude: project-one'), await columnOf('Astra: project-two'));
+    },
+    async () => {
+      const bait = path.join(root, 'BAIT');
+      const description = `-x "q" 'q' $(touch ${bait}); touch ${bait}`;
+      const got = await newTask('hostile', 'claude', description);
+      assert.ok(got.args.at(-1).includes(description));
+      assert.equal(fs.existsSync(bait), false);
+    },
+    async () => {
+      const row = await rowFor('one');
+      const { folder } = row.task;
+      fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n');
+      fs.rmSync(path.join(folder, 'gone.txt'));
+      fs.writeFileSync(path.join(folder, 'new file.txt'), 'new\n');
+
+      let resources;
+      const real = vscode.commands.executeCommand;
+      const spy = (id, ...args) => {
+        if (id === 'vscode.changes') resources = args[1];
+        return real(id, ...args);
+      };
+      try { vscode.commands.executeCommand = spy; } catch { /* the URI is built below instead */ }
+      const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs)
+        .filter((tab) => tab.label.includes('Changes: one')).length;
+      const had = tabs();
+      try {
+        await command('reviewChanges', row);
+      } finally {
+        if (vscode.commands.executeCommand === spy) vscode.commands.executeCommand = real;
+      }
+      await until(() => tabs() > had, 'a "Changes: one" tab');
+
+      let original = resources?.find(([uri]) => path.basename(uri.fsPath) === 'a.txt')?.[1];
+      if (!original) {
+        const { main } = await gitLib.listTasks(project);
+        const { commit } = await gitLib.listChanges(row.task, main);
+        original = vscode.Uri.from({
+          scheme: 'agent-board-original',
+          path: '/a.txt',
+          query: JSON.stringify({ folder, commit, file: 'a.txt' }),
+        });
+      }
+      assert.equal((await vscode.workspace.openTextDocument(original)).getText(), 'one\n');
+    },
+    async () => {
+      const row = await rowFor('one');
+      await command('handOver', row);
+      await until(() => terminal('Astra review: project-one'), 'the review terminal');
+      await startedIn(row.task.folder, (r) => r.args.join(' ').includes('-s read-only'));
+      assert.notEqual(await columnOf('Astra review: project-one'), await columnOf('Claude: project-one'));
+    },
+    async () => {
+      const row = await rowFor('one');
+      await columnOf('Claude: project-one');
+      const count = vscode.window.terminals.length;
+      await command('openAgent', row);
+      assert.equal(vscode.window.terminals.length, count);
+    },
+  ];
+
+  const results = [];
+  try {
+    for (const [index, step] of steps.entries()) {
+      try {
+        await step();
+        results.push({ name: STEPS[index], ok: true });
+      } catch (error) {
+        const asked = errors.length ? ` (${errors.join('; ')})` : '';
+        results.push({ name: STEPS[index], ok: false, error: `${error.message}${asked}` });
+      }
+      // Written after every step, so a run that is stopped for taking too long still says how far it got.
+      fs.writeFileSync(report, JSON.stringify(results, null, 2));
+    }
+  } finally {
+    for (const t of vscode.window.terminals) if (!before.has(t)) t.dispose();
+  }
+  const failed = results.filter((r) => !r.ok);
+  if (failed.length) throw new Error(`${failed.length} of ${results.length} steps failed`);
+}
+
+module.exports = { run, STEPS };

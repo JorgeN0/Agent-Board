@@ -20,18 +20,28 @@ function activate(context) {
     },
   });
 
-  /** Registers a command that reports its errors to the user, then reloads the list. */
+  /**
+   * Registers a command that reports its errors to the user, then reloads the list. A second click
+   * on the same thing is ignored until the first is finished, so it cannot start two agents.
+   */
+  const running = new Set();
   const command = (name, run) =>
-    vscode.commands.registerCommand(`agentBoard.${name}`, async (row) => {
+    vscode.commands.registerCommand(`agentBoard.${name}`, async (clicked) => {
+      const row = clicked || view.selection[0];
+      const key = `${name} ${name === 'newTask' ? '' : row?.task?.folder}`;
+      if (running.has(key)) return;
+      running.add(key);
       try {
-        await run(row || view.selection[0]);
+        await run(row);
       } catch (error) {
         vscode.window.showErrorMessage(`Agent Board: ${error.message}`);
+      } finally {
+        running.delete(key);
       }
       refresh();
     });
   const refreshIfOurs = (terminal) => {
-    if (isOurTab(terminal.name)) refresh();
+    if (started.has(terminal) || isOurTab(terminal.name)) refresh();
   };
 
   context.subscriptions.push(
@@ -51,7 +61,10 @@ function activate(context) {
     view.onDidChangeVisibility(({ visible }) => visible && refresh()),
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
     vscode.window.onDidOpenTerminal(refreshIfOurs),
-    vscode.window.onDidCloseTerminal(refreshIfOurs),
+    vscode.window.onDidCloseTerminal((terminal) => {
+      explainQuickExit(terminal);
+      refreshIfOurs(terminal);
+    }),
   );
 }
 
@@ -100,10 +113,12 @@ async function loadRows(view) {
 // Shows the "No tasks yet" text only when the project could be read.
 const setReady = (ready) => vscode.commands.executeCommand('setContext', 'agentBoard.ready', ready);
 
-function toTreeItem({ task, agent, count, problem }) {
-  const isOpen = Boolean(agent && findTab(agentsLib.tabName(agent, task.branch)));
+function toTreeItem({ task, agent: assigned, count, problem }) {
+  const working = agentAtWork(task.folder);
+  const isOpen = Boolean(working);
+  const agent = working || assigned;
   const item = new vscode.TreeItem(shortName(task));
-  item.id = task.branch;
+  item.id = task.folder;
   item.description = [
     agent ? AGENTS[agent].label : 'No agent',
     problem ? 'changes unknown' : `${count} ${count === 1 ? 'file' : 'files'} changed`,
@@ -126,43 +141,93 @@ function shortName({ branch }) {
 // ---------------------------------------------------------------------------------------------
 // Agent tabs
 
-const findTab = (name) => vscode.window.terminals.find((t) => t.name === name && !t.exitStatus);
+// What this window started: from terminal to { agent, folder, isReview, action, at }.
+// It keeps working when a tab is renamed. After a window reload it is empty, and names are used.
+const started = new WeakMap();
+
+function findTab(agent, folder, isReview = false) {
+  const name = agentsLib.tabName(agent, folder, isReview);
+  return vscode.window.terminals.find((terminal) => {
+    if (terminal.exitStatus) return false;
+    const tab = started.get(terminal);
+    if (!tab) return terminal.name === name;
+    return tab.agent === agent && tab.folder === folder && tab.isReview === isReview;
+  });
+}
+
+/** The agent whose (non-review) tab is open in this folder, whatever branch it is on by now. */
+const agentAtWork = (folder) => Object.keys(AGENTS).find((agent) => findTab(agent, folder));
 
 const isTabOf = (agent, name) =>
   name.startsWith(agentsLib.tabName(agent, '')) || name.startsWith(agentsLib.tabName(agent, '', true));
 const isOurTab = (name) => Object.keys(AGENTS).some((agent) => isTabOf(agent, name));
 
-/** Puts the two agents side by side: a tab goes in the column the other agent is not using. */
-function columnFor(agent) {
+/**
+ * Puts the two agents side by side: a tab goes in the column the other agent is not using. The
+ * other agent's tab for the same task counts first, so a review never covers the work it reviews.
+ */
+function columnFor(agent, folder) {
   const other = agentsLib.otherAgent(agent);
-  const group = vscode.window.tabGroups.all.find((g) => g.tabs.some((tab) => isTabOf(other, tab.label)));
+  const sameTask = [agentsLib.tabName(other, folder), agentsLib.tabName(other, folder, true)];
+  const groupWith = (matches) => vscode.window.tabGroups.all.find((g) => g.tabs.some((tab) => matches(tab.label)));
+  const group = groupWith((label) => sameTask.includes(label)) || groupWith((label) => isTabOf(other, label));
   if (!group) return vscode.ViewColumn.Active;
   return group.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Two : vscode.ViewColumn.One;
 }
 
-function startAgent(task, agent, action, prompt) {
+function launchSettings() {
   const config = vscode.workspace.getConfiguration('agentBoard');
-  const { program, args, env } = agentsLib.buildLaunch(agent, action, prompt, {
-    claudePath: config.get('claudePath'),
-    codexPath: config.get('codexPath'),
-    astraModel: config.get('astraModel'),
-  });
+  return Object.fromEntries(['claudePath', 'codexPath', 'astraModel'].map((key) => [key, config.get(key)]));
+}
+
+/** Stops with a clear message if the agent's program is not on this computer. */
+function requireProgram(agent) {
+  const { program } = agentsLib.buildLaunch(agent, 'continue', undefined, launchSettings());
+  if (agentsLib.programExists(program)) return;
+  throw new Error(`Could not find the program "${program}". Install it, or put its full path in the setting agentBoard.${AGENTS[agent].pathSetting}.`);
+}
+
+function startAgent(task, agent, action, prompt) {
+  requireProgram(agent);
+  const { program, args, env } = agentsLib.buildLaunch(agent, action, prompt, launchSettings());
+  const isReview = action === 'review';
   // The program and its arguments are passed separately, never as one command line, so nothing in
   // a task description can run as a command.
   const terminal = vscode.window.createTerminal({
-    name: agentsLib.tabName(agent, task.branch, action === 'review'),
+    name: agentsLib.tabName(agent, task.folder, isReview),
     cwd: task.folder,
     shellPath: program,
     shellArgs: args,
     env,
-    iconPath: new vscode.ThemeIcon(action === 'review' ? 'eye' : 'terminal'),
-    location: { viewColumn: columnFor(agent) },
+    iconPath: new vscode.ThemeIcon(isReview ? 'eye' : 'terminal'),
+    location: { viewColumn: columnFor(agent, task.folder) },
   });
+  started.set(terminal, { agent, folder: task.folder, isReview, action, at: Date.now() });
   terminal.show();
 }
 
-/** The task's agent. Asks, and remembers the answer, when the branch name does not tell. */
-async function resolveAgent({ task, agent }) {
+/** Both programs stop at once when there is nothing to continue. Says what to do about it. */
+function explainQuickExit(terminal) {
+  const tab = started.get(terminal);
+  if (tab?.action !== 'continue' || !terminal.exitStatus?.code || Date.now() - tab.at > 10_000) return;
+  vscode.window.showWarningMessage(
+    `${AGENTS[tab.agent].label} stopped right away. If this task has no earlier conversation, open it again and choose "Start fresh".`,
+  );
+}
+
+/** Reads a row's task from Git again: the list may be out of date. Matches by folder, not branch. */
+async function reload({ task }) {
+  const { main, tasks } = await loadProject();
+  const current = tasks.find((t) => t.folder === task.folder);
+  if (!current) {
+    throw new Error(`"${shortName(task)}" cannot be used right now: its folder is gone, or it is not on a branch (for example during a rebase).`);
+  }
+  return { task: current, main };
+}
+
+/** The task's agent. Asks, and remembers the answer, when nothing tells. */
+async function resolveAgent(task) {
+  const agent = agentAtWork(task.folder) || agentsLib.agentFor(task);
   if (agent) return agent;
   const picked = await pickAgent(`Which agent works on "${task.branch}"?`);
   if (picked) await gitLib.storeAgent(task.folder, task.branch, picked);
@@ -200,7 +265,9 @@ async function newTask() {
   if (!name) return;
   const agent = await pickAgent('New Task: agent');
   if (!agent) return;
-  const plan = await gitLib.planTask(main, agent, name); // Fails here if the name is taken.
+  // Both of these fail, if they must, before the description is asked for and anything is created.
+  requireProgram(agent);
+  const plan = await gitLib.planTask(main, agent, name);
   const description = await askDescription('New Task: description (optional)');
   if (description === undefined) return;
 
@@ -222,12 +289,12 @@ async function newTask() {
 }
 
 async function openAgent(row) {
-  const agent = await resolveAgent(row);
-  if (!agent) return;
-  const { task } = row;
-  const tab = findTab(agentsLib.tabName(agent, task.branch));
-  if (tab) return tab.show();
+  const working = agentAtWork(row.task.folder);
+  if (working) return findTab(working, row.task.folder).show();
 
+  const { task } = await reload(row);
+  const agent = await resolveAgent(task);
+  if (!agent) return;
   const resume = { label: 'Continue last conversation' };
   const fresh = { label: 'Start fresh' };
   const choice = await vscode.window.showQuickPick([resume, fresh], {
@@ -240,9 +307,8 @@ async function openAgent(row) {
   startAgent(task, agent, 'new', agentsLib.taskPrompt({ ...task, name: shortName(task), description }));
 }
 
-/** Reads the task's changes now, not from the list, which may be out of date. */
-async function currentChanges({ task }) {
-  const { main } = await loadProject();
+/** The task's changes, or null after telling the user that there are none. */
+async function changesOf(task, main) {
   const changes = await gitLib.listChanges(task, main);
   if (changes.files.length) return changes;
   vscode.window.showInformationMessage(`"${shortName(task)}" has no changes yet.`);
@@ -250,9 +316,9 @@ async function currentChanges({ task }) {
 }
 
 async function reviewChanges(row) {
-  const changes = await currentChanges(row);
+  const { task, main } = await reload(row);
+  const changes = await changesOf(task, main);
   if (!changes) return;
-  const { task } = row;
   const resources = changes.files.map(({ path: file, status }) => {
     const modified = vscode.Uri.file(path.join(task.folder, file));
     const original = vscode.Uri.from({
@@ -266,14 +332,14 @@ async function reviewChanges(row) {
 }
 
 async function handOver(row) {
-  const agent = await resolveAgent(row);
+  const { task, main } = await reload(row);
+  const agent = await resolveAgent(task);
   if (!agent) return;
-  const { task } = row;
   const reviewer = agentsLib.otherAgent(agent);
-  const tab = findTab(agentsLib.tabName(reviewer, task.branch, true));
+  const tab = findTab(reviewer, task.folder, true);
   if (tab) return tab.show();
 
-  const changes = await currentChanges(row);
+  const changes = await changesOf(task, main);
   if (!changes) return;
   startAgent(task, reviewer, 'review', agentsLib.reviewPrompt({ branch: task.branch, commit: changes.commit }));
 }
