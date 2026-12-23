@@ -1,0 +1,65 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { agentFor, buildLaunch, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
+
+test('exact arguments for each agent and action', () => {
+  const args = (agent, action) => {
+    const { program, args: list } = buildLaunch(agent, action, 'PROMPT');
+    return [program, ...list];
+  };
+  assert.deepEqual(args('claude', 'new'), ['claude', 'PROMPT']);
+  assert.deepEqual(args('claude', 'continue'), ['claude', '--continue']);
+  assert.deepEqual(args('claude', 'review'), ['claude', '--permission-mode', 'plan', 'PROMPT']);
+  assert.deepEqual(args('astra', 'new'), ['codex', '-m', 'gpt-6.3-astra', 'PROMPT']);
+  assert.deepEqual(args('astra', 'continue'), ['codex', 'resume', '--last', '-m', 'gpt-6.3-astra']);
+  assert.deepEqual(args('astra', 'review'), ['codex', '-m', 'gpt-6.3-astra', '-s', 'read-only', 'PROMPT']);
+});
+
+test('settings change the programs and model; blank settings fall back', () => {
+  const settings = { claudePath: '/x/claude', codexPath: ' ', astraModel: 'other' };
+  assert.equal(buildLaunch('claude', 'continue', undefined, settings).program, '/x/claude');
+  const codex = buildLaunch('astra', 'continue', undefined, settings);
+  assert.deepEqual([codex.program, ...codex.args], ['codex', 'resume', '--last', '-m', 'other']);
+});
+
+test('every Claude tab drops the variables that would bill something other than the plan', () => {
+  for (const action of ['new', 'continue', 'review']) {
+    const { env } = buildLaunch('claude', action, 'x');
+    assert.equal(env.ANTHROPIC_API_KEY, null);
+    assert.equal(env.ANTHROPIC_AUTH_TOKEN, null);
+    assert.ok(Object.values(env).every((value) => value === null));
+  }
+  assert.deepEqual(buildLaunch('astra', 'new', 'x').env, {});
+});
+
+test('the task prompt starts with fixed text and carries the rules', () => {
+  const prompt = taskPrompt({ name: '-x', description: '--help', branch: 'claude/x', folder: '/p-x' });
+  assert.ok(prompt.startsWith('Task: -x\n\n--help\n\n'));
+  for (const part of ['AGENTS.md', '/p-x', 'claude/x', 'Commit your work locally', 'Never push', 'stop and ask']) {
+    assert.ok(prompt.includes(part), part);
+  }
+  assert.match(taskPrompt({ name: 'x', description: '  ', branch: 'b', folder: 'f' }), /No description was given/);
+});
+
+test('the review prompt gives the starting commit and forbids edits', () => {
+  const prompt = reviewPrompt({ branch: 'claude/x', commit: 'abc123' });
+  assert.ok(prompt.startsWith('Review:'));
+  for (const part of ['abc123', 'uncommitted', 'Do not edit', 'most severe first', 'file and line']) {
+    assert.ok(prompt.includes(part), part);
+  }
+});
+
+test('uses the stored agent, then the branch prefix, then nothing', () => {
+  assert.equal(agentFor({ branch: 'claude/x', agent: 'astra' }), 'astra');
+  assert.equal(agentFor({ branch: 'claude/x', agent: 'nonsense' }), 'claude');
+  assert.equal(agentFor({ branch: 'codex/x' }), 'astra');
+  assert.equal(agentFor({ branch: 'feature/x' }), null);
+  assert.equal(agentFor({ branch: 'claude' }), null);
+});
+
+test('tab names differ per agent, branch and role', () => {
+  const names = [tabName('claude', 'a'), tabName('claude', 'b'), tabName('astra', 'a'), tabName('astra', 'a', true)];
+  assert.equal(new Set(names).size, 4);
+});

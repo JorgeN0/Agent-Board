@@ -1,0 +1,172 @@
+{
+  "name": "agent-board",
+  "displayName": "Agent Board",
+  "description": "Run two coding agents on one Git project, each in its own folder and branch.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.151.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Agent Board starts programs in your project folder, so it stays off until you trust the workspace."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentBoard",
+          "title": "Agent Board",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentBoard": [
+        {
+          "id": "agentBoard.tasks",
+          "name": "Tasks",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "agentBoard.tasks",
+        "contents": "No tasks yet. A task is a separate folder and branch with one agent working in it.\n[New Task](command:agentBoard.newTask)",
+        "when": "agentBoard.ready"
+      }
+    ],
+    "commands": [
+      {
+        "command": "agentBoard.newTask",
+        "title": "New Task",
+        "category": "Agent Board",
+        "icon": "$(add)"
+      },
+      {
+        "command": "agentBoard.refresh",
+        "title": "Refresh",
+        "category": "Agent Board",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agentBoard.openAgent",
+        "title": "Open Agent",
+        "category": "Agent Board",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "agentBoard.reviewChanges",
+        "title": "Review Changes",
+        "category": "Agent Board",
+        "icon": "$(diff-multiple)"
+      },
+      {
+        "command": "agentBoard.handOver",
+        "title": "Hand Over for Review",
+        "category": "Agent Board",
+        "icon": "$(eye)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "agentBoard.newTask",
+          "when": "view == agentBoard.tasks",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentBoard.refresh",
+          "when": "view == agentBoard.tasks",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agentBoard.openAgent",
+          "when": "view == agentBoard.tasks",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentBoard.reviewChanges",
+          "when": "view == agentBoard.tasks",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentBoard.handOver",
+          "when": "view == agentBoard.tasks",
+          "group": "inline@3"
+        },
+        {
+          "command": "agentBoard.openAgent",
+          "when": "view == agentBoard.tasks",
+          "group": "1_task@1"
+        },
+        {
+          "command": "agentBoard.reviewChanges",
+          "when": "view == agentBoard.tasks",
+          "group": "1_task@2"
+        },
+        {
+          "command": "agentBoard.handOver",
+          "when": "view == agentBoard.tasks",
+          "group": "1_task@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "agentBoard.openAgent",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.reviewChanges",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.handOver",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agent Board",
+      "properties": {
+        "agentBoard.claudePath": {
+          "type": "string",
+          "default": "claude",
+          "scope": "machine",
+          "description": "The Claude Code program to start: a name on your PATH, or a full path."
+        },
+        "agentBoard.codexPath": {
+          "type": "string",
+          "default": "codex",
+          "scope": "machine",
+          "description": "The Codex program to start: a name on your PATH, or a full path."
+        },
+        "agentBoard.astraModel": {
+          "type": "string",
+          "default": "gpt-6.3-astra",
+          "scope": "machine",
+          "description": "The model Codex is asked to use."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository"
+  }
+}

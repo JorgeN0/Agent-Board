@@ -1,0 +1,202 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const lib = require('../lib/git');
+const { run, makeRepo, write, commitAll } = require('./helpers');
+
+const mainOf = async (folder) => (await lib.listTasks(folder)).main;
+
+test('a new repo has a main folder and no tasks', async (t) => {
+  const { main } = makeRepo(t);
+  const project = await lib.listTasks(main);
+  assert.equal(project.main.path, main);
+  assert.equal(project.main.branch, 'main');
+  assert.deepEqual(project.tasks, []);
+});
+
+test('creates a task beside the main folder and remembers its agent and base', async (t) => {
+  const { root, main } = makeRepo(t);
+  const task = await lib.createTask(await mainOf(main), 'astra', 'Coordinator limits!');
+  assert.deepEqual(task, {
+    folder: path.join(root, 'project-coordinator-limits'),
+    branch: 'astra/coordinator-limits',
+    agent: 'astra',
+    base: 'main',
+  });
+  assert.equal(run(task.folder, 'branch', '--show-current'), 'astra/coordinator-limits');
+  assert.equal(run(main, 'config', '--local', 'branch.astra/coordinator-limits.agentBoardAgent'), 'astra');
+  assert.equal(run(main, 'config', '--local', 'branch.astra/coordinator-limits.agentBoardBase'), 'main');
+  // The same task is seen from the main folder and from inside the task folder.
+  assert.deepEqual((await lib.listTasks(main)).tasks, [task]);
+  assert.deepEqual((await lib.listTasks(task.folder)).tasks, [task]);
+});
+
+test('a new task starts from the main folder\'s current branch and is not set up to push', async (t) => {
+  const { main } = makeRepo(t);
+  run(main, 'config', 'branch.autoSetupMerge', 'always');
+  run(main, 'switch', '-q', '-c', 'develop');
+  write(main, 'dev.txt', 'x');
+  commitAll(main, 'dev');
+  const task = await lib.createTask(await mainOf(main), 'claude', 'x');
+  assert.equal(task.base, 'develop');
+  assert.ok(fs.existsSync(path.join(task.folder, 'dev.txt')));
+  assert.throws(() => run(main, 'config', 'branch.claude/x.merge'));
+});
+
+test('Git forgets the stored agent when the branch is deleted by hand', async (t) => {
+  const { main } = makeRepo(t);
+  const task = await lib.createTask(await mainOf(main), 'claude', 'gone');
+  run(main, 'worktree', 'remove', task.folder);
+  run(main, 'branch', '-q', '-D', task.branch);
+  assert.throws(() => run(main, 'config', '--local', `branch.${task.branch}.agentBoardAgent`));
+});
+
+test('a name that is already taken is refused and nothing is changed', async (t) => {
+  const { root, main } = makeRepo(t);
+  const project = await mainOf(main);
+  await lib.createTask(project, 'claude', 'fix login');
+  await assert.rejects(lib.createTask(project, 'claude', 'Fix Login'), /branch "claude\/fix-login" already exists/);
+  // The other agent would get its own branch, but the same folder.
+  await assert.rejects(lib.createTask(project, 'astra', 'fix login'), /folder .* already exists/);
+  fs.mkdirSync(path.join(root, 'project-other'));
+  await assert.rejects(lib.createTask(project, 'claude', 'other'), /folder .* already exists/);
+  assert.equal((await lib.listTasks(main)).tasks.length, 1);
+  assert.equal(run(main, 'branch', '--list', 'astra/*', 'claude/other'), '');
+});
+
+test('explains why a task cannot be created', async (t) => {
+  const { root, main } = makeRepo(t);
+  await assert.rejects(lib.createTask(await mainOf(main), 'claude', '!!!'), /at least one letter/);
+  run(main, 'switch', '-q', '--detach');
+  await assert.rejects(lib.createTask(await mainOf(main), 'claude', 'x'), /not on a branch/);
+  const empty = path.join(root, 'empty');
+  fs.mkdirSync(empty);
+  run(empty, 'init', '-q', '-b', 'main');
+  await assert.rejects(lib.createTask(await mainOf(empty), 'claude', 'x'), /no commits yet/);
+});
+
+test('lists worktrees made by hand; skips detached and missing ones', async (t) => {
+  const { root, main } = makeRepo(t);
+  run(main, 'worktree', 'add', '-q', '-b', 'my-branch', path.join(root, 'by hand'));
+  run(main, 'worktree', 'add', '-q', '--detach', path.join(root, 'detached'));
+  run(main, 'worktree', 'add', '-q', '-b', 'missing', path.join(root, 'missing'));
+  fs.rmSync(path.join(root, 'missing'), { recursive: true });
+  assert.deepEqual((await lib.listTasks(main)).tasks, [{ folder: path.join(root, 'by hand'), branch: 'my-branch' }]);
+});
+
+test('reads bare, locked and unusual worktree entries', () => {
+  const output = 'worktree /r.git\0bare\0\0worktree /a b\0HEAD 1\0branch refs/heads/x/y\0locked why not\0\0';
+  assert.deepEqual(lib.parseWorktrees(output).map(({ path: p, branch, bare }) => ({ p, branch, bare })), [
+    { p: '/r.git', branch: null, bare: true },
+    { p: '/a b', branch: 'x/y', bare: false },
+  ]);
+});
+
+test('counts committed, uncommitted, staged, untracked and deleted files', async (t) => {
+  const { main } = makeRepo(t, {
+    'commit me.txt': '1\n', 'edit me.txt': '1\n', 'stage me.txt': '1\n', 'delete me.txt': '1\n',
+    'delete and commit.txt': '1\n', 'same.txt': '1\n', '.gitignore': 'ignored/\n',
+  });
+  const task = await lib.createTask(await mainOf(main), 'claude', 'changes');
+  assert.deepEqual((await lib.listChanges(task, await mainOf(main))).files, []);
+
+  write(task.folder, 'commit me.txt', '2\n');
+  write(task.folder, 'new and committed.txt', '1\n');
+  fs.rmSync(path.join(task.folder, 'delete and commit.txt'));
+  commitAll(task.folder, 'work');
+  write(task.folder, 'edit me.txt', '2\n');
+  write(task.folder, 'stage me.txt', '2\n');
+  run(task.folder, 'add', 'stage me.txt');
+  fs.rmSync(path.join(task.folder, 'delete me.txt'));
+  write(task.folder, 'folder with space/untracked é\n"x".txt', '1\n');
+  write(task.folder, 'ignored/no.txt', '1\n');
+
+  // Work on the base branch after the task started must not be counted.
+  write(main, 'same.txt', 'changed on main\n');
+  commitAll(main, 'main moves on');
+
+  const { commit, files } = await lib.listChanges(task, await mainOf(main));
+  assert.deepEqual(Object.fromEntries(files.map((f) => [f.path, f.status])), {
+    'commit me.txt': 'M',
+    'delete and commit.txt': 'D',
+    'delete me.txt': 'D',
+    'edit me.txt': 'M',
+    'folder with space/untracked é\n"x".txt': 'A',
+    'new and committed.txt': 'A',
+    'stage me.txt': 'M',
+  });
+  assert.equal(await lib.readOriginal(task.folder, commit, 'commit me.txt'), '1\n');
+  assert.equal(await lib.readOriginal(task.folder, commit, 'delete me.txt'), '1\n');
+});
+
+test('a renamed file counts as one deleted and one added', async (t) => {
+  const { main } = makeRepo(t);
+  const task = await lib.createTask(await mainOf(main), 'claude', 'rename');
+  run(task.folder, 'config', 'diff.renames', 'true');
+  run(task.folder, 'mv', 'a.txt', 'b.txt');
+  const { files } = await lib.listChanges(task, await mainOf(main));
+  assert.deepEqual(files, [{ path: 'a.txt', status: 'D' }, { path: 'b.txt', status: 'A' }]);
+});
+
+test('a file removed from Git but kept on disk is counted once', async (t) => {
+  const { main } = makeRepo(t);
+  const task = await lib.createTask(await mainOf(main), 'claude', 'untrack');
+  run(task.folder, 'rm', '-q', '--cached', 'a.txt');
+  const { files } = await lib.listChanges(task, await mainOf(main));
+  assert.deepEqual(files, [{ path: 'a.txt', status: 'M' }]);
+});
+
+test('says so when the base branch is gone', async (t) => {
+  const { main } = makeRepo(t);
+  run(main, 'switch', '-q', '-c', 'temp');
+  const task = await lib.createTask(await mainOf(main), 'claude', 'x');
+  run(main, 'switch', '-q', 'main');
+  run(main, 'branch', '-q', '-D', 'temp');
+  await assert.rejects(lib.listChanges(task, await mainOf(main)), /"temp"\) no longer exists/);
+});
+
+test('notices uncommitted work in the main folder', async (t) => {
+  const { main } = makeRepo(t);
+  assert.equal(await lib.hasUncommitted(main), false);
+  write(main, 'new.txt', 'x');
+  assert.equal(await lib.hasUncommitted(main), true);
+});
+
+test('reading a task never writes to its index, so it cannot block an agent\'s commit', async (t) => {
+  const { main } = makeRepo(t);
+  const task = await lib.createTask(await mainOf(main), 'claude', 'busy');
+  // Same content, new date: Git would normally lock and rewrite the index when it notices this.
+  fs.utimesSync(path.join(task.folder, 'a.txt'), new Date(2001, 1, 1), new Date(2001, 1, 1));
+  const index = path.join(run(task.folder, 'rev-parse', '--absolute-git-dir'), 'index');
+  const before = fs.readFileSync(index);
+  assert.deepEqual((await lib.listChanges(task, await mainOf(main))).files, []);
+  assert.equal(await lib.hasUncommitted(task.folder), false);
+  assert.ok(before.equals(fs.readFileSync(index)));
+});
+
+test('refuses every Git command that could push, merge, delete or undo work', async (t) => {
+  const { main } = makeRepo(t);
+  for (const args of [
+    ['push'], ['merge', 'x'], ['pull'], ['rebase'], ['reset', '--hard'], ['clean', '-fd'], ['checkout', '.'],
+    ['branch', '-D', 'x'], ['worktree', 'remove', 'x'], ['worktree', 'prune'], ['stash'], ['commit'],
+    ['-c', 'alias.show=!true', 'show'], ['credential', 'fill'], ['config', '--global', 'x.y', 'z'],
+  ]) {
+    await assert.rejects(lib.git(main, args), /does not run/, args.join(' '));
+  }
+});
+
+test('outside a repository the error says so', async (t) => {
+  const { root } = makeRepo(t);
+  await assert.rejects(lib.listTasks(root), (error) => error.notARepo === true);
+});
+
+test('makes safe names', () => {
+  assert.equal(lib.slugify('  Fix the Café login!  '), 'fix-the-cafe-login');
+  assert.equal(lib.slugify('../../etc'), 'etc');
+  assert.equal(lib.slugify('--force'), 'force');
+  assert.equal(lib.slugify('日本語'), '');
+  assert.ok(!lib.slugify(`${'a'.repeat(49)} b`).endsWith('-'));
+});
