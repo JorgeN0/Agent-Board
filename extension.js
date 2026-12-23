@@ -6,6 +6,7 @@ const path = require('node:path');
 const vscode = require('vscode');
 const gitLib = require('./lib/git');
 const agentsLib = require('./lib/agents');
+const chat = require('./lib/chat');
 const tabs = require('./lib/tabs');
 
 const { AGENTS, shortName } = agentsLib;
@@ -58,6 +59,7 @@ function activate(context) {
     changed,
     view,
     { dispose: () => clearTimeout(timer) },
+    chat.setUp(context, { onAction: runForTask, onChange: refresh }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
     command('newTask', newTask),
     command('refresh', () => {}),
@@ -120,14 +122,29 @@ async function loadRow(task, main) {
 // Shows the "No tasks yet" text only when the project could be read.
 const setReady = (ready) => vscode.commands.executeCommand('setContext', 'agentBoard.ready', ready);
 
+/** The agent that has a chat or a terminal open in this folder, or undefined. */
+const agentAtWork = (folder) => chat.workingChat(folder) || tabs.workingTab(folder);
+
+// The page of a chat has buttons for these two commands.
+function runForTask(name, task) {
+  if (['reviewChanges', 'handOver'].includes(name)) return vscode.commands.executeCommand(`agentBoard.${name}`, { task });
+}
+
+/** What a chat is doing. A terminal does not tell, so for that it is just "tab open". */
+function describeWork(working) {
+  if (!working) return '';
+  const status = working.status?.();
+  return !status || status === 'idle' ? 'tab open' : status;
+}
+
 function toTreeItem({ task, agent: assigned, count, problem }) {
-  const working = tabs.workingTab(task.folder);
+  const working = agentAtWork(task.folder);
   const agent = working?.agent || assigned;
   const changes = problem ? 'changes unknown' : `${count} ${count === 1 ? 'file' : 'files'} changed`;
 
   const item = new vscode.TreeItem(shortName(task));
   item.id = task.folder;
-  item.description = [agent ? AGENTS[agent].label : 'No agent', changes, working && 'tab open']
+  item.description = [agent ? AGENTS[agent].label : 'No agent', changes, describeWork(working)]
     .filter(Boolean).join(' · ');
   item.tooltip = [`Branch: ${task.branch}`, `Folder: ${task.folder}`, problem].filter(Boolean).join('\n');
   item.iconPath = new vscode.ThemeIcon(problem ? 'warning' : working ? 'terminal' : 'git-branch');
@@ -167,19 +184,22 @@ async function newTask() {
 }
 
 async function openAgent(row) {
-  const working = tabs.workingTab(row.task.folder);
-  if (working) return working.terminal.show();
+  const working = agentAtWork(row.task.folder);
+  if (working) return working.show();
 
   const { task } = await reload(row);
   const agent = await resolveAgent(task);
   if (!agent) return;
-  const resume = { label: 'Continue last conversation' };
-  const fresh = { label: 'Start fresh' };
-  const choice = await vscode.window.showQuickPick([resume, fresh], {
-    title: `${AGENTS[agent].label}: ${shortName(task)}`,
-  });
-  if (choice === resume) return tabs.startAgent(task, agent, 'continue');
-  if (choice !== fresh) return;
+  const useChat = opensInChat();
+  if (!useChat || chat.canContinue(agent, task.folder)) {
+    const resume = { label: 'Continue last conversation' };
+    const fresh = { label: 'Start fresh' };
+    const choice = await vscode.window.showQuickPick([resume, fresh], {
+      title: `${AGENTS[agent].label}: ${shortName(task)}`,
+    });
+    if (choice === resume) return useChat ? chat.continueChat(task, agent) : tabs.startAgent(task, agent, 'continue');
+    if (choice !== fresh) return;
+  }
   const description = await askDescription('Start fresh: description (optional)');
   if (description === undefined) return;
   startOnTask(task, agent, shortName(task), description);
@@ -205,13 +225,13 @@ async function handOver(row) {
   const agent = await resolveAgent(task);
   if (!agent) return;
   const reviewer = agentsLib.otherAgent(agent);
-  const tab = tabs.findTab(reviewer, task.folder, true);
-  if (tab) return tab.show();
+  const open = chat.findChat(reviewer, task.folder, true) || tabs.findTab(reviewer, task.folder, true);
+  if (open) return open.show();
 
   const changes = await changesOf(task, main);
   if (!changes) return;
   const prompt = agentsLib.reviewPrompt({ branch: task.branch, commit: changes.commit });
-  tabs.startAgent(task, reviewer, 'review', prompt);
+  startConversation(task, reviewer, 'review', prompt);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -229,7 +249,7 @@ async function reload({ task }) {
 
 /** The task's agent. Asks, and remembers the answer, when nothing tells. */
 async function resolveAgent(task) {
-  const agent = tabs.workingTab(task.folder)?.agent || agentsLib.agentFor(task);
+  const agent = agentAtWork(task.folder)?.agent || agentsLib.agentFor(task);
   if (agent) return agent;
   const picked = await pickAgent(`Which agent works on "${task.branch}"?`);
   if (picked) await gitLib.storeAgent(task.folder, task.branch, picked);
@@ -260,7 +280,15 @@ async function confirmLeavingChanges(base) {
 
 /** Opens a new conversation that begins with the task. */
 function startOnTask(task, agent, name, description) {
-  tabs.startAgent(task, agent, 'new', agentsLib.taskPrompt({ ...task, name, description }));
+  startConversation(task, agent, 'new', agentsLib.taskPrompt({ ...task, name, description }));
+}
+
+const opensInChat = () => vscode.workspace.getConfiguration('agentBoard').get('openIn') !== 'terminal';
+
+/** Begins a conversation where the user wants it: in the chat panel or in a terminal. */
+function startConversation(task, agent, action, prompt) {
+  if (opensInChat()) chat.startChat(task, agent, prompt, action === 'review');
+  else tabs.startAgent(task, agent, action, prompt);
 }
 
 /** The task's changes, or null after telling the user that there are none. */
@@ -314,4 +342,4 @@ const originals = {
   rename: refuse,
 };
 
-module.exports = { activate, deactivate() {} };
+module.exports = { activate, deactivate: chat.closeAll };

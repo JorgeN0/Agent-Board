@@ -9,16 +9,25 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const gitLib = require('../../lib/git');
 const agentsLib = require('../../lib/agents');
 
-const STEPS = [
-  'the commands are registered',
-  'New Task starts Claude and Astra in their task folders',
-  'the two tabs are side by side in the editor area',
-  'a hostile description arrives unchanged and runs nothing',
-  'Review Changes opens the diff with the original text',
-  'Hand Over opens a read-only review beside the first tab',
-  'Open Agent does not start a second tab',
-  'Review Changes stays quick with 20,000 new files',
-];
+// Each group runs in a VS Code of its own, at the same time as the other.
+const STEPS = {
+  terminals: [
+    'the commands are registered',
+    'New Task starts Claude and Astra in their task folders',
+    'the two tabs are side by side in the editor area',
+    'a hostile description arrives unchanged and runs nothing',
+    'Review Changes opens the diff with the original text',
+    'Hand Over opens a read-only review beside the first tab',
+    'Open Agent does not start a second tab',
+    'Review Changes stays quick with 20,000 new files',
+  ],
+  chats: [
+    'New Task opens chats with Claude and Astra, side by side',
+    'an answer in the chat reaches the agent',
+    'Hand Over opens a review chat beside the first',
+    'closing a chat frees the task, and Continue brings the conversation back',
+  ],
+};
 
 /** Waits up to 10 seconds for `check` to return something truthy. */
 async function until(check, what) {
@@ -33,7 +42,7 @@ async function until(check, what) {
 
 async function run() {
   const vscode = require('vscode');
-  const { AGENT_BOARD_TEST_OUT: out, AGENT_BOARD_TEST_REPORT: report } = process.env;
+  const { AGENT_BOARD_TEST_OUT: out, AGENT_BOARD_TEST_REPORT: report, AGENT_BOARD_TEST_GROUP: group } = process.env;
   const root = path.dirname(report);
   const project = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const before = new Set(vscode.window.terminals);
@@ -111,7 +120,23 @@ async function run() {
     return got;
   }
 
-  const steps = [
+  // The extension loaded this same module, so these are its own chats.
+  const findChat = (...args) => require('../../lib/chat').findChat(...args);
+  const eventsOf = (chat, type) => chat.log.events().filter((e) => e.type === type);
+  const chatColumn = (label) => until(() => vscode.window.tabGroups.all.find((group) =>
+    group.tabs.some((tab) => tab.label === label && tab.input instanceof vscode.TabInputWebview),
+  )?.viewColumn, `a chat tab "${label}"`);
+
+  async function newChat(name, agent, description) {
+    await command('newTask', undefined, name, agentsLib.AGENTS[agent].label, description);
+    const { task } = await rowFor(name);
+    const chat = findChat(agent, task.folder);
+    assert.ok(chat, 'no chat opened');
+    await until(() => chat.isReady(), 'the page in the chat');
+    return chat;
+  }
+
+  const terminals = [
     async () => {
       await vscode.extensions.getExtension('local.agent-board').activate();
       const commands = await vscode.commands.getCommands(true);
@@ -190,15 +215,63 @@ async function run() {
     },
   ];
 
+  const chats = [
+    async () => {
+      await vscode.extensions.getExtension('local.agent-board').activate();
+      const count = vscode.window.terminals.length;
+      const claude = await newChat('three', 'claude', 'say hello');
+      const astra = await newChat('four', 'astra', 'say hello');
+      for (const chat of [claude, astra]) {
+        await until(() => chat.status() === 'idle' && eventsOf(chat, 'text').length, 'an answer');
+        assert.deepEqual(eventsOf(chat, 'end'), []);
+      }
+      assert.equal(vscode.window.terminals.length, count);
+      assert.notEqual(await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four'));
+    },
+    async () => {
+      const chat = await newChat('five', 'claude', 'run it');
+      await until(() => chat.status() === 'needs you', 'a question');
+      const [ask] = chat.log.openAsks();
+      await chat.answer(ask.id, 'allow');
+      await until(() => chat.status() === 'idle', 'the end of the turn');
+      assert.equal(eventsOf(chat, 'tool')[0].output, 'hello\n');
+    },
+    async () => {
+      const row = await rowFor('three');
+      fs.writeFileSync(path.join(row.task.folder, 'new.txt'), 'new\n');
+      await command('handOver', row);
+      const review = findChat('astra', row.task.folder, true);
+      assert.ok(review);
+      await until(() => review.isReady(), 'the page in the review');
+      assert.notEqual(await chatColumn('Astra review: project-three'), await chatColumn('Claude: project-three'));
+    },
+    async () => {
+      const row = await rowFor('four');
+      const old = findChat('astra', row.task.folder);
+      const tab = vscode.window.tabGroups.all.flatMap((group) => group.tabs).find((t) => t.label === 'Astra: project-four');
+      await vscode.window.tabGroups.close(tab);
+      await until(() => !findChat('astra', row.task.folder), 'the chat to close');
+      await command('openAgent', row, 'Continue last conversation');
+      const chat = findChat('astra', row.task.folder);
+      assert.notEqual(chat, old);
+      await until(() => chat.isReady(), 'the page in the chat');
+      chat.send('and again');
+      await until(() => chat.status() === 'idle' && eventsOf(chat, 'user').length === 2, 'the second answer');
+      assert.equal(chat.log.sessionId(), old.log.sessionId());
+    },
+  ];
+
+  const steps = { terminals, chats }[group];
+  const names = STEPS[group];
   const results = [];
   try {
     for (const [index, step] of steps.entries()) {
       try {
         await step();
-        results.push({ name: STEPS[index], ok: true });
+        results.push({ name: names[index], ok: true });
       } catch (error) {
         const asked = errors.length ? ` (${errors.join('; ')})` : '';
-        results.push({ name: STEPS[index], ok: false, error: `${error.message}${asked}` });
+        results.push({ name: names[index], ok: false, error: `${error.message}${asked}` });
       }
       // Written after every step, so a run that is stopped for taking too long still says how far it got.
       fs.writeFileSync(report, JSON.stringify(results, null, 2));

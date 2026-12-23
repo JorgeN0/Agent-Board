@@ -2,7 +2,7 @@
   "name": "agent-board",
   "displayName": "Agent Board",
   "description": "Run two coding agents on one Git project, each in its own folder and branch.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "private": true,
   "license": "MIT",
@@ -14,7 +14,8 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onFileSystem:agent-board-original"
+    "onFileSystem:agent-board-original",
+    "onWebviewPanel:agentBoard.chat"
   ],
   "extensionKind": [
     "workspace"
@@ -147,6 +148,20 @@
     "configuration": {
       "title": "Agent Board",
       "properties": {
+        "agentBoard.openIn": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "terminal"
+          ],
+          "enumDescriptions": [
+            "A chat panel with buttons for permission questions.",
+            "The agent's own program in a terminal tab."
+          ],
+          "default": "chat",
+          "scope": "machine",
+          "description": "Where agents open."
+        },
         "agentBoard.claudePath": {
           "type": "string",
           "default": "claude",

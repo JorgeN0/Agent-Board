@@ -1,0 +1,32 @@
+<header class="head">
+  <span class="state" id="state" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="state-word">Idle</span></span>
+  <div class="who">
+    <span class="title" id="title"></span>
+    <span class="branch" id="branch"></span>
+    <span class="badge" id="review" hidden>read-only review</span>
+  </div>
+  <nav class="actions" aria-label="Task actions">
+    <button type="button" class="quiet" data-action="reviewChanges" data-icon="changes" title="Changes" aria-label="Changes"><span class="label">Changes</span></button>
+    <button type="button" class="quiet" data-action="handOver" data-icon="handover" title="Hand over for review" aria-label="Hand over"><span class="label">Hand over</span></button>
+    <button type="button" class="quiet" data-action="openInTerminal" data-icon="terminal" title="Open in terminal" aria-label="Terminal"><span class="label">Terminal</span></button>
+  </nav>
+</header>
+<div class="view">
+  <main class="scroll" id="scroll" tabindex="-1" aria-label="Conversation">
+    <p class="empty" id="empty" hidden></p>
+    <div class="log" id="log"></div>
+  </main>
+  <button type="button" class="jump" id="jump" data-icon="down" hidden>Jump to latest</button>
+</div>
+<footer class="bottom">
+  <div class="pinned" id="pinned" role="region" aria-label="Waiting for your answer" hidden></div>
+  <div class="composer" id="composer">
+    <textarea id="input" rows="1" aria-label="Message" aria-describedby="hint"></textarea>
+    <div class="buttons">
+      <button type="button" class="quiet" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
+      <button type="button" class="primary send" id="send"></button>
+    </div>
+  </div>
+  <div class="foot"><span id="hint"></span><span id="context"></span></div>
+</footer>
+<div class="sr" id="live" aria-live="assertive"></div>

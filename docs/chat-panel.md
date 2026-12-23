@@ -23,7 +23,7 @@ startCodexSession({ program, args, env, cwd, model, isReview, resume, onEvent })
 - `send(text)`: sends a user message. Called before the program is ready, it waits. Called while the agent is busy, it is sent when the turn ends.
 - `answer(id, choice)`: answers an `ask` event. `choice` is `allow`, `allowSession` or `deny`. An unknown or already answered id is ignored.
 - `stop()`: interrupts the current turn. The session stays usable. Open questions are answered with `deny` first.
-- `dispose()`: ends the program. No events follow.
+- `dispose(now)`: ends the program, without waiting for its turn if `now`. No events follow. Resolves when it is gone.
 
 **Plan check.** Before the first message is sent, a session checks how the program is signed in. If it is not the user's plan, it sends nothing, emits `end` with a clear message and stops the program.
 
@@ -47,13 +47,13 @@ Plain JSON. An event with the same `type` and `id` as an earlier one updates it:
 | `{type:'thinking', id, delta}` or `{..., text}` | The agent's reasoning, in the same way |
 | `{type:'tool', id, kind, title, detail?, status, output?, files?}` | Something the agent does. `kind`: `command`, `edit`, `read` or `other`. `status`: `running`, `done`, `failed` or `declined` |
 | `{type:'output', id, delta}` | More output for the tool with this id |
-| `{type:'plan', steps:[{text, status}]}` | The agent's to-do list. `status`: `pending`, `active` or `done` |
+| `{type:'plan', steps:[{text, status}]}` | The agent's to-do list, one per turn. `status`: `pending`, `active` or `done` |
 | `{type:'ask', id, kind, title, detail?, reason?, files?, choices}` | A permission question. `choices` is a list of `{id, label}`, with `allow` first and `deny` last |
 | `{type:'asked', id, choice}` | A question was answered, or withdrawn (`choice: 'deny'`) |
 | `{type:'usage', used, size?}` | Tokens in the conversation, and how many fit |
 | `{type:'notice', level, text}` | A short message. `level`: `info`, `warning` or `error` |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped` or `failed` |
-| `{type:'end', error?}` | The program ended. Nothing can be sent any more |
+| `{type:'end', error?}` | The program ended. The next message the user sends starts it again, in the same conversation |
 
 - `files` is a list of `{path, diff}`. `path` is relative to the task folder when it is inside it. `diff` is a unified diff without file headers.
 - `title` is one short line, such as `Run npm test` or `Edit src/app.js`. `detail` is the full command or input.
@@ -64,7 +64,7 @@ Plain JSON. An event with the same `type` and `id` as an earlier one updates it:
 
 Host to page:
 
-- `{type:'init', task:{name, branch, agent, agentLabel, isReview}, events}`: draws everything again from the start
+- `{type:'init', task:{name, branch, agent, agentLabel, isReview}, chat, events}`: draws everything again from the start. The page keeps `chat` unchanged in `setState({chat, draft})`: after a window reload VS Code hands it back to the host, which needs it to find the conversation
 - `{type:'event', event}`: one new event
 - `{type:'insert', text}`: puts text in the message box at the cursor
 

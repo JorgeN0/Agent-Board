@@ -1,0 +1,113 @@
+'use strict';
+
+// Turns the events of docs/chat-panel.md into the list of entries the page draws. No DOM.
+// The state is changed in place, so a long conversation is not copied for every new word.
+// The host uses this too, to remember a conversation (lib/chat-log.js).
+
+(() => {
+  const MAX_OUTPUT = 20000;
+  const ADDED_TO = { text: 'text', thinking: 'text', output: 'output' };
+
+  const create = () => ({
+    entries: [], byKey: new Map(), thinking: null,
+    session: null, usage: null, busy: false, ended: false, endError: '',
+  });
+
+  /** Applies one event and returns the entries that were added or changed. */
+  function apply(state, event) {
+    const changed = [];
+    const closeThinking = () => {
+      if (!state.thinking) return;
+      state.thinking.done = true;
+      changed.push(state.thinking);
+      state.thinking = null;
+    };
+    const add = (entry, key) => {
+      closeThinking();
+      state.entries.push(entry);
+      if (key) state.byKey.set(key, entry);
+      changed.push(entry);
+      return entry;
+    };
+    const find = (type, id) => state.byKey.get(`${type} ${id}`);
+    const { type } = event;
+
+    if (type === 'session') {
+      state.session = { id: event.id, model: event.model };
+    } else if (type === 'busy') {
+      state.busy = !!event.busy;
+      if (!state.busy) closeThinking();
+    } else if (type === 'usage') {
+      state.usage = { used: event.used, size: event.size };
+    } else if (type === 'text' || type === 'thinking' || type === 'tool' || type === 'ask' || type === 'plan') {
+      const key = `${type} ${type === 'plan' ? '' : event.id}`;
+      const { delta, ...fields } = event;
+      if (typeof fields.output === 'string') fields.output = fields.output.slice(-MAX_OUTPUT);
+      let entry = state.byKey.get(key);
+      if (entry) {
+        Object.assign(entry, fields);
+        changed.push(entry);
+      } else {
+        entry = add(fields, key);
+      }
+      if (delta !== undefined) entry[ADDED_TO[type]] = (entry[ADDED_TO[type]] || '') + delta;
+      if (type === 'thinking' && delta !== undefined) {
+        entry.done = false;
+        state.thinking = entry;
+      }
+    } else if (type === 'output') {
+      const tool = find('tool', event.id);
+      if (tool) {
+        tool.output = ((tool.output || '') + event.delta).slice(-MAX_OUTPUT);
+        changed.push(tool);
+      }
+    } else if (type === 'asked') {
+      const ask = find('ask', event.id);
+      if (ask) {
+        ask.choice = event.choice;
+        changed.push(ask);
+      }
+    } else if (type === 'user' || type === 'notice') {
+      if (type === 'user') state.ended = false; // It starts the program again.
+      add({ ...event });
+    } else if (type === 'turn') {
+      closeThinking();
+      state.byKey.delete('plan '); // The next turn gets a plan of its own, where the user is looking.
+      if (event.status !== 'done') add({ ...event });
+    } else if (type === 'end') {
+      changed.push(...settle(state));
+      state.ended = true;
+      state.endError = event.error || '';
+      add({ ...event });
+    }
+    return changed;
+  }
+
+  const openAsks = (state) => state.entries.filter((e) => e.type === 'ask' && e.choice === undefined);
+
+  /** Closes everything that was still going on when the program ended. Returns the changed entries. */
+  function settle(state) {
+    const changed = openAsks(state);
+    for (const ask of changed) ask.choice = 'deny';
+    for (const entry of state.entries) {
+      if (entry.type !== 'tool' || entry.status !== 'running') continue;
+      entry.status = 'failed';
+      changed.push(entry);
+    }
+    return [...changed, ...apply(state, { type: 'busy', busy: false })];
+  }
+
+  /** Events that lead to this state again, with at most the last `most` entries. */
+  function toEvents({ entries, session, usage, busy }, most = Infinity) {
+    return [
+      ...entries.slice(-most),
+      ...(session ? [{ type: 'session', ...session }] : []),
+      ...(usage ? [{ type: 'usage', ...usage }] : []),
+      { type: 'busy', busy },
+    ];
+  }
+
+  const api = { create, apply, openAsks, settle, toEvents };
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else window.AgentBoardTranscript = api;
+})();
