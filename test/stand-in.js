@@ -27,7 +27,10 @@ class Uri {
   get fsPath() { return this.path; }
 }
 
-/** A chat's tab. `tell` does what the page in it would do; `posted` is what the page was sent. */
+/**
+ * A chat's tab, or the chat view in the side bar. `tell` does what the page in it would do, with
+ * the key of the chat it was last told to draw; `posted` is what the page was sent.
+ */
 class Panel {
   constructor(type, title, column) {
     Object.assign(this, { type, title, column, visible: true, shown: 0, posted: [], closed: false });
@@ -35,8 +38,17 @@ class Panel {
       cspSource: 'self-source',
       asWebviewUri: (uri) => uri.path,
       postMessage: (message) => { this.posted.push(structuredClone(message)); },
-      onDidReceiveMessage: (handler) => { this.tell = handler; },
+      onDidReceiveMessage: (handler) => { this.receive = handler; },
     };
+  }
+  tell(message) {
+    if (!message || typeof message !== 'object' || message.type === 'ready') return this.receive(message);
+    return this.receive({ key: this.posted.findLast((m) => m.type === 'init')?.key, ...message });
+  }
+  onDidChangeVisibility(handler) { this.viewChanged = handler; }
+  show() {
+    this.shown += 1;
+    this.visible = true;
   }
   onDidChangeViewState(handler) { this.viewChanged = handler; }
   onDidDispose(handler) { this.disposed = handler; }
@@ -50,7 +62,7 @@ class Panel {
 }
 
 /** Starts the extension on `folder`. `answers` are given, in order, to whatever it asks. */
-function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere' } = {}) {
+function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map() } = {}) {
   const board = { terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], commands: {}, refreshes: 0 };
   const answer = (kind, detail) => {
     board.asked.push({ kind, ...detail });
@@ -61,7 +73,8 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere' } =
   board.view = { selection: [], message: undefined, onDidChangeVisibility: listen, dispose() {} };
   vscode = {
     Uri,
-    ViewColumn: { Active: -1, One: 1, Two: 2 },
+    Disposable: { from: (...parts) => ({ dispose: () => parts.forEach((part) => part.dispose()) }) },
+    ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2 },
     FileType: { File: 1 },
     RelativePattern: class { constructor(base, pattern) { Object.assign(this, { base, pattern }); } },
     env: { openExternal: (uri) => board.opened.push(uri.text) },
@@ -82,6 +95,7 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere' } =
         board.panels.push(panel);
         return panel;
       },
+      registerWebviewViewProvider: (id, provider) => { board.viewProvider = provider; return listen(); },
       registerWebviewPanelSerializer: (type, serializer) => { board.serializer = serializer; return listen(); },
       showTextDocument: (uri) => board.opened.push(uri.path),
       showInputBox: async (options) => answer('input', { title: options.title }),
@@ -113,6 +127,7 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere' } =
       registerCommand: (id, handler) => { board.commands[id] = handler; return listen(); },
       executeCommand: async (id, ...args) => {
         if (id === 'vscode.changes') board.diffs.push(args);
+        if (id === 'agentBoard.chat.focus') board.focusChat();
         return board.commands[id]?.(...args);
       },
     },
@@ -121,9 +136,28 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere' } =
   delete require.cache[require.resolve('../lib/tabs.js')];
   delete require.cache[require.resolve('../lib/chat.js')];
   const extension = require('../extension.js');
-  extension.activate({ subscriptions: [], extensionUri: Uri.file(path.join(__dirname, '..')), globalStorageUri: Uri.file(storage) });
+  extension.activate({
+    subscriptions: [],
+    extensionUri: Uri.file(path.join(__dirname, '..')),
+    globalStorageUri: Uri.file(storage),
+    workspaceState: {
+      get: (key) => structuredClone(memory.get(key)),
+      update: (key, value) => { memory.set(key, structuredClone(value)); },
+    },
+  });
+  /** Shows the chat view in the side bar, which VS Code makes the first time. */
+  board.focusChat = () => {
+    if (board.sideBar) return board.sideBar.show();
+    board.sideBar = new Panel('agentBoard.chat', 'Chat');
+    board.viewProvider.resolveWebviewView(board.sideBar);
+  };
   board.deactivate = extension.deactivate;
-  board.rows = () => board.provider.getChildren();
+  // What the list shows now; `rows` and `items` are as after Refresh.
+  board.shownItems = async () => (await board.provider.getChildren()).map((row) => board.provider.getTreeItem(row));
+  board.rows = async () => {
+    await board.commands['agentBoard.refresh']();
+    return board.provider.getChildren();
+  };
   board.items = async () => (await board.rows()).map((row) => board.provider.getTreeItem(row));
   board.run = (name, row, ...answers) => {
     board.answers = answers;

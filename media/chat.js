@@ -32,12 +32,21 @@
     other: 'M8 3l5 5-5 5-5-5z',
     shield: 'M8 2l5 2v4c0 3.2-2.3 5.2-5 6-2.7-.8-5-2.8-5-6V4z',
     check: 'M3 8.5l3.5 3.5L13 4.5',
+    back: 'M7 3L2 8l5 5M2 8h12',
+    plus: 'M8 3v10M3 8h10',
+    tab: 'M9 2h5v5M14 2L7 9M12 9.5V14H2V4h4.5',
+    warning: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.1',
   };
 
-  let task = { name: '', agentLabel: 'the agent', isReview: false };
+  const NO_TASK = { name: '', agentLabel: 'the agent', isReview: false };
+  let task = NO_TASK;
+  let key = ''; // Which chat is shown.
+  let inited = false;
+  const drafts = { ...vscode.getState()?.drafts };
   let state = transcript.create();
   const views = new Map(); // entry -> its node and the function that brings it up to date
-  const pins = new Map(); // ask entry -> its copy above the message box
+  let pin; // The first open question, shown above the message box: { entry, node }
+  const held = new Map(); // node -> the text it gets when the selection in it is gone
   const answered = new Set();
   const dirty = new Set();
   let frame = 0;
@@ -69,12 +78,50 @@
     return node;
   }
 
-  const post = (type, more) => vscode.postMessage({ type, ...more });
+  const post = (type, more) => vscode.postMessage({ type, ...(type !== 'ready' && { key }), ...more });
+  const { visible } = markdown;
   const pathButton = (path) => {
-    const node = button('path', path, () => post('openFile', { path }));
-    node.title = `Open ${path}`;
+    const node = button('path', visible(path), () => post('openFile', { path }));
+    node.title = `Open ${visible(path)}`;
     return node;
   };
+
+  const selected = (node) => !getSelection().isCollapsed && getSelection().containsNode(node, true);
+
+  /** Changes a node's text without losing what the user has selected in it. */
+  function setText(node, text) {
+    const old = node.textContent;
+    held.delete(node);
+    if (text === old) return;
+    if (old && node.childNodes.length === 1 && text.startsWith(old)) node.firstChild.appendData(text.slice(old.length));
+    else if (old && selected(node)) held.set(node, text);
+    else node.textContent = text;
+  }
+
+  document.addEventListener('selectionchange', () => {
+    for (const [node, text] of held) if (!selected(node)) setText(node, text);
+  });
+
+  /** Makes `old` like `fresh`, keeping the nodes that can stay, and with them the selection. */
+  function patch(old, fresh) {
+    if (old.nodeName !== fresh.nodeName) return old.replaceWith(fresh);
+    if (old.nodeType === Node.TEXT_NODE) {
+      if (fresh.data === old.data) return;
+      if (fresh.data.startsWith(old.data)) old.appendData(fresh.data.slice(old.length));
+      else old.data = fresh.data;
+      return;
+    }
+    for (const { name } of [...old.attributes]) if (!fresh.hasAttribute(name)) old.removeAttribute(name);
+    for (const { name, value } of fresh.attributes) {
+      // The content security policy refuses a style attribute, but not a change through `style`.
+      if (name !== 'style' && old.getAttribute(name) !== value) old.setAttribute(name, value);
+    }
+    if (old.style) old.style.textAlign = fresh.style.textAlign;
+    const before = [...old.childNodes];
+    const after = [...fresh.childNodes];
+    after.forEach((child, i) => (before[i] ? patch(before[i], child) : old.append(child)));
+    for (const child of before.slice(after.length)) child.remove();
+  }
 
   // ---------------------------------------------------------------- Markdown
 
@@ -90,7 +137,7 @@
         link.title = node.href;
         link.addEventListener('click', (event) => {
           event.preventDefault();
-          post('openLink', { url: node.href });
+          post('openLink', { url: link.title });
         });
         inline(link, node.children);
         parent.append(link);
@@ -106,9 +153,10 @@
   function codeBlock(text, lang) {
     const box = h('div', 'codeblock');
     const bar = h('div', 'codebar');
+    const code = h('code', '', text);
     const copy = button('quiet copy', 'Copy', async () => {
       try {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(code.textContent);
         copy.textContent = 'Copied';
       } catch {
         copy.textContent = 'Could not copy';
@@ -118,7 +166,7 @@
     bar.append(h('span', 'lang', lang), copy);
     const pre = h('pre');
     pre.tabIndex = 0;
-    pre.append(h('code', '', text));
+    pre.append(code);
     box.append(bar, pre);
     return box;
   }
@@ -175,19 +223,25 @@
     }
   }
 
-  /** Redraws only the blocks that changed, so streaming does not disturb what is already there. */
+  const drawn = new WeakMap(); // answer node -> its finished source and how many blocks that made
+  const keys = new WeakMap(); // block node -> what it was made from
+
+  /** Parses only what is not finished, and changes only the blocks that differ. */
   function renderMarkdown(parent, source) {
-    const blocks = markdown.parse(source);
+    let { head = '', count = 0 } = drawn.get(parent) || {};
+    if (!source.startsWith(head)) [head, count] = ['', 0];
+    const { blocks, done, length } = markdown.parseStreaming(source.slice(head.length));
     blocks.forEach((tree, i) => {
-      const key = JSON.stringify(tree);
-      const old = parent.children[i];
-      if (old?.dataset.key === key) return;
+      const made = JSON.stringify(tree);
+      const old = parent.children[count + i];
+      if (old && keys.get(old) === made) return;
       const node = block(tree);
-      node.dataset.key = key;
-      if (old) old.replaceWith(node);
+      if (old) patch(old, node);
       else parent.append(node);
+      keys.set(parent.children[count + i], made);
     });
-    while (parent.children.length > blocks.length) parent.lastElementChild.remove();
+    while (parent.children.length > count + blocks.length) parent.lastElementChild.remove();
+    drawn.set(parent, { head: source.slice(0, head.length + length), count: count + done });
   }
 
   // ---------------------------------------------------------------- Entries
@@ -217,7 +271,7 @@
         const code = h('code');
         for (const line of lines.slice(0, MAX_DIFF_LINES)) {
           const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : line.startsWith('@@') ? 'hunk' : '';
-          code.append(h('span', `line ${kind}`, line || ' '));
+          code.append(h('span', `line ${kind}`, visible(line.replace(/\r$/, '')) || ' '));
         }
         if (lines.length > MAX_DIFF_LINES) code.append(h('span', 'line hunk', `${lines.length - MAX_DIFF_LINES} more lines not shown`));
         pre.append(code);
@@ -226,6 +280,17 @@
       all.append(box);
     }
     return all;
+  }
+
+  /** What the user should know about a step before allowing it, or after it ran. */
+  function warnings(notes) {
+    const box = h('div', 'warnings');
+    for (const note of notes || []) {
+      const line = h('p', 'warn');
+      line.append(icon('warning'), h('span', '', visible(note)));
+      box.append(line);
+    }
+    return box;
   }
 
   /** A button that shows and hides `body`. */
@@ -249,7 +314,7 @@
     const body = h('div', 'thought');
     toggle.append(icon('chevron'), label);
     node.append(toggle, body);
-    const fill = () => { body.textContent = entry.text || ''; };
+    const fill = () => setText(body, entry.text || '');
     disclosure(toggle, body, fill)(false);
     return {
       node,
@@ -275,9 +340,10 @@
     const output = h('pre', 'output');
     detail.tabIndex = 0;
     output.tabIndex = 0;
+    const notes = h('div');
     body.append(detail, changes, output);
     row.append(toggle, file, status);
-    node.append(row, body);
+    node.append(row, notes, body);
     let chosen = false; // Whether it has been opened or closed already, by the user or by default.
     const set = disclosure(toggle, body);
     toggle.addEventListener('click', () => { chosen = true; });
@@ -294,18 +360,20 @@
         const newHead = `${entry.kind}\n${name}\n${only}`;
         if (newHead !== head) {
           head = newHead;
-          label.textContent = name;
+          label.textContent = visible(name);
           toggle.replaceChildren(icon('chevron'), icon(ICONS[entry.kind] ? entry.kind : 'other'), label);
           file.replaceChildren(...(only ? [pathButton(only)] : []));
         }
         node.dataset.status = entry.status;
         status.textContent = STATUS[entry.status] || '';
 
-        detail.textContent = entry.detail || '';
+        if (entry.notes?.length || notes.firstChild) notes.replaceChildren(warnings(entry.notes));
+        setText(detail, visible(entry.detail || ''));
         detail.hidden = !entry.detail || entry.detail === entry.title;
         output.hidden = !entry.output;
         const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
-        output.textContent = entry.output || '';
+        // Only direction marks here: colour codes are common in output, and harmless.
+        setText(output, visible(entry.output || '', /\p{Bidi_Control}/gu));
         if (atEnd) output.scrollTop = output.scrollHeight;
         if (entry.files !== files) {
           files = entry.files;
@@ -342,7 +410,10 @@
           li.append(box, h('span', 'step', step.text), h('span', step.status === 'active' ? 'now' : 'sr', PLAN[step.status] || ''));
           list.append(li);
         }
-        node.replaceChildren(head, list);
+        if (node.firstChild) {
+          patch(node.firstChild, head);
+          patch(node.lastChild, list);
+        } else node.append(head, list);
       },
     };
   }
@@ -362,14 +433,18 @@
     const node = h('section', 'card');
     node.dataset.id = String(entry.id);
     const head = h('div', 'cardhead');
-    head.append(icon('shield'), h('strong', '', entry.title), h('span', 'outcome'));
+    const title = h('strong', '', visible(entry.title));
+    title.title = title.textContent;
+    head.append(icon('shield'), title, h('span', 'count muted'), h('span', 'outcome'));
     const body = h('div', 'cardbody');
+    body.tabIndex = 0;
+    if (entry.notes?.length) body.append(warnings(entry.notes));
     if (entry.detail) {
-      const pre = h('pre', 'detail', entry.detail);
+      const pre = h('pre', 'detail', visible(entry.detail));
       pre.tabIndex = 0;
       body.append(pre);
     }
-    if (entry.reason) body.append(h('p', 'reason', entry.reason));
+    if (entry.reason) body.append(h('p', 'reason', visible(entry.reason)));
     if (entry.files?.length) body.append(diffs(entry.files, true));
     const choices = h('div', 'choices');
     for (const choice of entry.choices || []) {
@@ -383,7 +458,19 @@
       if (answered.has(entry.id)) item.setAttribute('aria-disabled', 'true');
       choices.append(item);
     }
+    const more = h('span', 'more muted', 'Scroll to see all of it');
+    more.hidden = true;
+    choices.append(more);
     node.append(head, body, choices);
+    // Until the end has been in view, say that there is more.
+    let seen = false;
+    const check = () => {
+      if (!body.clientHeight) return;
+      seen ||= body.scrollHeight - body.scrollTop - body.clientHeight < 4;
+      more.hidden = seen;
+    };
+    body.addEventListener('scroll', check);
+    new ResizeObserver(check).observe(body);
     return node;
   }
 
@@ -399,7 +486,7 @@
         node.hidden = entry.choice === undefined; // Until then it is shown above the message box.
         const outcome = node.querySelector('.outcome');
         const label = entry.choices?.find((c) => c.id === entry.choice)?.label;
-        outcome.textContent = entry.choice === 'deny' ? 'Denied' : entry.choice === 'allow' ? 'Allowed' : label || 'Allowed';
+        outcome.textContent = { deny: 'Denied', none: 'Not answered', allow: 'Allowed' }[entry.choice] || label || 'Allowed';
         outcome.dataset.choice = entry.choice || '';
       },
     };
@@ -446,34 +533,39 @@
 
   function drawPins() {
     const open = transcript.openAsks(state);
-    for (const [entry, node] of pins) {
-      if (open.includes(entry)) continue;
-      const hadFocus = node.contains(document.activeElement);
-      node.remove();
-      pins.delete(entry);
+    const [first] = open;
+    const before = pin;
+    if (pin && pin.entry !== first) {
+      const hadFocus = pin.node.contains(document.activeElement);
+      pin.node.remove();
+      pin = undefined;
       if (hadFocus) input.focus();
     }
-    for (const entry of open) {
-      if (pins.has(entry)) continue;
-      const node = askCard(entry);
-      pins.set(entry, node);
-      pinned.append(node);
-      byId('live').textContent = `Permission needed: ${entry.title}`;
+    if (first && !pin) {
+      pin = { entry: first, node: askCard(first) };
+      pinned.append(pin.node);
+      byId('live').textContent = `Permission needed: ${visible(first.title)}`;
     }
-    pinned.hidden = !open.length;
-    if (!open.length) byId('live').textContent = '';
+    if (pin) pin.node.querySelector('.count').textContent = open.length > 1 ? `1 of ${open.length}` : '';
+    pinned.hidden = !first;
+    if (!first) byId('live').textContent = '';
+    if (pin !== before) fit();
   }
 
   function drawChrome() {
-    const [name, word] = state.ended ? ['ended', 'Ended'] : pins.size ? ['ask', 'Needs you']
+    const [name, word] = state.ended ? ['ended', 'Ended'] : pin ? ['ask', 'Needs you']
       : state.busy ? ['working', 'Working'] : ['idle', 'Idle'];
+    byId('state').title = word;
     byId('state').dataset.state = name;
     byId('state-word').textContent = word;
 
     const empty = byId('empty');
-    empty.hidden = !!state.entries.length;
-    empty.textContent = task.isReview ? `Ask ${task.agentLabel} what to look at in these changes.`
-      : `Tell ${task.agentLabel} what to do in this task.`;
+    const none = task === NO_TASK;
+    empty.hidden = !inited || !!state.entries.length;
+    byId('empty-text').textContent = none ? 'Pick a task in the Agent Board list, or make a new one.'
+      : task.isReview ? `Ask ${task.agentLabel} what to look at in these changes.`
+        : `Tell ${task.agentLabel} what to do in this task.`;
+    byId('new-task').hidden = !none;
 
     const text = input.value.trim();
     input.placeholder = `Message ${task.agentLabel}`;
@@ -515,22 +607,37 @@
   }
 
   function init(message) {
-    task = message.task;
-    vscode.setState({ ...vscode.getState(), chat: message.chat });
+    inited = true;
+    task = message.task || NO_TASK;
+    key = message.key;
+    vscode.setState({ chat: message.chat, drafts });
     state = transcript.create();
     views.clear();
-    pins.clear();
+    held.clear();
+    pin = undefined;
     answered.clear();
     dirty.clear();
     log.replaceChildren();
     pinned.replaceChildren();
-    byId('title').textContent = `${task.agentLabel} · ${task.name}`;
+    const sideBar = message.place === 'sideBar';
+    document.body.classList.toggle('sideBar', sideBar);
+    document.body.classList.toggle('none', !message.task);
+    byId('title').textContent = `${task.agentLabel}${sideBar && task.isReview ? ' review' : ''} · ${task.name}`;
     byId('title').title = byId('title').textContent;
-    byId('branch').textContent = task.branch;
-    byId('branch').title = task.branch;
+    byId('branch').textContent = task.branch || '';
+    byId('branch').title = task.branch || '';
     byId('review').hidden = !task.isReview;
-    document.querySelector('[data-action="handOver"]').hidden = task.isReview;
+    const action = (name) => document.querySelector(`[data-action="${name}"]`);
+    action('handOver').hidden = task.isReview;
+    action('workChat').hidden = !task.isReview;
+    action('openInTab').hidden = !sideBar;
+    const again = task.isReview ? 'Review again' : 'New conversation';
+    action('newChat').title = again;
+    action('newChat').setAttribute('aria-label', again);
+    action('newChat').querySelector('.label').textContent = again;
     for (const event of message.events || []) receive(event);
+    input.value = drafts[key] || '';
+    fit();
     follow = true;
     jump.hidden = true;
     flush();
@@ -542,13 +649,23 @@
     input.style.height = 'auto';
     const style = getComputedStyle(input);
     const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const most = parseFloat(style.lineHeight) * 10 + extra;
+    const line = parseFloat(style.lineHeight);
+    // Ten lines, or 30% of the height if that is less, but always one. A question in a low view
+    // needs the room more than a long draft does.
+    const most = pin && innerHeight <= 420 ? line + extra
+      : Math.max(line + extra, Math.min(line * 10 + extra, innerHeight * 0.3));
     input.style.height = `${Math.min(input.scrollHeight, most)}px`;
     input.style.overflowY = input.scrollHeight > most ? 'auto' : 'hidden';
   }
 
+  function keepDraft(of, text) {
+    if (text) drafts[of] = text;
+    else delete drafts[of];
+    vscode.setState({ ...vscode.getState(), drafts });
+  }
+
   function edited() {
-    vscode.setState({ ...vscode.getState(), draft: input.value });
+    keepDraft(key, input.value);
     fit();
     drawChrome();
   }
@@ -606,14 +723,22 @@
     else if (data.type === 'event') {
       receive(data.event);
       schedule();
-    } else if (data.type === 'insert') {
+    } else if (data.type === 'notSent') {
+      if (data.key !== key) {
+        if (!drafts[data.key]) keepDraft(data.key, data.text);
+      } else if (!input.value) {
+        input.value = data.text;
+        edited();
+      }
+    } else if (data.type === 'insert' && data.key === key) {
       input.setRangeText(data.text, input.selectionStart, input.selectionEnd, 'end');
       input.focus();
       edited();
     }
   });
 
-  input.value = vscode.getState()?.draft || '';
+  byId('new-task').addEventListener('click', () => post('action', { name: 'newTask' }));
+  document.body.classList.add('none');
   fit();
   drawChrome();
   post('ready');

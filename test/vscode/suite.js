@@ -22,10 +22,11 @@ const STEPS = {
     'Review Changes stays quick with 20,000 new files',
   ],
   chats: [
-    'New Task opens chats with Claude and Astra, side by side',
+    'New Task shows the chats of Claude and Astra in the side bar',
+    'Open in tab puts two chats side by side',
     'an answer in the chat reaches the agent',
-    'Hand Over opens a review chat beside the first',
-    'closing a chat frees the task, and Continue brings the conversation back',
+    'Hand Over shows a review chat in the side bar',
+    'closing a tab stops nothing, and the chat goes on in the side bar',
   ],
 };
 
@@ -122,10 +123,14 @@ async function run() {
 
   // The extension loaded this same module, so these are its own chats.
   const findChat = (...args) => require('../../lib/chat').findChat(...args);
-  const eventsOf = (chat, type) => chat.log.events().filter((e) => e.type === type);
+  const eventsOf = (chat, type) => chat.log().events().filter((e) => e.type === type);
+  const chatTabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs)
+    .filter((tab) => tab.input instanceof vscode.TabInputWebview);
   const chatColumn = (label) => until(() => vscode.window.tabGroups.all.find((group) =>
     group.tabs.some((tab) => tab.label === label && tab.input instanceof vscode.TabInputWebview),
   )?.viewColumn, `a chat tab "${label}"`);
+  const openIn = (place) =>
+    vscode.workspace.getConfiguration('agentBoard').update('openIn', place, vscode.ConfigurationTarget.Global);
 
   async function newChat(name, agent, description) {
     await command('newTask', undefined, name, agentsLib.AGENTS[agent].label, description);
@@ -135,6 +140,11 @@ async function run() {
     await until(() => chat.isReady(), 'the page in the chat');
     return chat;
   }
+
+  const answered = async (chat) => {
+    await until(() => chat.status() === 'idle' && eventsOf(chat, 'text').length, 'an answer');
+    assert.deepEqual(eventsOf(chat, 'end'), []);
+  };
 
   const terminals = [
     async () => {
@@ -219,45 +229,46 @@ async function run() {
     async () => {
       await vscode.extensions.getExtension('local.agent-board').activate();
       const count = vscode.window.terminals.length;
-      const claude = await newChat('three', 'claude', 'say hello');
-      const astra = await newChat('four', 'astra', 'say hello');
-      for (const chat of [claude, astra]) {
-        await until(() => chat.status() === 'idle' && eventsOf(chat, 'text').length, 'an answer');
-        assert.deepEqual(eventsOf(chat, 'end'), []);
-      }
+      await answered(await newChat('three', 'claude', 'say hello'));
+      await answered(await newChat('four', 'astra', 'say hello'));
       assert.equal(vscode.window.terminals.length, count);
-      assert.notEqual(await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four'));
+      assert.deepEqual(chatTabs(), []);
+    },
+    async () => {
+      await openIn('tab');
+      try {
+        for (const name of ['three', 'four']) await command('openAgent', await rowFor(name));
+        const columns = [await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four')];
+        assert.notEqual(...columns);
+      } finally {
+        await openIn(undefined);
+      }
     },
     async () => {
       const chat = await newChat('five', 'claude', 'run it');
       await until(() => chat.status() === 'needs you', 'a question');
-      const [ask] = chat.log.openAsks();
-      await chat.answer(ask.id, 'allow');
+      const [ask] = chat.log().openAsks();
+      chat.answer(ask.id, 'allow');
       await until(() => chat.status() === 'idle', 'the end of the turn');
       assert.equal(eventsOf(chat, 'tool')[0].output, 'hello\n');
     },
     async () => {
-      const row = await rowFor('three');
+      const row = await rowFor('five');
       fs.writeFileSync(path.join(row.task.folder, 'new.txt'), 'new\n');
       await command('handOver', row);
       const review = findChat('astra', row.task.folder, true);
       assert.ok(review);
       await until(() => review.isReady(), 'the page in the review');
-      assert.notEqual(await chatColumn('Astra review: project-three'), await chatColumn('Claude: project-three'));
     },
     async () => {
       const row = await rowFor('four');
-      const old = findChat('astra', row.task.folder);
-      const tab = vscode.window.tabGroups.all.flatMap((group) => group.tabs).find((t) => t.label === 'Astra: project-four');
-      await vscode.window.tabGroups.close(tab);
-      await until(() => !findChat('astra', row.task.folder), 'the chat to close');
-      await command('openAgent', row, 'Continue last conversation');
       const chat = findChat('astra', row.task.folder);
-      assert.notEqual(chat, old);
-      await until(() => chat.isReady(), 'the page in the chat');
-      chat.send('and again');
+      await vscode.window.tabGroups.close(chatTabs().find((tab) => tab.label === 'Astra: project-four'));
+      await command('openAgent', row);
+      assert.equal(findChat('astra', row.task.folder), chat);
+      await until(() => chat.isReady(), 'the page in the side bar');
+      await chat.send('and again');
       await until(() => chat.status() === 'idle' && eventsOf(chat, 'user').length === 2, 'the second answer');
-      assert.equal(chat.log.sessionId(), old.log.sessionId());
     },
   ];
 

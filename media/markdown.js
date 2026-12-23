@@ -9,6 +9,11 @@
 
 (() => {
   const MAX_DEPTH = 16;
+  // A bigger table is shown as text: its cells are slow to make, and rows times columns has no end.
+  const MAX_COLUMNS = 50;
+  const MAX_CELLS = 2000;
+  // Characters that cannot be seen but change what is read: controls, direction marks, zero widths.
+  const HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]/gu;
   const FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
   const HEADING = /^ {0,3}(#{1,6})(?=\s|$)/;
   const QUOTE = /^ {0,3}> ?/;
@@ -51,7 +56,8 @@
       || tableAlign(lines, i) !== null;
   }
 
-  function parseBlocks(lines, depth) {
+  /** `starts`, if given, gets the line each block begins on. */
+  function parseBlocks(lines, depth, starts) {
     if (depth > MAX_DEPTH) return [{ type: 'paragraph', children: [{ type: 'text', text: lines.join('\n') }] }];
     const blocks = [];
     let i = 0;
@@ -60,7 +66,10 @@
       let match;
       if (isBlank(line)) {
         i += 1;
-      } else if ((match = FENCE.exec(line)) && !(match[2][0] === '`' && match[3].includes('`'))) {
+        continue;
+      }
+      starts?.push(i);
+      if ((match = FENCE.exec(line)) && !(match[2][0] === '`' && match[3].includes('`'))) {
         const [, indent, fence, info] = match;
         const body = [];
         let open = true;
@@ -96,12 +105,17 @@
         i = parseList(lines, i, depth, blocks);
       } else if (tableAlign(lines, i)) {
         const align = tableAlign(lines, i);
-        const head = cells(line).map((cell) => parseInline(cell));
-        const rows = [];
-        for (i += 2; i < lines.length && !isBlank(lines[i]) && lines[i].includes('|'); i += 1) {
-          const row = cells(lines[i]);
-          rows.push(align.map((_, column) => parseInline(row[column] || '')));
+        const from = i;
+        for (i += 2; i < lines.length && !isBlank(lines[i]) && lines[i].includes('|'); i += 1);
+        if (align.length > MAX_COLUMNS || align.length * (i - from - 1) > MAX_CELLS) {
+          blocks.push({ type: 'code', lang: '', text: lines.slice(from, i).join('\n'), open: false });
+          continue;
         }
+        const head = cells(line).map((cell) => parseInline(cell));
+        const rows = lines.slice(from + 2, i).map((text) => {
+          const row = cells(text);
+          return align.map((_, column) => parseInline(row[column] || ''));
+        });
         blocks.push({ type: 'table', align, head, rows });
       } else {
         const text = [line.trim()];
@@ -326,9 +340,32 @@
     return nodes;
   }
 
-  const parse = (source) => parseBlocks(String(source).replace(/\r\n?/g, '\n').replaceAll('\t', '    ').split('\n'), 0);
+  const linesOf = (source) => String(source).replace(/\r\n?/g, '\n').replaceAll('\t', '    ').split('\n');
+  const parse = (source) => parseBlocks(linesOf(source), 0);
 
-  const api = { parse, parseInline };
+  /**
+   * For text that is still arriving. The first `done` blocks are finished: they come from the first
+   * `length` characters, and nothing added later changes them, so only the rest need parsing again.
+   */
+  function parseStreaming(source) {
+    const lines = linesOf(source);
+    const starts = [];
+    const blocks = parseBlocks(lines, 0, starts);
+    for (let done = starts.length - 1; done > 0; done -= 1) {
+      const at = starts[done];
+      // A whole line, after a blank one, that cannot belong to a list before it.
+      if (at === lines.length - 1 || !isBlank(lines[at - 1]) || indentOf(lines[at]) || ITEM.test(lines[at])) continue;
+      const newline = /\r\n?|\n/g;
+      for (let i = 0; i < at; i += 1) newline.exec(source);
+      return { blocks, done, length: newline.lastIndex };
+    }
+    return { blocks, done: 0, length: 0 };
+  }
+
+  const visible = (text, hidden = HIDDEN) => String(text).replace(/\r\n/g, '\n')
+    .replace(hidden, (c) => `\\u${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+
+  const api = { parse, parseStreaming, parseInline, visible };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.AgentBoardMarkdown = api;
 })();

@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { agentFor, buildChatLaunch, buildLaunch, programExists, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
+const { agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, taskPrompt, reviewPrompt, tabName } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
   const args = (agent, action) => {
@@ -86,4 +86,14 @@ test('exact arguments for the chat panel', () => {
     ...base, 'AskUserQuestion,ExitPlanMode,Edit,Write,NotebookEdit', '--verbose', '--permission-mode', 'plan',
   ]);
   assert.deepEqual(buildChatLaunch('astra'), { program: 'codex', args: ['app-server'], env: {}, model: 'gpt-6.3-astra' });
+});
+
+test('every way of starting Claude removes every billing variable', () => {
+  const launches = [buildLaunch('claude', 'new', 'x'), buildChatLaunch('claude'), buildResume('claude', 'id', false)];
+  for (const { env } of launches) {
+    for (const name of ['API_KEY', 'AUTH_TOKEN'].map((end) => `ANTHROPIC_${end}`)
+      .concat(['BEDROCK', 'VERTEX', 'ANTHROPIC_AWS', 'ANTHROPIC_GOOGLE_CLOUD', 'MANTLE', 'GATEWAY'].map((end) => `CLAUDE_CODE_USE_${end}`))) {
+      assert.equal(env[name], null, name);
+    }
+  }
 });

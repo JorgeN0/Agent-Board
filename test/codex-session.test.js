@@ -75,7 +75,7 @@ test('normal work sends no sandbox or approval policy', async (t) => {
 test('a review is read-only, also when resumed', async (t) => {
   const chat = start(t, { isReview: true, resume: 'earlier' });
   assert.equal((await chat.next('session')).id, 'earlier');
-  assert.deepEqual(chat.records()[0].thread, { threadId: 'earlier', cwd: chat.folder, model: 'some-model', sandbox: 'read-only' });
+  assert.deepEqual(chat.records()[0].thread, { threadId: 'earlier', excludeTurns: true, cwd: chat.folder, model: 'some-model', sandbox: 'read-only' });
 });
 
 test('an API key sends nothing and ends', async (t) => {
@@ -152,11 +152,11 @@ for (const [choice, decision, status] of [['allow', 'accept', 'done'], ['allowSe
   });
 }
 
-test('a withdrawn question counts as denied', async (t) => {
+test('a withdrawn question is closed as unanswered', async (t) => {
   const chat = start(t);
   chat.session.send('withdraw');
   await chat.next('turn');
-  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: chat.of('ask')[0].id, choice: 'deny' }]);
+  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: chat.of('ask')[0].id, choice: 'none' }]);
 });
 
 test('stop while asking denies, and the session stays usable', async (t) => {
@@ -224,3 +224,60 @@ test('nothing is emitted after dispose', async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(chat.events.length, count);
 });
+
+test('a turn that ends before the answer closes the question as unanswered', async (t) => {
+  const chat = start(t);
+  chat.session.send('abandon');
+  await chat.next('turn');
+  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: chat.of('ask')[0].id, choice: 'none' }]);
+});
+
+test('refuses by itself what does not say what it wants', async (t) => {
+  const chat = start(t);
+  chat.session.send('blind');
+  assert.deepEqual(JSON.parse((await idle(chat))[0]), [{ decision: 'decline' }, { decision: 'decline' }]);
+  assert.deepEqual(chat.of('ask'), []);
+  assert.deepEqual(chat.of('notice').map((n) => n.level), ['warning', 'warning']);
+  assert.match(chat.of('notice')[0].text, /refused because Codex did not say what it wanted/);
+});
+
+test('names input to a running terminal as such', async (t) => {
+  const chat = start(t);
+  chat.session.send('stdin');
+  assert.equal((await chat.next('ask')).title, 'Terminal input: yes');
+});
+
+test('a move names both files, and one outside the folder is noted', async (t) => {
+  const chat = start(t);
+  chat.session.send('movefile');
+  const ask = await chat.next('ask');
+  const target = path.join(path.dirname(fs.realpathSync(chat.folder)), 'b.txt');
+  assert.equal(ask.title, `Move a.txt to ${target}`);
+  assert.deepEqual(ask.files.map((file) => file.path), ['a.txt', target]);
+  assert.deepEqual(ask.notes, ['Outside the task folder']);
+});
+
+test("a helper's updated patch is known when it asks", async (t) => {
+  const chat = start(t);
+  chat.session.send('helperpatch');
+  assert.equal((await chat.next('ask')).title, 'Add helped.txt');
+  assert.deepEqual(chat.of('tool'), []);
+});
+
+test('warns once when credits are being used', async (t) => {
+  const chat = start(t);
+  chat.session.send('spend');
+  await chat.next('turn');
+  const texts = chat.of('notice').map((n) => n.text);
+  assert.equal(texts.filter((text) => /credits/.test(text)).length, 1);
+});
+
+for (const resume of [undefined, 'earlier']) {
+  test(`another model provider sends nothing (${resume || 'new'})`, async (t) => {
+    const chat = start(t, { resume, env: { CODEX_FAKE_PROVIDER: 'other' } });
+    chat.session.send('hello');
+    assert.match((await chat.next('end')).error, /model provider/);
+    assert.deepEqual(chat.of('session'), []);
+    assert.deepEqual(chat.of('turn'), []);
+  });
+}

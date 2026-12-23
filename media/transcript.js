@@ -9,7 +9,7 @@
   const ADDED_TO = { text: 'text', thinking: 'text', output: 'output' };
 
   const create = () => ({
-    entries: [], byKey: new Map(), thinking: null,
+    entries: [], byKey: new Map(), thinking: null, plan: null, asks: new Set(),
     session: null, usage: null, busy: false, ended: false, endError: '',
   });
 
@@ -30,6 +30,12 @@
       return entry;
     };
     const find = (type, id) => state.byKey.get(`${type} ${id}`);
+    const closePlan = () => {
+      if (!state.plan) return;
+      state.plan.closed = true; // Saved with it, so that a replay knows too.
+      changed.push(state.plan);
+      state.plan = null;
+    };
     const { type } = event;
 
     if (type === 'session') {
@@ -40,8 +46,10 @@
     } else if (type === 'usage') {
       state.usage = { used: event.used, size: event.size };
     } else if (type === 'text' || type === 'thinking' || type === 'tool' || type === 'ask' || type === 'plan') {
-      const key = `${type} ${type === 'plan' ? '' : event.id}`;
       const { delta, ...fields } = event;
+      // Each turn has a plan of its own. The host sends none an id, so it gets one here.
+      if (type === 'plan') fields.id ??= state.plan?.id ?? Math.random().toString(36).slice(2);
+      const key = `${type} ${fields.id}`;
       if (typeof fields.output === 'string') fields.output = fields.output.slice(-MAX_OUTPUT);
       let entry = state.byKey.get(key);
       if (entry) {
@@ -51,10 +59,12 @@
         entry = add(fields, key);
       }
       if (delta !== undefined) entry[ADDED_TO[type]] = (entry[ADDED_TO[type]] || '') + delta;
-      if (type === 'thinking' && delta !== undefined) {
+      if (type === 'thinking' && (delta !== undefined || fields.done === false)) {
         entry.done = false;
         state.thinking = entry;
       }
+      if (type === 'plan' && !entry.closed) state.plan = entry;
+      if (type === 'ask') state.asks[entry.choice === undefined ? 'add' : 'delete'](entry);
     } else if (type === 'output') {
       const tool = find('tool', event.id);
       if (tool) {
@@ -65,6 +75,7 @@
       const ask = find('ask', event.id);
       if (ask) {
         ask.choice = event.choice;
+        state.asks.delete(ask);
         changed.push(ask);
       }
     } else if (type === 'user' || type === 'notice') {
@@ -72,7 +83,7 @@
       add({ ...event });
     } else if (type === 'turn') {
       closeThinking();
-      state.byKey.delete('plan '); // The next turn gets a plan of its own, where the user is looking.
+      closePlan(); // The next turn's plan appears where the user is looking.
       if (event.status !== 'done') add({ ...event });
     } else if (type === 'end') {
       changed.push(...settle(state));
@@ -83,12 +94,18 @@
     return changed;
   }
 
-  const openAsks = (state) => state.entries.filter((e) => e.type === 'ask' && e.choice === undefined);
+  const openAsks = (state) => [...state.asks];
 
   /** Closes everything that was still going on when the program ended. Returns the changed entries. */
   function settle(state) {
     const changed = openAsks(state);
-    for (const ask of changed) ask.choice = 'deny';
+    for (const ask of changed) ask.choice = 'none';
+    state.asks.clear();
+    if (state.plan) {
+      state.plan.closed = true;
+      changed.push(state.plan);
+      state.plan = null;
+    }
     for (const entry of state.entries) {
       if (entry.type !== 'tool' || entry.status !== 'running') continue;
       entry.status = 'failed';

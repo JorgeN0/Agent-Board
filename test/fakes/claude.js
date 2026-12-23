@@ -57,11 +57,11 @@ function ask(body, onAnswer) {
 }
 
 /** Uses a tool: asks first, runs `work` if allowed, and reports the result. */
-function useTool(name, input, work) {
+function useTool(name, input, work, suggestions) {
   const id = `toolu_${++count}`;
   assistant(`msg_${++count}`, { type: 'tool_use', id, name, input });
   const suggestion = { type: 'addRules', rules: [{ toolName: name }], behavior: 'allow', destination: 'localSettings' };
-  const body = { subtype: 'can_use_tool', tool_name: name, input, tool_use_id: id, permission_suggestions: [suggestion] };
+  const body = { subtype: 'can_use_tool', tool_name: name, input, tool_use_id: id, permission_suggestions: suggestions || [suggestion] };
   return ask(body, ({ behavior, message }) => {
     const allowed = behavior === 'allow';
     const content = allowed ? work() : message;
@@ -96,7 +96,10 @@ const limit = (info) => send({ type: 'rate_limit_event', rate_limit_info: info }
 
 function reply(text) {
   send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model' });
-  if (text.includes('crash')) {
+  if (text.startsWith('ask ')) { // Exactly the question the test describes.
+    const { name, input, suggestions } = JSON.parse(text.slice(4));
+    useTool(name, input, () => 'ok', suggestions);
+  } else if (text.includes('crash')) {
     process.stderr.write('The fake claude crashed.\n', () => process.exit(1));
   } else if (text.includes('slow')) {
     slow();

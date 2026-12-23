@@ -26,7 +26,7 @@
   ];
   const ask = [
     { type: 'tool', id: 't4', kind: 'command', title: 'Install jsdom', detail: 'npm install --save-dev jsdom', status: 'running' },
-    { type: 'ask', id: 'q1', kind: 'command', title: 'Run a command', detail: 'npm install --save-dev jsdom', reason: 'The test needs a DOM to press Enter in.', choices: [
+    { type: 'ask', id: 'q1', kind: 'command', title: 'Run a command', notes: ['This downloads a package from the internet.'], detail: 'npm install --save-dev jsdom', reason: 'The test needs a DOM to press Enter in.', choices: [
       { id: 'allow', label: 'Allow' }, { id: 'allowSession', label: 'Allow for this conversation' }, { id: 'deny', label: 'Deny' },
     ] },
   ];
@@ -45,7 +45,9 @@
     postMessage(message) {
       console.log('to host', JSON.stringify(message));
       if (message.type === 'ready') {
-        send({ type: 'init', task: { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false }, events });
+        const place = query.get('place') || 'tab';
+        const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
+        send(wanted === 'none' ? { type: 'init', place, key: '', events: [] } : { type: 'init', place, key: 'sample', task, events });
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {
@@ -53,7 +55,7 @@
       } else if (message.type === 'stop') {
         send({ type: 'event', event: { type: 'busy', busy: false } });
       } else if (message.type === 'pickFile') {
-        send({ type: 'insert', text: '@src/login.js ' });
+        send({ type: 'insert', key: message.key, text: '@src/login.js ' });
       }
     },
   });

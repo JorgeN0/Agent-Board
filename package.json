@@ -15,7 +15,7 @@
   "main": "./extension.js",
   "activationEvents": [
     "onFileSystem:agent-board-original",
-    "onWebviewPanel:agentBoard.chat"
+    "onWebviewPanel:agentBoard.chatTab"
   ],
   "extensionKind": [
     "workspace"
@@ -35,6 +35,13 @@
           "title": "Agent Board",
           "icon": "media/icon.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "agentBoardChat",
+          "title": "Agent Board",
+          "icon": "media/icon.svg"
+        }
       ]
     },
     "views": {
@@ -43,6 +50,13 @@
           "id": "agentBoard.tasks",
           "name": "Tasks",
           "icon": "media/icon.svg"
+        }
+      ],
+      "agentBoardChat": [
+        {
+          "type": "webview",
+          "id": "agentBoard.chat",
+          "name": "Chat"
         }
       ]
     },
@@ -151,14 +165,16 @@
         "agentBoard.openIn": {
           "type": "string",
           "enum": [
-            "chat",
+            "sideBar",
+            "tab",
             "terminal"
           ],
           "enumDescriptions": [
-            "A chat panel with buttons for permission questions.",
+            "In the Agent Board side bar.",
+            "In an editor tab, so that two chats can be side by side.",
             "The agent's own program in a terminal tab."
           ],
-          "default": "chat",
+          "default": "sideBar",
           "scope": "machine",
           "description": "Where agents open."
         },

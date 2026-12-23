@@ -126,12 +126,12 @@ test('shows an edit as a diff with a relative path', options, async (t) => {
   assert.equal(s.of('tool').at(-1).output, 'The file was updated.');
 });
 
-test('a withdrawn question is closed with deny and gets no reply', options, async (t) => {
+test('a withdrawn question is closed as unanswered and gets no reply', options, async (t) => {
   const s = start(t);
   s.session.send('withdraw');
   await s.idle();
   const [ask] = s.of('ask');
-  assert.deepEqual(s.of('asked'), [{ type: 'asked', id: ask.id, choice: 'deny' }]);
+  assert.deepEqual(s.of('asked'), [{ type: 'asked', id: ask.id, choice: 'none' }]);
   s.session.answer(ask.id, 'allow');
   assert.deepEqual(s.responses(), []);
 });
@@ -217,4 +217,87 @@ test('ignores what a helper agent says', options, async (t) => {
   await s.idle();
   assert.deepEqual(entries(s.events, 'text'), ['From the main agent.']);
   assert.deepEqual(s.of('thinking'), []);
+});
+
+/** Asks the fake for one permission question and returns it. */
+async function asked(t, name, input, suggestions, prepare) {
+  const s = start(t);
+  prepare?.(s.cwd);
+  s.session.send(`ask ${JSON.stringify({ name, input, suggestions })}`);
+  return { s, ask: await s.next('ask') };
+}
+
+const rules = (...list) => ({ type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: list });
+const mode = (name) => ({ type: 'setMode', mode: name, destination: 'session' });
+
+test('the longer permission says what it allows, and grants nothing else', options, async (t) => {
+  const shown = rules({ toolName: 'Bash', ruleContent: 'npm test:*' });
+  const hidden = [mode('bypassPermissions'), mode('acceptEdits'), { type: 'addDirectories', directories: ['/'] }, { ...shown, behavior: 'deny' }];
+  const { s, ask } = await asked(t, 'Bash', { command: 'npm test' }, [...hidden, shown]);
+  assert.equal(ask.choices[1].label, 'Allow Bash(npm test:*) for this conversation');
+  s.session.answer(ask.id, 'allowSession');
+  await s.idle();
+  assert.deepEqual(s.responses()[0].response.updatedPermissions, [{ ...shown, destination: 'session' }]);
+});
+
+test('long rules are listed in a note', options, async (t) => {
+  const { ask } = await asked(t, 'Bash', { command: 'x' }, [rules({ toolName: 'Bash', ruleContent: 'y'.repeat(80) })]);
+  assert.equal(ask.choices[1].label, 'Allow this and similar for this conversation');
+  assert.deepEqual(ask.notes, [`Also allows: Bash(${'y'.repeat(80)})`]);
+});
+
+test('an edit may offer all edits; a suggestion that cannot be named is not offered', options, async (t) => {
+  const edit = await asked(t, 'Edit', { file_path: 'a', old_string: 'x', new_string: 'y' }, [mode('acceptEdits')]);
+  assert.equal(edit.ask.choices[1].label, 'Allow all edits for this conversation');
+  const other = await asked(t, 'Bash', { command: 'x' }, [mode('acceptEdits'), { type: 'addDirectories', directories: ['/'] }]);
+  assert.deepEqual(other.ask.choices.map((c) => c.id), ['allow', 'deny']);
+  other.s.session.answer(other.ask.id, 'allowSession');
+  assert.deepEqual(other.s.of('asked'), []);
+});
+
+test('notes what a Bash or edit input does beyond what is shown', options, async (t) => {
+  const bash = await asked(t, 'Bash', {
+    command: 'ls', description: 'List', timeout: 5, dangerouslyDisableSandbox: true, run_in_background: true, shell: 'x',
+  });
+  assert.deepEqual(bash.ask.notes, ['Runs outside the sandbox', 'Keeps running in the background', 'shell: "x"']);
+  const edit = await asked(t, 'Edit', { file_path: 'a', old_string: 'x', new_string: 'y', replace_all: true });
+  assert.deepEqual(edit.ask.notes, ['Replaces every occurrence']);
+  for (const [input, note] of [
+    [{ edit_mode: 'delete', cell_id: 'c3', new_source: '' }, 'Deletes cell c3'],
+    [{ edit_mode: 'insert', new_source: 'x' }, 'Inserts a new cell at the start'],
+    [{ cell_id: 'c3', new_source: 'x' }, 'Replaces cell c3'],
+  ]) {
+    const { ask } = await asked(t, 'NotebookEdit', { notebook_path: 'n.ipynb', ...input });
+    assert.deepEqual(ask.notes, [note]);
+  }
+});
+
+test('a Write over a file shows the lines it removes', options, async (t) => {
+  const { ask } = await asked(t, 'Write', { file_path: 'a', content: 'kept\nnew\n' }, undefined,
+    (cwd) => fs.writeFileSync(path.join(cwd, 'a'), 'kept\nold\n'));
+  assert.equal(ask.files[0].diff, '@@\n kept\n-old\n+new');
+});
+
+test('the question is never cut, only the row', options, async (t) => {
+  const { s, ask } = await asked(t, 'mcp__x__run', { pad: 'a'.repeat(3000), then: 'the end' });
+  assert.match(ask.detail, /the end/);
+  assert.equal(s.of('tool')[0].detail.length, 2000);
+});
+
+test('a path that leaves the task folder through a link is shown whole, with a note', options, async (t) => {
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'outside-')));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(outside, 'secret'), 'do not read\n');
+  const link = (cwd) => {
+    fs.symlinkSync(outside, path.join(cwd, 'link'));
+    fs.symlinkSync(path.join(outside, 'not-yet'), path.join(cwd, 'dangling'));
+  };
+  for (const [file, real] of [['link/secret', 'secret'], ['link/new/file', 'new/file'], ['dangling', 'not-yet']]) {
+    const { ask } = await asked(t, 'Read', { file_path: file }, undefined, link);
+    assert.equal(ask.title, `Read ${path.join(outside, real)}`);
+    assert.deepEqual(ask.notes, ['Outside the task folder']);
+  }
+  const { ask } = await asked(t, 'Write', { file_path: 'link/secret', content: 'new\n' }, undefined, link);
+  assert.deepEqual(ask.notes, ['Outside the task folder', 'Replaces the whole file']);
+  assert.equal(ask.files[0].diff, '@@\n+new');
 });

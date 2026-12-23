@@ -74,6 +74,38 @@ const turnKinds = {
     const permissions = { network: { enabled: true }, fileSystem: { read: null, write: ['/somewhere'] } };
     request('item/permissions/requestApproval', { itemId: newId('permission'), cwd, permissions, reason: 'To download' }, report);
   },
+  blind() {
+    request('item/fileChange/requestApproval', { itemId: 'never-seen' }, (first) => {
+      request('item/commandExecution/requestApproval', { itemId: newId('command') }, (second) => {
+        say([JSON.stringify([first.result, second.result])]);
+        finish();
+      });
+    });
+  },
+  stdin() {
+    request('item/commandExecution/requestApproval', { itemId: newId('command'), kind: 'writeStdin', command: 'yes' }, report);
+  },
+  movefile() {
+    const id = newId('change');
+    const changes = [{ path: 'a.txt', kind: { type: 'update', move_path: '../b.txt' }, diff: '@@ -1 +1 @@\n-a\n+b' }];
+    started({ type: 'fileChange', id, status: 'inProgress', changes });
+    request('item/fileChange/requestApproval', { itemId: id }, report);
+  },
+  helperpatch() {
+    const changes = [{ path: 'helped.txt', kind: { type: 'add' }, diff: 'x\n' }];
+    notify('item/fileChange/patchUpdated', { threadId: 'a-helper', itemId: 'patched', changes });
+    request('item/fileChange/requestApproval', { threadId: 'a-helper', itemId: 'patched' }, report);
+  },
+  abandon() {
+    request('item/commandExecution/requestApproval', { itemId: newId('command'), command: 'ls' }, () => {});
+    finish();
+  },
+  spend() {
+    const rateLimits = { primary: { usedPercent: 100 }, credits: { hasCredits: true, unlimited: false } };
+    notify('account/rateLimits/updated', { rateLimits });
+    notify('account/rateLimits/updated', { rateLimits });
+    finish();
+  },
   withdraw() {
     const requestId = request('item/commandExecution/requestApproval', { itemId: newId('command'), command: 'ls' }, () => {});
     notify('serverRequest/resolved', { requestId });
@@ -135,7 +167,8 @@ function handle({ id, method, params, result, error }) {
     if (process.env.CODEX_FAKE_NO_THREAD) return send({ id, error: { code: -32000, message: 'no such thread' } });
     cwd = params.cwd;
     threadId = params.threadId || 'thread-1';
-    send({ id, result: { thread: { id: threadId }, model: params.model } });
+    const modelProvider = process.env.CODEX_FAKE_PROVIDER || 'openai';
+    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider } });
   } else if (method === 'turn/start') {
     turns += 1;
     turnId = `turn-${turns}`;

@@ -53,3 +53,13 @@ test('removes variables set to null, and those of VS Code itself', async () => {
   );
   assert.deepEqual(messages, [{ names: ['AB_KEEP', 'AB_NEW'] }]);
 });
+
+test('ends although a program it started still holds the pipes open', { timeout: 3000 }, async () => {
+  const { messages, end } = await run(`
+    const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'],
+      { stdio: 'inherit' });
+    process.stdout.write(JSON.stringify({ pid: child.pid }) + '\\n', () => process.exit(0));
+  `);
+  process.kill(messages[0].pid);
+  assert.deepEqual(end, { code: 0 });
+});

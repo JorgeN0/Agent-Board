@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat panel preview</title>
-<!-- ?theme=dark|light and ?state=chat|ask|empty|ended. The body is a copy of media/chat-body.html. -->
+<!-- ?theme=dark|light, ?state=chat|ask|empty|ended|none and ?place=sideBar. The body is a copy of media/chat-body.html. -->
 <style>
 :root {
   --vscode-foreground: #cccccc;
   --vscode-editor-background: #1f1f1f;
+  --vscode-sideBar-background: #181818;
   --vscode-descriptionForeground: #9d9d9d;
   --vscode-input-background: #2b2b2b;
   --vscode-input-foreground: #cccccc;
@@ -41,6 +42,7 @@
 :root[data-theme="light"] {
   --vscode-foreground: #3b3b3b;
   --vscode-editor-background: #ffffff;
+  --vscode-sideBar-background: #f8f8f8;
   --vscode-descriptionForeground: #6b6b6b;
   --vscode-input-background: #ffffff;
   --vscode-input-foreground: #3b3b3b;
@@ -76,17 +78,23 @@
   <div class="who">
     <span class="title" id="title"></span>
     <span class="branch" id="branch"></span>
-    <span class="badge" id="review" hidden>read-only review</span>
+    <span class="badge" id="review" title="read-only review" hidden>read-only review</span>
   </div>
   <nav class="actions" aria-label="Task actions">
     <button type="button" class="quiet" data-action="reviewChanges" data-icon="changes" title="Changes" aria-label="Changes"><span class="label">Changes</span></button>
     <button type="button" class="quiet" data-action="handOver" data-icon="handover" title="Hand over for review" aria-label="Hand over"><span class="label">Hand over</span></button>
+    <button type="button" class="quiet" data-action="workChat" data-icon="back" title="Back to the chat that does the work" aria-label="Back to the chat that does the work"><span class="label">Back to work</span></button>
+    <button type="button" class="quiet" data-action="newChat" data-icon="plus" title="New conversation" aria-label="New conversation"><span class="label">New conversation</span></button>
     <button type="button" class="quiet" data-action="openInTerminal" data-icon="terminal" title="Open in terminal" aria-label="Terminal"><span class="label">Terminal</span></button>
+    <button type="button" class="quiet" data-action="openInTab" data-icon="tab" title="Open in an editor tab" aria-label="Open in an editor tab"><span class="label">Open in tab</span></button>
   </nav>
 </header>
 <div class="view">
   <main class="scroll" id="scroll" tabindex="-1" aria-label="Conversation">
-    <p class="empty" id="empty" hidden></p>
+    <div class="empty" id="empty" hidden>
+      <p id="empty-text"></p>
+      <button type="button" class="primary" id="new-task" hidden>New Task</button>
+    </div>
     <div class="log" id="log"></div>
   </main>
   <button type="button" class="jump" id="jump" data-icon="down" hidden>Jump to latest</button>

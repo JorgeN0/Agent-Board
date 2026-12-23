@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parse, parseInline } = require('../media/markdown');
+const { parse, parseStreaming, parseInline, visible } = require('../media/markdown');
 const transcript = require('../media/transcript');
 
 const text = (value) => ({ type: 'text', text: value });
@@ -100,6 +100,59 @@ test('thinking, plan, questions and the end', () => {
   assert.equal(transcript.openAsks(state).length, 0);
   transcript.apply(state, { type: 'end', error: 'gone' });
   assert.deepEqual([state.ended, state.busy, state.endError], [true, false, 'gone']);
+});
+
+test('each turn keeps its own plan, also after a replay', () => {
+  const plan = (step) => ({ type: 'plan', steps: [{ text: step, status: 'active' }] });
+  const first = run({ type: 'user', text: '1' }, plan('a'), { type: 'turn', status: 'done' }, { type: 'user', text: '2' }, plan('b'));
+  const again = run(...transcript.toEvents(first));
+  transcript.apply(again, plan('c'));
+  assert.deepEqual(again.entries.filter((e) => e.type === 'plan').map((e) => e.steps[0].text), ['a', 'c']);
+});
+
+test('thinking that was under way still ends after a replay', () => {
+  const live = run({ type: 'busy', busy: true }, { type: 'thinking', id: 't', delta: 'hm' });
+  const again = run(...transcript.toEvents(live));
+  transcript.apply(again, { type: 'text', id: 'a', delta: 'x' });
+  assert.equal(again.entries[0].done, true);
+});
+
+test('a question nobody answered is not called denied', () => {
+  const state = run({ type: 'ask', id: 'q', title: 't', choices: [] }, { type: 'ask', id: 'r', title: 'u', choices: [] });
+  assert.deepEqual(transcript.openAsks(state).map((a) => a.id), ['q', 'r']);
+  transcript.settle(state);
+  assert.deepEqual(state.entries.map((e) => e.choice), ['none', 'none']);
+  assert.deepEqual(transcript.openAsks(run(...transcript.toEvents(state))), []);
+});
+
+test('characters that cannot be seen are written out', () => {
+  assert.equal(visible('a\u202Eb\u200Bc\u001B\r\n\td'), 'a\\u202Eb\\u200Bc\\u001B\n\td');
+});
+
+test('a huge table is shown as text, quickly', () => {
+  const wide = `${'|a'.repeat(12000)}|\n${'|-'.repeat(12000)}|\n${'|b|\n'.repeat(12000)}`;
+  const long = `|a|b|\n|-|-|\n${'|*c*|`d`|\n'.repeat(9000)}`;
+  for (const source of [wide, long]) {
+    const start = performance.now();
+    assert.equal(parse(source)[0].type, 'code');
+    assert.ok(performance.now() - start < 100);
+  }
+});
+
+test('parsing only the unfinished end of a streaming text gives the same blocks', () => {
+  const source = '# T\r\n\r\ntext\n\n- a\n\n- b\n\n  more\n\n1. c\n\n2. d\n\n```js\nx\n\ny\n```\n\n> q\n\n- ```\n  in\n\n  list\n  ```\n\n  ~~~\n\nz\n~~~\n\n|a|\n|-|\n|1|\n\nend\n';
+  for (const step of [1, 3, 7]) {
+    let finished = [];
+    let from = 0;
+    for (let to = step; to < source.length + step; to += step) {
+      const text = source.slice(0, to);
+      const { blocks, done, length } = parseStreaming(text.slice(from));
+      assert.deepEqual([...finished, ...blocks], parse(text), JSON.stringify(text));
+      finished = [...finished, ...blocks.slice(0, done)];
+      from += length;
+    }
+    assert.ok(from > source.length / 2);
+  }
 });
 
 test('the page never builds HTML from text, and the preview has the real body', () => {
