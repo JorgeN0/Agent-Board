@@ -2,7 +2,7 @@
   "name": "agent-board",
   "displayName": "Agent Board",
   "description": "Run several coding agents on one Git project, each in its own folder and branch.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "local",
   "private": true,
   "license": "MIT",
@@ -89,6 +89,26 @@
         "title": "Stop",
         "category": "Agent Board",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "agentBoard.runChecks",
+        "title": "Run Checks",
+        "category": "Agent Board",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "agentBoard.checksCommand",
+        "title": "Checks…",
+        "category": "Agent Board",
+        "icon": "$(checklist)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.setupCommand",
+        "title": "Setup of New Tasks…",
+        "category": "Agent Board",
+        "icon": "$(tools)",
+        "enablement": "workspaceFolderCount > 0"
       },
       {
         "command": "agentBoard.rename",
@@ -221,6 +241,16 @@
           "group": "1_view@4"
         },
         {
+          "command": "agentBoard.checksCommand",
+          "when": "view == agentBoard.chat",
+          "group": "2_commands@1"
+        },
+        {
+          "command": "agentBoard.setupCommand",
+          "when": "view == agentBoard.chat",
+          "group": "2_commands@2"
+        },
+        {
           "command": "agentBoard.connect",
           "when": "view == agentBoard.chat",
           "group": "2_more@1"
@@ -265,6 +295,10 @@
         },
         {
           "command": "agentBoard.stop",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.runChecks",
           "when": "false"
         },
         {

@@ -149,6 +149,29 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .line.add { background: var(--vscode-diffEditor-insertedTextBackground, rgba(80, 160, 60, .18)); }
 .line.del { background: var(--vscode-diffEditor-removedTextBackground, rgba(220, 60, 60, .18)); }
 .line.hunk { color: var(--muted); }
+/* The number is no part of the text: it is not copied with it. */
+.line[data-line]::before { content: attr(data-line); display: inline-block; min-width: 3ch; margin-right: 1ch; text-align: right; color: var(--muted); user-select: none; }
+
+/* A note on a line. The "+" lies in the space before the number. */
+.noted .line[data-line] { position: relative; cursor: pointer; }
+.noted .line[data-line]:hover { box-shadow: inset 0 0 0 1px var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); }
+.noted .line[data-line]:hover::after, .noted .line[data-line]:focus-visible::after { content: "+" / ""; position: absolute; left: 0; top: 0; bottom: 0; width: 10px; text-align: center; font-weight: 700; color: var(--vscode-button-foreground, var(--vscode-editor-background)); background: var(--vscode-button-background, var(--vscode-focusBorder)); }
+.noted .line:focus-visible { outline-offset: -1px; }
+/* The note is as wide as what is seen of the diff, however far the lines go. */
+.noted pre { container-type: inline-size; }
+.linenote { position: sticky; left: 0; width: 100cqi; padding: var(--s1) var(--s2) var(--s2); white-space: normal; overflow-wrap: anywhere; font-family: var(--vscode-font-family); border-block: 1px solid var(--vscode-contrastBorder, var(--line)); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
+.linenote textarea { display: block; width: 100%; min-width: 0; resize: none; font: inherit; line-height: 20px; padding: 3px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--radius-s); }
+.linenote .choices { gap: var(--s1); margin-top: var(--s1); }
+.linenote button { padding: 2px 10px; }
+.linenote .refused { margin: var(--s1) 0 0; }
+.linenote.done { padding-block: 2px; font-size: var(--text-s); color: var(--muted); }
+
+.turnchanges { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s2) var(--s2) 0; }
+.cardtotal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.turnchanges ul { list-style: none; margin: var(--s1) 0 0; padding: 0; border-top: 1px solid var(--line); }
+.turnchanges .filebody .diff pre { max-height: 340px; }
+.turnchanges > p { margin: var(--s1) 0 0; }
+.turnchanges > .choices { margin: var(--s2) 0; }
 
 .plan { padding: 0 2px; }
 .planhead { display: flex; justify-content: space-between; margin-bottom: 4px; }
@@ -175,6 +198,14 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .reason { color: var(--muted); }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
+.check { border: 1px solid var(--vscode-contrastBorder, var(--line)); border-radius: var(--radius); padding: 8px 10px; overflow-wrap: anywhere; }
+.check > * + * { margin-top: 6px; }
+.check .cardhead { flex-wrap: wrap; }
+.check .outcome[data-status="failed"] { color: var(--error-text); }
+.check .outcome[data-status="stopped"] { color: var(--warn-text); }
+.check pre { max-height: 240px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-s); background: var(--soft); }
+.check .choices { margin-top: 8px; }
+.check .choices:empty, .check p:empty { display: none; }
 .note { padding: 0 2px; font-size: var(--text-s); color: var(--muted); white-space: pre-wrap; }
 .note .undoundo { margin-left: 4px; padding: 0 8px; }
 .resolvedbody > * { margin: 6px 0 0; }
@@ -214,7 +245,7 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .pinned .diff code { width: auto; }
 .pinned .line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .more { align-self: center; font-size: var(--text-s); }
-input[type="text"] { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--radius-s); padding: 3px 8px; min-width: 0; }
+input[type="text"], .dialog textarea { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--radius-s); padding: 3px 8px; min-width: 0; }
 input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
 .feedback { flex: none; width: 100%; margin-top: 8px; }
 input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 13px; height: 13px; margin: calc((1lh - 13px) / 2) 0 0; accent-color: var(--vscode-button-background, var(--vscode-focusBorder)); }
@@ -352,6 +383,11 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .start button:disabled, .start input:disabled, .start textarea:disabled { opacity: .6; }
 .newtask { flex: none; display: flex; flex-direction: column; gap: 4px; padding-block: 6px 8px; }
 .newtask > p { margin: 0; }
+/* The saved prompts: one line that scrolls sideways without a bar, and fades where there is more. */
+.prompts { --before: 0px; --after: 0px; display: flex; flex: none; gap: 4px; overflow-x: auto; padding: 2px; scrollbar-width: none; scroll-padding-inline: 28px; mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.prompts.more-before { --before: 28px; }
+.prompts.more-after { --after: 28px; }
+.chip { flex: none; padding: 0 8px; white-space: nowrap; font-size: var(--text-s); border-color: var(--vscode-contrastBorder, var(--line)); border-radius: var(--pill); }
 .textbtn { padding: 1px 6px; font-size: var(--text-s); color: var(--muted); }
 .composer .shortname { flex: none; margin: 2px 4px; }
 .start .limits { flex-wrap: wrap; font-size: var(--text-s); color: var(--muted); }
@@ -391,6 +427,7 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .tasktop .taskname, .taskdetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tasktop .taskagent { margin-left: auto; flex: none; font-size: var(--text-s); }
 .taskdetail { font-size: var(--text-s); padding-left: 14px; min-height: 1.3em; }
+.alsomark .icon { width: 1em; height: 1em; margin-right: 3px; vertical-align: -0.125em; }
 .pinmark { flex: none; display: inline-flex; color: var(--muted); }
 .newmark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-textLink-foreground, var(--vscode-focusBorder)); border: 1px solid var(--vscode-contrastBorder, transparent); }
 .taskrow .menu { margin: 2px 0 6px; max-height: none; }
@@ -447,7 +484,8 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .dialog > input { flex: none; width: 100%; }
 .dialogbody { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .dialogbody:empty { display: none; }
-.dialogbody > input { width: 100%; }
+.dialogbody > input, .dialogbody > textarea { width: 100%; }
+.dialogbody > textarea { resize: vertical; font-family: var(--mono); white-space: pre; }
 .dialogbody > p { margin: 0 0 8px; }
 .dialogbody > :last-child { margin-bottom: 0; }
 .dialogdetail { white-space: pre-wrap; }
@@ -518,6 +556,10 @@ body:has(.menu) .toasts { visibility: hidden; }
   /* Typing "@" does the same, and the agent's name needs the room. */
   #file { display: none; }
   .meters { gap: 4px 8px; }
+}
+/* Pictures can still be pasted or dropped, and again the agent's name needs the room. */
+@media (max-width: 240px) {
+  #attach { display: none; }
 }
 /* The state stays readable to a screen reader, and as a tooltip on the dot. */
 @media (max-width: 460px) {

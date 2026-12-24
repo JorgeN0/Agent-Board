@@ -322,3 +322,60 @@ test('lists all files but the ignored ones', async (t) => {
   write(folder, 'new.txt', 'new');
   assert.deepEqual((await lib.listFiles(folder)).sort(), ['.gitignore', 'a.txt', 'new.txt']);
 });
+
+const refs = (main) => run(main, 'for-each-ref', '--format=%(objectname)', 'refs/agent-board/').split('\n').filter(Boolean);
+
+test('files that did not change get no second checkpoint, and undo still works from it', async (t) => {
+  const { main, folder } = await makeTask(t);
+  write(folder, 'a.txt', 'before\n');
+  const { id } = await lib.checkpoint(folder);
+  assert.equal((await lib.checkpoint(folder)).id, id);
+  assert.deepEqual(refs(main), [id]);
+
+  write(folder, 'a.txt', 'after\n');
+  const later = (await lib.checkpoint(folder)).id;
+  const { saved, files } = await lib.restore(folder, id);
+  assert.equal(saved, later, 'the copy made before the undo is the one that was there already');
+  assert.deepEqual(files, ['a.txt']);
+  assert.equal(read(folder, 'a.txt'), 'before\n');
+  assert.deepEqual(refs(main), [id, later]);
+  await lib.restore(folder, saved);
+  assert.equal(read(folder, 'a.txt'), 'after\n');
+});
+
+test('what differs between two checkpoints is counted by file, whatever their names and kinds', async (t) => {
+  const { main, folder } = await makeTask(t, {
+    'a.txt': 'one\ntwo\n', 'gone.txt': 'x\ny\n', 'run.sh': 'echo\n', 'pic.bin': 'a\0b', 'mine.txt': 'keep\n',
+  });
+  write(folder, 'untracked.log', 'there\n');
+  const { id: from } = await lib.checkpoint(folder);
+  const strange = ['with space.txt', 'say "hi".txt', 'two\nlines.txt', 'tab\there.txt'];
+  for (const name of strange) write(folder, name, 'new\n');
+  write(folder, 'a.txt', 'one\n2\nthree\n');
+  write(folder, 'pic.bin', 'a\0c');
+  write(folder, 'empty.txt', '');
+  write(folder, 'big.txt', 'a line\n'.repeat(500_000));
+  write(folder, '.gitignore', 'untracked.log\n');
+  fs.rmSync(path.join(folder, 'gone.txt'));
+  fs.chmodSync(path.join(folder, 'run.sh'), 0o755);
+  fs.symlinkSync('a.txt', path.join(folder, 'link'));
+  fs.writeFileSync(Buffer.concat([Buffer.from(`${folder}/caf`), Buffer.from([0xe9])]), 'x\n');
+  run(folder, 'update-index', '--add', '--cacheinfo', `160000,${run(main, 'rev-parse', 'HEAD')},module`);
+  fs.mkdirSync(path.join(folder, 'module'));
+  const { id: to } = await lib.checkpoint(folder);
+
+  const files = Object.fromEntries((await lib.filesBetween(folder, from, to)).map(({ path: name, ...file }) => [name, file]));
+  assert.deepEqual(files['a.txt'], { status: 'M', added: 2, removed: 1 });
+  assert.deepEqual(files['gone.txt'], { status: 'D', added: 0, removed: 2 });
+  for (const name of strange) assert.deepEqual(files[name], { status: 'A', added: 1, removed: 0 }, name);
+  assert.deepEqual(files['big.txt'], { status: 'A', added: 500_000, removed: 0 });
+  assert.deepEqual(files.link, { status: 'A', added: 1, removed: 0 });
+  assert.match(files['pic.bin'].note, /not text/);
+  assert.equal(files['pic.bin'].added, undefined);
+  assert.match(files['run.sh'].note, /permissions/);
+  assert.match(files['empty.txt'].note, /empty/);
+  assert.match(files['untracked.log'].note, /still in the folder/);
+  assert.match(files.module.note, /another Git repository/);
+  assert.match(files['caf\uFFFD'].note, /not UTF-8/);
+  assert.equal(files['mine.txt'], undefined);
+});

@@ -26,6 +26,7 @@ function createPage(saved) {
 
     get firstChild() { return this.childNodes[0] || null; }
     get lastChild() { return this.childNodes.at(-1) || null; }
+    get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] || null; }
     get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
     get lastElementChild() { return this.children.at(-1) || null; }
     get textContent() { return this.childNodes.map((n) => n.textContent).join(''); }
@@ -157,11 +158,17 @@ function createPage(saved) {
       const old = document.activeElement;
       document.activeElement = this;
       old?.dispatch('blur', {}, false);
+      this.dispatch('focusin');
     }
 
     select() {}
     scrollIntoView() {}
     getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0 }; }
+
+    setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+    }
 
     setRangeText(text, start, end) {
       this.value = this.value.slice(0, start) + text + this.value.slice(end);
@@ -202,6 +209,10 @@ function createPage(saved) {
       set(value) { this.setAttribute(name, value); },
     });
   }
+  Object.defineProperty(Element.prototype, 'tabIndex', {
+    get() { return Number(this.getAttribute('tabindex') ?? -1); },
+    set(value) { this.setAttribute('tabindex', value); },
+  });
   for (const name of ['hidden', 'disabled']) {
     Object.defineProperty(Element.prototype, name, {
       get() { return this.hasAttribute(name); },

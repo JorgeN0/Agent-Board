@@ -14,14 +14,15 @@ const { openNotes } = require('./lib/task-notes');
 // Run on a row, and do nothing without one.
 const ON_ROW = [
   'openAgent', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
-  'restore', 'openFolder',
+  'restore', 'openFolder', 'runChecks',
 ];
 // These ask which task when they are not run on a row, so they also work from the command palette.
 const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
-const ALONE = ['sideBySide', 'nextQuestion', 'usage'];
+const ALONE = ['sideBySide', 'nextQuestion', 'usage', 'checksCommand', 'setupCommand'];
 // What the list in the panel may run: on a task, and without one.
 const FROM_PANEL = [...ON_ROW, ...ASKS];
-const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect'];
+const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect',
+  'checksCommand', 'setupCommand'];
 
 function activate(context) {
   const notes = openNotes(context.globalState);
@@ -29,7 +30,7 @@ function activate(context) {
   const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
-  const commands = createCommands({ notes, titleOf, storage });
+  const commands = createCommands({ notes, titleOf, storage, memory: context.globalState, alsoChanged: board.alsoChanged });
   const status = createStatus();
   const notify = notifier(titleOf);
 
@@ -91,8 +92,9 @@ function activate(context) {
       return vscode.commands.executeCommand('agentBoard.newTask');
     }
     if (!task) return undefined;
+    if (name === 'currentTask') return commands.currentTask(task);
     if (name === 'changesSince') return commands.changesSince({ task }, data.id);
-    if (['reviewChanges', 'handOver', 'finish', 'sideBySide'].includes(name)) {
+    if (['reviewChanges', 'handOver', 'finish', 'sideBySide', 'runChecks'].includes(name)) {
       return vscode.commands.executeCommand(`agentBoard.${name}`, { task });
     }
     return undefined;

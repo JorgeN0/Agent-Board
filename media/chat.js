@@ -43,6 +43,14 @@
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
+  ui.agentLabel = () => task.agentLabel;
+  const after = (old, text) => (old ? `${old.replace(/\n*$/, '')}\n\n${text}` : text);
+  // Text for the agent, after what is in the box already. Sending it is the user's decision.
+  ui.give = (text) => {
+    input.value = after(input.value, text);
+    input.focus();
+    edited();
+  };
   // An entry is that of the agent that had the chat then: the line of a switch after it says who.
   ui.writerOf = (entry) => state.entries.slice(state.entries.indexOf(entry)).find((e) => e.type === 'agent')?.fromLabel
     ?? task.agentLabel;
@@ -200,6 +208,7 @@
     if (offers?.models || offers?.modes || offers?.commands) about[task.agent] = offers;
     else Object.assign(about, offers);
     Object.assign(limits, message.limits);
+    ui.setPrompts(message.prompts);
     const sideBar = message.place === 'sideBar';
     document.body.classList.toggle('sideBar', sideBar);
     document.body.classList.toggle('none', !message.task);
@@ -333,6 +342,11 @@
     memory: { get: () => vscode.getState()?.who, set: (who) => vscode.setState({ ...vscode.getState(), who }) },
     draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
   });
+  ui.promptRow({ node: byId('start-prompts'), container: byId('start-menu'), input: start.input, used: start.edited });
+  byId('prompts').addEventListener('click', () => ui.promptMenu(byId('prompts'), bottom, input, () => {
+    suggest.close(); // A text that begins with "/" is not a command being typed.
+    edited();
+  }));
   const strip = ui.teamStrip({ node: byId('team'), live: byId('team-live') });
   const find = ui.findBar({ log, onShow: () => { follow = false; } });
 
@@ -354,6 +368,7 @@
         // The side bar has no room for this button in its head.
         ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
         ...(mayCheck ? [{ label: 'Have Another AI Check This…', run: check }] : []),
+        ...(task.isReview ? [] : [item('Run checks', 'runChecks')]),
         ...(strip.isRunning() ? [{ label: 'End the teamwork', run: () => post('team', { name: 'end' }) }] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
@@ -455,6 +470,8 @@
       Object.assign(about, data.offers);
       drawChrome();
       start.draw();
+    } else if (data.type === 'prompts') {
+      ui.setPrompts(data.prompts);
     } else if (data.type === 'used') {
       if (checking === data.id) checking = '';
       drawChrome();
@@ -469,6 +486,13 @@
         if (!drafts[data.key]) keepDraft(data.key, data.text);
       } else if (!input.value) {
         input.value = data.text;
+        edited();
+      }
+    } else if (data.type === 'insert' && data.add) {
+      // A note from a line of a diff. The focus stays there, and the chat need not be the one shown.
+      if (data.key !== ui.key) keepDraft(data.key, after(drafts[data.key], data.text));
+      else {
+        input.value = after(input.value, data.text);
         edited();
       }
     } else if (data.type === 'insert' && data.key === ui.key) {

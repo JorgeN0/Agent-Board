@@ -201,3 +201,13 @@ test('closing VS Code answers every question with Cancel', async () => {
   assert.deepEqual(await Promise.all(asked), [undefined, undefined, undefined]);
   assert.equal(at.dialogs.showOpen(), false);
 });
+
+test('a box for several lines says so to the page, and refuses with what is wrong', async () => {
+  const { dialogs, last, answer } = open();
+  const asked = dialogs.input({ title: 't', lines: true, validate: (text) => (text.includes(';') ? 'no ;' : undefined) });
+  assert.equal(last().lines, true);
+  answer('a; b');
+  assert.equal(last().error, 'no ;');
+  answer('a\nb');
+  assert.equal(await asked, 'a\nb');
+});

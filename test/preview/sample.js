@@ -24,6 +24,14 @@
     { type: 'tool', id: 't2', kind: 'edit', title: 'Edit src/login.js', status: 'done', files: [{ path: 'src/login.js', diff: "@@ -12,7 +12,4 @@ export function attach(form) {\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }\n" }] },
     { type: 'text', id: 'a1', text: 'The form had **two** ways to submit: the browser\'s own, and a `keydown` handler. I removed the handler.\n\n```js\nform.addEventListener(\'submit\', onSubmit);\n```\n\nNext:\n\n- [x] one `submit` listener\n- [ ] a test that presses Enter once\n\nSee [the HTML spec](https://html.spec.whatwg.org/#implicit-submission).' },
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
+    { type: 'check', id: 'c1', kind: 'setup', status: 'passed', command: 'npm ci', output: 'added 120 packages in 8s\n', seconds: 9 },
+    { type: 'check', id: 'c2', kind: 'checks', status: 'failed', command: 'npm test\nnpm run lint', note: '"npm test" ended with exit code 1.', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1\n<img src=x onerror=alert(1)>\n', seconds: 74 },
+    { type: 'changes', id: 'card', message: 'u1', from: 'a', to: 'b', added: 14, removed: 3, files: [
+      { path: 'src/login.js', status: 'M', added: 1, removed: 3 },
+      { path: 'test/forms/login/submits-only-once-when-enter-is-pressed.test.js', status: 'A', added: 13, removed: 0 },
+      { path: 'docs/old-notes.md', status: 'D', added: 0, removed: 90 },
+      { path: 'assets/logo.png', status: 'M', note: 'This file is not text, so its changes cannot be shown here.' },
+    ] },
     { type: 'compact', status: 'done', before: 158000, size: 200000, after: 24000 },
     { type: 'usage', used: 68000, size: 200000, compactsAt: 167000, parts: [
       { name: 'Messages', tokens: 41000 }, { name: 'System prompt', tokens: 3000 }, { name: 'Tools', tokens: 18000 }, { name: 'Memory files', tokens: 6000 },
@@ -58,6 +66,9 @@
     ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.', signIn: [{ id: 'web', label: 'Sign in' }] }],
   }[wanted] || (extra ? [...chat, extra] : chat);
 
+  const prompts = ['Write tests', 'Explain this code', 'Find bugs', 'Tidy up', 'Check the <b>spelling</b> of every page']
+    .map((name) => ({ name, text: `${name} in the part I name here: . Then tell me the result.` }));
+
   let saved;
   const send = (data) => window.postMessage(data, '*');
   window.acquireVsCodeApi = () => ({
@@ -79,11 +90,11 @@
         const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
         const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Codex was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Codex')] } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, limits, about, offers, agents, others, team });
+        send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team });
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Codex', state, detail: '', ...more });
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
-          { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed' })] },
+          { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed', also: 'also in "dark-mode"', hint: 'Branch: codex/shopping-cart-total-is-wrong-again\nAlso changed in "dark-mode": src/cart.js' })] },
           { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit' })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });
@@ -102,6 +113,7 @@
         const dialogs = {
           confirm: { kind: 'confirm', title: 'Remove the folder and branch of "typo"?', detail: 'These files are not in Git and will be lost:\n\n' + Array.from({ length: 30 }, (_, i) => `cache/file-${i}.tmp`).join('\n'), buttons: [{ id: 'remove', label: 'Remove Folder and Branch', danger: true }] },
           pick: { kind: 'pick', title: 'Which tasks should be side by side?', many: true, most: 4, items: Array.from({ length: 10 }, (_, i) => ({ id: String(i), label: `task-${i}`, detail: 'claude' })) },
+          commands: { kind: 'input', title: 'Checks: the command', lines: true, value: 'npm test\ncargo test', detail: '"Run checks" runs it in the folder of a task. It runs on this computer, in the task\'s folder, with your rights, and it also runs what an AI wrote there.\n\nOne command per line, without a shell (Shift+Enter for a new line). Leave empty to have none.\n\nThe text in the box is a suggestion from the files of this project. It is used only if you press OK.' },
           input: { kind: 'input', title: 'New name for the task', value: 'fix-login', error: 'A task with this name is already there.' },
         };
         if (dialogs[query.get('dialog')]) send({ type: 'dialog', id: 'd', ...dialogs[query.get('dialog')] });
@@ -111,7 +123,7 @@
           send({ type: 'toast', id: 'e', level: 'error', text: 'The task could not be merged: both sides changed src/login.js.' });
         }
         if (query.get('changes')) {
-          send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', files: [
+          send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', notes: { of: 'sample', agent: 'Claude' }, files: [
             { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }] });
           send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff });
         }
@@ -139,6 +151,13 @@
         }, 100);
       } else if (message.type === 'connect' && message.name === 'use') {
         setTimeout(() => send({ type: 'used', id: message.id }), 1000);
+      } else if (message.type === 'turnDiff') {
+        const diff = message.path === 'src/login.js'
+          ? "@@ -12,7 +12,4 @@\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }"
+          : `@@ -0,0 +1,13 @@\n+const test = require('node:test');\n${'+// a line of the test\n'.repeat(12)}`;
+        send({ type: 'turnDiff', key: message.key, id: message.id, path: message.path, diff });
+      } else if (message.type === 'note') {
+        send({ type: 'noted', seq: message.seq, name: message.name });
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {

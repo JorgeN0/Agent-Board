@@ -77,6 +77,11 @@
       }
       if (type === 'plan' && !entry.closed) state.plan = entry;
       if (type === 'ask') state.asks[entry.choice === undefined ? 'add' : 'delete'](entry);
+    } else if (type === 'check') {
+      // A command of the user. Looked up in the list, because a change of agent forgets the keys.
+      const known = state.entries.findLast((entry) => entry.type === 'check' && entry.id === event.id);
+      if (known) changed.push(Object.assign(known, event));
+      else add({ ...event });
     } else if (type === 'output') {
       const tool = find('tool', event.id);
       if (tool) {
@@ -113,6 +118,8 @@
       const known = type === 'user' && event.id !== undefined && find('user', event.id);
       if (known) changed.push(Object.assign(known, event));
       else add({ ...event }, type === 'user' && event.id !== undefined ? `user ${event.id}` : undefined);
+    } else if (type === 'changes') {
+      add({ ...event });
     } else if (type === 'agent') {
       // Another agent goes on. The session was that of the one before, and its ids may come again.
       closePlan();

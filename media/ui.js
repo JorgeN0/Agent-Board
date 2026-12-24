@@ -25,6 +25,7 @@
     check: 'M3 8.5l3.5 3.5L13 4.5',
     back: 'M7 3L2 8l5 5M2 8h12',
     plus: 'M8 3v10M3 8h10',
+    saved: 'M4 2h8v12l-4-3-4 3z',
     close: 'M4 4l8 8M12 4l-8 8',
     undo: 'M6 3L3 6l3 3M3 6h6a4 4 0 010 8H7',
     copy: 'M6 6h7v8H6zM3 11V2h7v2',

@@ -320,6 +320,7 @@ function fakeChats() {
     refreshLimits: async () => fake.calls.push(['refreshLimits']),
     closeAll: async () => {},
     teamLabel: () => undefined,
+    sameTeam: () => false,
     isTeamStep: () => false,
     teamRemoved: () => {},
   };

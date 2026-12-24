@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.6.0.vsix
+code --install-extension agent-board-0.7.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -36,6 +36,12 @@ If you would rather have the panel on the right, drag its icon to the bar on tha
 Write what should be done and press Enter. The button in the box, such as **Claude**, shows which AI gets it. Click it to choose another AI or model.
 
 Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
+
+### Saved prompts
+
+Above the box are buttons for things you ask often: **Write tests**, **Explain this code**, **Find bugs** and **Tidy up**. In a chat the same are behind the bookmark button under the message box. A click writes the text into the box, where you can finish it. Nothing is sent until you send it.
+
+To add your own, write the text in the box, click **+** (or the bookmark) and choose **Save as a button…**. **Remove a button…** there takes one away, also one of the first four. There are at most 30, and they are the same in all your projects.
 
 ### Switch to another AI in a chat
 
@@ -101,6 +107,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 |---|---|
 | **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
 | **Hand over for review** | Asks the other agent to review the work, read-only. |
+| **Run checks** | Runs your own command, such as your tests, in the task's folder. See [Checks](#checks-and-setup-of-new-tasks). |
 | **Compare with...** | Shows the differences between two tasks. |
 | **Finish task...** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
 | **Rename...**, **Pin**, **Mark as unread**, **Mark as done** | Keep the list tidy. Renaming changes only the title you see. |
@@ -131,6 +138,8 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 Gemini and the others have the modes that their own programs offer. If one changes by itself to a mode that asks you less, Agent Board changes it back, and ends the chat if that does not work.
 
 - **Context**: an AI can only keep so much of one conversation in mind. The bar under the message box shows how much room is left; click it to see what fills it. **Compact** has the AI sum up the conversation to make room. That counts as a message to it, and small details can get lost, but you still see the whole conversation. The AIs also do this by themselves when it is full, and the chat shows where it happened. Not every AI reports how much room it has.
+- **What an answer changed**: when an answer changed files, a card under it says how many and how many lines, such as **3 files changed +42 −7**. Open a file to see its lines, added ones green and removed ones red, with line numbers. Small changes are open already. **All changes of this task** shows everything since the task began, and **Undo** changes the files back to before that answer. The card counts everything that changed in the folder while the AI was at work, also what you edited yourself meanwhile. A review gets no card.
+- **A note on a line**: in those lines, and in the **Changes** view of a task, click a line to write a note under it (by keyboard: Tab to the lines, arrows, then Enter). **Send to Claude** (or whichever AI works on the task) sends it at once, or after what the AI is doing. **Add to my message** puts it into the message box, so that you can collect several and send them together. The AI gets the file, the line number and the line along with your words.
 - **Undo**: point at one of your messages and choose to change the files back to before it. A copy of the present files is saved first, so you can get them back. Commits stay. What Git ignores is not touched.
 - **Send to the other agent** puts an answer into the message box of the agent that works on or reviews the same task. You decide whether to send it.
 - The **...** menu has a new task, a check by another AI, earlier conversations, continuing in a copy, and saving the chat as a file. Under **Elsewhere** it can show chats side by side in the editor, or move the conversation to a terminal.
@@ -138,6 +147,27 @@ Gemini and the others have the modes that their own programs offer. If one chang
 - An agent that is idle and not shown for 10 minutes is ended to save memory. Your next message starts it again. Something it had left running, such as a development server, ends too.
 
 Conversations and pictures are kept on your computer, in VS Code's own storage.
+
+### Two tasks that change the same files
+
+A task whose files are changed in another task too says so in the list, such as `also in "dark-mode"`. Point at it to see which files. **Finish task...** says it again before the merge: the second of the two merges may then need more care. It is only a remark, and tasks of one team, or made together to compare, are left out. It only compares file names, so it cannot see that changes in two different files do not fit together.
+
+### Checks, and setup of new tasks
+
+You can give each project two commands of your own, in the **...** menu above your tasks:
+
+- **Checks...**: what shows that the work is fine, such as `npm test`. **Run checks** in the menu of a task or of its chat runs it in the task's folder. It asks for the command the first time. A card in the chat shows whether it passed, how long it took and its output. A failed one has **Give this to Claude** (or whoever works there), which puts the end of the output into the message box for you to send.
+- **Setup of new tasks...**: what a new folder needs before work can start, such as `npm ci`. It runs in each new task before the AI gets your message. If it fails or you stop it, you choose **Start Anyway** or **Do Not Start**; your message is not lost.
+
+Good to know:
+
+- **These commands run on your computer with your rights, and they run what an AI wrote in the task's folder**, such as its tests. Run them when you would run that code yourself. The safety prompts of the agents do not apply to them.
+- Only what you typed is run. A suggestion from your project's files is just what the box starts with.
+- One command per line; they run in order and stop at the first that fails. There is no shell, so `&&`, `|`, `>` and `$VARIABLES` do not work: put such things in a script.
+- Environment variables that look like keys are not passed on. A command ends after 30 minutes, when you press **Stop** and when VS Code closes, with everything it started.
+- While one runs, no agent can work in that folder, and the task cannot be merged, removed or undone.
+- **Finish task...** says whether the checks passed and whether anything changed since, and offers **Run Checks First**. It does not stop you from merging.
+- Only Linux has been tried. On Windows, commands such as `npm` are not found this way.
 
 ### Finish a task
 
@@ -152,7 +182,7 @@ After that it offers to remove the task's folder and branch, and lists the files
 - Codex asks before it commits, because a task's Git data lives in the main folder. In a terminal both agents also ask once whether you trust the folder.
 - A reviewer starts read-only, but it can still ask for permission to change something. Say no.
 - Two VS Code windows on the same project cannot both have an agent in one task.
-- Undo keeps the last 50 copies of each task, inside the project's Git data. You may see them as `refs/agent-board/...` in `git log --all`. They go away with the task. No copy is made while a task has more than 200 MB of new files. If Git converts line endings in your project, a file that mixes both kinds comes back with one kind, as after a commit.
+- Undo keeps the last 50 copies of each task (one before each message and one after each answer, where the files changed). A card of an older answer then cannot show its lines any more. They are kept inside the project's Git data. You may see them as `refs/agent-board/...` in `git log --all`. They go away with the task. No copy is made while a task has more than 200 MB of new files. If Git converts line endings in your project, a file that mixes both kinds comes back with one kind, as after a commit.
 - Terminal tabs are matched to tasks by name. If you rename one yourself, Agent Board loses track of it after a window reload.
 - During a rebase a task disappears from the list, because it is not on a branch. It comes back when the rebase is finished.
 - If several folders are open in one window, only the first is used.
@@ -218,6 +248,7 @@ Plain JavaScript, with no dependencies and no build step.
 - `lib/connect.js`: which agents are installed, signed in and turned on. `lib/ollama.js`: the local models.
 - `lib/dialogs.js`: every question and message to you, shown in the panel. `lib/changes-view.js`: the changes.
 - `lib/chat.js`, `lib/conversation.js`, `lib/claude-session.js`, `lib/codex-session.js`, `lib/acp-session.js` (Gemini, Grok and others) and `media/`: the chats. `docs/chat-panel.md` explains how they fit together.
+- `lib/prompts.js`: the saved prompts.
 - `lib/handover.js`: what the next AI is told when you switch. `lib/team.js`: the steps of a team, connected to the chats by `lib/team-chats.js`. `lib/changes-text.js`: the changes of a task as text for another AI.
 
 Tests:

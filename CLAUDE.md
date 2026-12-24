@@ -26,6 +26,7 @@ These come from the owner's brief. Ask before changing anything that touches the
 - **Never push.** The owner pushes. While developing, never merge or delete the owner's work either.
 - **Merge, remove and undo only as the owner allowed on 2026-12-22**: always after a confirmation, never with force. A merge or removal needs everything committed and no agent at work. A removal also needs the branch to be merged, and names the ignored files that go with it. An undo first saves a copy of the present files.
 - **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`, `yolo`) or loosens the sandbox.
+- **Two commands of the user** may be run (the owner, 2026-12-24): "Run checks" and the setup of new tasks. Only what the user typed in Agent Board's own question is run (`lib/checks.js`), never what an agent, a page, a setting or a project says; a suggestion from a project's files is only what the input starts with. Without a shell, and without any variable that looks like a key.
 - **Text is never a command.** Programs get an argument list, never a shell string. Prompts start with a fixed word (`Task:`, `Review:`) so that a leading `-` is not read as an option.
 - **Everything happens in the panel** (the owner, 2026-12-23: "i want everything done in the extension window"). Ask and tell through `lib/dialogs.js`, show things in the page. There is one view: the tasks and the prompt are one page, and a chat has a way back to it. No quick picks, input boxes, message popups, editor tabs or terminals, unless the owner picks one on purpose.
 - **Personal use only.** The package stays `private`, and its name and logo must not use "Claude Code" or "Anthropic".
@@ -33,7 +34,7 @@ These come from the owner's brief. Ask before changing anything that touches the
 
 ## Architecture
 
-`extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat.js`, `chat-actions.js`, `chat-pages.js`), the questions and messages to the user (`lib/dialogs.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
+`extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat.js`, `chat-actions.js`, `chat-pages.js`), the user's two commands (`lib/checks.js`, run by `lib/user-command.js`), the questions and messages to the user (`lib/dialogs.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
 
 `lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments.
 
@@ -51,6 +52,7 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 
 - **Git is the only storage of tasks.** They come from `git worktree list`. The agent and base branch are in the repo's local config, as `branch.<name>.agentBoardAgent` and `agentBoardBase`, so every window sees them and Git removes them with the branch.
 - **Every Git command goes through `git()`** in `lib/git-run.js`, which refuses anything not in `ALLOWED` and runs at most four at a time. A new command needs an entry there, as narrow as possible.
+- **A command of the user holds its folder** (`folderLock.reserve` with its reason): no agent, merge, removal, undo or second run there until it ends. Its processes are a group that is ended whole.
 - **One agent per folder** is checked in `mayStart` (`lib/chat.js`) and `agentAtWork` (`lib/board.js`), and across windows by `lib/folder-lock.js`. Undo, merge and removal reserve the folder there, so that no agent can start meanwhile.
 - **What the user confirmed is what happens.** `merge` and `removeTask` check everything again and refuse if the commit or the ignored files are not the ones the user saw.
 - **A checkpoint** is a commit on no branch, kept by a ref under `refs/agent-board/`. Making or restoring one never touches the agent's index, HEAD or an ignored file.
