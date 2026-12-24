@@ -31,7 +31,7 @@ const isAlive = (pid) => {
 };
 
 /** A program that writes down how it was started. It ends at once, or with `waits` stays. */
-function program(dir, name, { code = 0, waits = false } = {}) {
+function program(dir, name, { code = 0, waits = false, isStubborn = false } = {}) {
   const file = path.join(dir, name);
   fs.writeFileSync(file, `#!${process.execPath}
 const fs = require('fs');
@@ -42,6 +42,7 @@ fs.writeFileSync(${JSON.stringify(`${file}.json`)}, JSON.stringify({
   isUnheard: out.isCharacterDevice() && out.rdev === fs.statSync('/dev/null').rdev,
 }));
 console.log('secret-token');
+${isStubborn ? "process.on('SIGTERM', () => {});" : ''}
 ${waits ? 'setInterval(() => {}, 1000);' : `process.exit(${code});`}
 `, { mode: 0o755 });
   return file;
@@ -283,3 +284,14 @@ for (const [name, removing] of [['', undefined], [', also when that fails', asyn
     assert.deepEqual([one('local').isOn, connect.available(), host.changes], [false, ['claude', 'astra'], 2]);
   });
 }
+
+test('closing waits until a login that will not stop has been killed', async (t) => {
+  const { connect, send, record, hasStarted } = open(t, { checks: { claude: SIGNED_OUT }, logins: { claude: { waits: true, isStubborn: true } } });
+  await send('check', 'claude');
+  send('signIn', 'claude', 'account');
+  await until(() => hasStarted('claude'), 'the login to start');
+  await sleep(100); // Until it listens for the signal.
+  const { pid } = record('claude');
+  await connect.dispose();
+  assert.equal(isAlive(pid), false);
+});
