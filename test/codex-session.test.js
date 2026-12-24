@@ -425,7 +425,21 @@ test('refresh gives the limits with labels from their length, merged with update
   ] });
   assert.deepEqual(chat.received('turn/start'), []);
   await say(chat, 'spend');
-  assert.deepEqual(chat.of('limits').at(-1).windows, [{ label: '7 days', usedPercent: 34 }]);
+  // The update says nothing about the length or the end of the window, so these stay.
+  assert.deepEqual(chat.of('limits').at(-1).windows, [
+    { label: '5 hours', usedPercent: 100, resetsAt: 1798015304000 },
+    { label: '7 days', usedPercent: 34 },
+  ]);
+});
+
+test('only the limit of the plan itself counts, not one of a single model', async (t) => {
+  const limit = (limitId, usedPercent) => ({ limitId, primary: { usedPercent, windowDurationMins: 300, resetsAt: null }, secondary: null });
+  const answer = { rateLimits: limit('other', 90), rateLimitsByLimitId: { other: limit('other', 90), codex: limit('codex', 7) } };
+  const chat = start(t, { env: { CODEX_FAKE_LIMITS: JSON.stringify(answer) } });
+  chat.session.refresh();
+  assert.deepEqual((await chat.next('limits')).windows, [{ label: '5 hours', usedPercent: 7 }]);
+  await say(chat, 'spend elsewhere');
+  assert.deepEqual(chat.of('limits').at(-1).windows, [{ label: '5 hours', usedPercent: 7 }]);
 });
 
 test('usage data of the wrong types is left out', async (t) => {

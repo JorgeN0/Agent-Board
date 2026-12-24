@@ -90,7 +90,7 @@
     } else if (type === 'about') {
       state.about = { models: event.models, modes: event.modes, commands: event.commands };
     } else if (type === 'limits') {
-      state.limits = { windows: event.windows, note: event.note };
+      state.limits = { windows: event.windows, note: event.note, at: event.at };
     } else if (type === 'queue') {
       state.queue = event.items || [];
     } else if (type === 'user' || type === 'notice') {
@@ -150,7 +150,10 @@
     ];
   }
 
-  const api = { create, apply, openAsks, settle, toEvents };
+  /** "5h" for "5 hours", where there is no room for more. */
+  const shortPeriod = (label) => label.replace(/^(\d+) ([a-z])[a-z]*$/, '$1$2');
+
+  const api = { create, apply, openAsks, settle, toEvents, shortPeriod };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.AgentBoardTranscript = api;
 })();

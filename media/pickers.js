@@ -1,10 +1,11 @@
 'use strict';
 
-// The model and mode buttons, and attached images. The message box and the start page use both.
+// The model and mode buttons, the effort slider, and attached images. The message box and the start
+// page use them all.
 
 (() => {
   const ui = window.AgentBoardUI;
-  const { h, iconButton, menu, visible } = ui;
+  const { h, button, iconButton, menu, visible } = ui;
 
   const MODE_LABEL = { ask: 'Ask', plan: 'Plan', edits: 'Accept edits', auto: 'Auto' };
   const MODE_DETAIL = {
@@ -13,7 +14,17 @@
     edits: 'Changes files without asking, and still asks before other things.',
     auto: 'Decides by itself what is safe to do, without asking you each time.',
   };
-  const EFFORT = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Very high', max: 'Maximum' };
+  const EFFORT = {
+    none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Very high', max: 'Maximum', ultra: 'Ultra',
+  };
+  const LEVELS = Object.keys(EFFORT);
+  const effortName = (id) => EFFORT[id] || visible(id);
+
+  /** The levels of effort of a model, from little to much. Unknown ones stay as the program has them. */
+  function effortsOf(model) {
+    const efforts = model?.efforts || [];
+    return efforts.every((id) => LEVELS.includes(id)) ? LEVELS.filter((id) => efforts.includes(id)) : efforts;
+  }
 
   /** The modes an agent offers. Before it has said so, those that every agent has. */
   function modesOf(about) {
@@ -29,6 +40,82 @@
     return find(options.model) || find(options.modelInUse) || (options.model ? undefined : find('default'));
   }
 
+  /**
+   * A slider in `node` for how hard the AI thinks, with a stop for each level of the model. `pick(level)`
+   * is called when the user lets go, and `pick(null)` to leave it to the model again.
+   */
+  function effortSlider(node, pick) {
+    const range = h('input');
+    range.type = 'range';
+    range.min = '0';
+    range.step = '1';
+    range.setAttribute('aria-label', 'Effort');
+    const filled = h('span', 'filled');
+    const rail = h('span', 'rail');
+    rail.append(filled);
+    const stops = h('span', 'stops');
+    const slider = h('span', 'slider');
+    slider.append(rail, stops, range);
+    const name = button('quiet small effortname', '', () => { if (isChosen) pick(null); });
+    node.append(h('span', 'effortword', 'Effort'), slider, name);
+    let levels = [];
+    let made = '';
+    let isChosen = false; // By the user, and not by the model.
+    let isUnknown = false; // The model does not say what it uses by itself.
+    let isMoving = false;
+
+    function paint() {
+      const at = Number(range.value);
+      const text = isUnknown ? 'Default' : effortName(levels[at]);
+      node.classList.toggle('unset', isUnknown);
+      filled.style.width = isUnknown ? '0%' : `${(at / (levels.length - 1)) * 100}%`;
+      name.textContent = text;
+      range.setAttribute('aria-valuetext', text);
+      range.title = isUnknown ? 'The model decides by itself how hard it thinks. Move the slider to choose.'
+        : `Effort: ${text}${isChosen ? '' : ', the model\'s own choice'}. More effort takes longer and uses more of your plan`;
+      name.title = isChosen ? 'Leave it to the model again' : range.title;
+      name.setAttribute('aria-label', isChosen ? `Effort ${text}. Leave it to the model again` : `Effort ${text}`);
+      name.setAttribute('aria-disabled', String(!isChosen));
+    }
+
+    function choose() {
+      isMoving = false;
+      made = ''; // If the choice is refused, the slider goes back to where it was.
+      pick(levels[Number(range.value)]);
+    }
+    range.addEventListener('input', () => {
+      isMoving = true;
+      isChosen = true;
+      isUnknown = false;
+      paint();
+    });
+    range.addEventListener('change', choose);
+    // A click where the slider already stands changes nothing, but it is a choice.
+    range.addEventListener('click', () => { if (!isChosen && !range.disabled) choose(); });
+    range.addEventListener('blur', () => {
+      if (isMoving) made = '';
+      isMoving = false;
+    });
+
+    /** `chosen`: by the user. `used`: what the model uses otherwise, if that is known. */
+    return function show({ efforts, chosen, used, isOff }) {
+      const next = JSON.stringify([efforts, chosen, used, isOff]);
+      if (isMoving || next === made) return;
+      made = next;
+      if (efforts.join() !== levels.join()) stops.replaceChildren(...efforts.map(() => h('span', 'stop')));
+      levels = efforts;
+      node.hidden = levels.length < 2;
+      if (node.hidden) return;
+      const at = levels.indexOf(chosen || used);
+      isChosen = levels.includes(chosen);
+      isUnknown = at < 0;
+      range.max = String(levels.length - 1);
+      range.value = String(isUnknown ? Math.floor((levels.length - 1) / 2) : at);
+      range.disabled = !!isOff;
+      paint();
+    };
+  }
+
   const SEARCH_ABOVE = 10;
   const offerOf = (about, id) => (Object.hasOwn(about, id) ? about[id] : undefined);
 
@@ -38,7 +125,7 @@
    * that can be picked. `set(options)` gets the whole new set, and `other(agent, model)` is called
    * for a model of another agent.
    */
-  function pickers({ model, mode, container, get, set, other }) {
+  function pickers({ model, mode, effort, container, get, set, other }) {
     const list = () => {
       const { agent, about } = get();
       const [first, ...others] = [].concat(agent).map((id) => modesOf(offerOf(about, id)));
@@ -62,7 +149,7 @@
       set(next);
       draw();
     };
-    const effortName = (id) => EFFORT[id] || id;
+    const showEffort = effortSlider(effort, (level) => change({ effort: level }));
 
     function draw() {
       const { options, noModel, noMode, isSwitching } = get();
@@ -70,8 +157,7 @@
       const labelOf = (id) => visible(all.find((m) => m.id === id)?.label || id);
       model.hidden = !!noModel;
       const name = agentLabel();
-      const chosen = [options.model && labelOf(options.model), options.effort && effortName(options.effort)].filter(Boolean);
-      const rest = chosen.map((part) => ` · ${part}`).join('');
+      const rest = options.model ? ` · ${labelOf(options.model)}` : '';
       const made = JSON.stringify([isSwitching, name, rest]);
       // Only when it changed: this runs with every word an agent writes.
       if (made !== model.dataset.made) {
@@ -80,13 +166,14 @@
           ...(rest && !isSwitching ? [h('span', 'modelname', rest)] : []));
       }
       model.setAttribute('aria-disabled', String(!!isSwitching));
-      const inUse = [
-        !options.model && options.modelInUse && labelOf(options.modelInUse),
-        !options.effort && options.effortInUse && `effort ${effortName(options.effortInUse)}`,
-      ].filter(Boolean).join(', ');
+      const inUse = !options.model && options.modelInUse && labelOf(options.modelInUse);
       model.title = isSwitching ? 'Switching…'
         : `${name}${rest || ' · Default model'}${inUse ? ` (in use: ${inUse})` : ''}. Change the AI or the model`;
       model.setAttribute('aria-label', model.title);
+      const current = noModel ? undefined : modelFor(all, options);
+      showEffort({
+        efforts: effortsOf(current), chosen: options.effort, used: options.effortInUse || current?.defaultEffort, isOff: isSwitching,
+      });
       const modes = list();
       const now = modes.find((m) => m.id === (options.mode || 'ask'));
       mode.hidden = !!noMode || !modes.length;
@@ -117,10 +204,9 @@
     }
 
     function openModels() {
-      const { agent, agents, options, isReview, isSwitching, canConnect } = get();
+      const { agent, agents, isReview, isSwitching, canConnect } = get();
       if (model.hidden || isSwitching) return;
       const here = [].concat(agent)[0];
-      const current = modelFor(models(), options);
       const offered = agents.some((a) => a.id === here) ? agents : [{ id: here, label: agentLabel(), canReview: true }, ...agents];
       const groups = [];
       for (const one of offered) {
@@ -128,16 +214,6 @@
         const title = visible(one.label || one.id);
         const note = [one.isLocal && 'free, on this computer', refused && 'cannot review'].filter(Boolean).join(' · ');
         groups.push({ title, note, name: note ? `${title}, ${note}` : title, items: itemsOf(one.id, one.id === here, refused) });
-        if (one.id !== here || !current?.efforts?.length) continue;
-        const used = options.effort || options.effortInUse || current.defaultEffort;
-        groups.push({
-          title: 'How hard it thinks',
-          items: current.efforts.map((id) => ({
-            label: effortName(id),
-            checked: id === used,
-            run: () => change({ effort: id }),
-          })),
-        });
       }
       const count = groups.reduce((sum, group) => sum + group.items.length, 0);
       if (canConnect) groups.push({ always: true, items: [{ label: 'Connect more AIs…', run: () => ui.openConnect() }] });

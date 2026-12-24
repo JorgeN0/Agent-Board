@@ -1107,6 +1107,69 @@ test('limits and what a program offers are kept per agent; a program is asked wi
   assert.equal(next.limits().astra, null);
 });
 
+test('the use of a plan is read again when it is old, was reset or has grown; old numbers are not shown', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
+  const { createKnowledge } = require('../lib/chat-agents');
+  const memory = new Map();
+  const told = [];
+  const make = () => createKnowledge({
+    memory: { get: (k) => memory.get(k), update: (k, v) => memory.set(k, structuredClone(v)) },
+    folder: '',
+    settings: () => ({}),
+    onLearn: (agent, { windows }) => told.push(windows.map((w) => w.usedPercent)),
+  });
+  const MINUTE = 60_000;
+  const pass = (minutes) => t.mock.timers.setTime(Date.now() + minutes * MINUTE);
+  const week = { label: '7 days', usedPercent: 58 };
+  const knowledge = make();
+  const isDue = () => knowledge.isDue('claude', 5 * MINUTE);
+  const read = (...windows) => {
+    knowledge.asked('claude');
+    knowledge.learn('claude', { type: 'limits', windows });
+  };
+  assert.equal(isDue(), true); // Nothing is known yet.
+
+  read(week);
+  pass(4);
+  assert.equal(isDue(), false);
+  pass(1);
+  assert.equal(isDue(), true);
+  knowledge.asked('claude'); // No answer comes. It is not asked again every minute.
+  pass(4);
+  assert.equal(isDue(), false);
+  pass(1);
+  assert.equal(isDue(), true);
+
+  read(week);
+  assert.equal(knowledge.mayAsk('claude'), false); // A turn that ends right after it was read...
+  assert.equal(isDue(), false);
+  pass(1);
+  assert.equal(isDue(), true); // ...counts as soon as it may be read again.
+  assert.equal(knowledge.mayAsk('claude'), true);
+  pass(1);
+  assert.equal(isDue(), false);
+
+  read({ label: '5 hours', usedPercent: 90, resetsAt: Date.now() + 2 * MINUTE }, week);
+  pass(2);
+  assert.equal(isDue(), true);
+  assert.deepEqual(knowledge.limits().claude.windows, [week]);
+  told.length = 0;
+  knowledge.expire();
+  knowledge.expire();
+  assert.deepEqual(told, [[58]]);
+  knowledge.asked('claude');
+  pass(1);
+  assert.equal(isDue(), false);
+
+  pass(20);
+  assert.deepEqual(knowledge.limits().claude.windows, []);
+  knowledge.expire();
+  assert.deepEqual(told, [[58], []]);
+  const next = make(); // Also not in a window that is opened later.
+  assert.deepEqual(next.limits().claude.windows, []);
+  assert.equal(next.isDue('claude', 15 * MINUTE), true);
+});
+
 test('an undo can be taken back from the note about it, with no popup', async (t) => {
   const { board, folder } = open(t);
   const page = await oneTurn(board, folder);
@@ -1445,6 +1508,50 @@ test('the limits fill in by themselves, once', async (t) => {
   await turnEnds(page, 2);
   await sleep(100);
   assert.equal(told().split('"get_usage"').length, 2);
+});
+
+test('the use of the plans is read without a chat, but not while the user works in another window', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { board, told, pids, started } = open(t);
+  board.focus(false);
+  t.mock.timers.tick(5 * 60_000); // The clock goes on, but starts nothing.
+  await sleep(300);
+  assert.deepEqual(chatLib().limits(), { claude: null, astra: null });
+  board.focus(true);
+  await until(() => chatLib().limits().claude?.windows.length, 'the use of Claude');
+  await until(() => chatLib().limits().astra?.windows.length, 'the use of Astra');
+  // No chat was started for it, and none was told anything.
+  assert.deepEqual([pids(), started(), told()], [[], [], '']);
+});
+
+test('a page that opens shows no numbers of an hour ago, and they are read again', async (t) => {
+  const at = Date.now() - 3600_000;
+  const about = { models: [], modes: [], commands: [] };
+  const old = { windows: [{ label: '5 hours', usedPercent: 99 }], at };
+  const { board } = open(t, undefined, { global: new Map([
+    ['agentBoard.about', { claude: about, astra: about }], // So that only their age makes anything read them.
+    ['agentBoard.limits', { claude: old, astra: old }],
+  ]) });
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  assert.deepEqual(page.posted.find((m) => m.type === 'init').limits.claude.windows, []);
+  await until(() => page.events('limits').find((e) => e.agent === 'claude' && e.windows.length), 'the new limits');
+});
+
+test('Plan usage waits for a program at work, and old numbers are read again by themselves', async (t) => {
+  const { board, folder } = open(t);
+  await oneTurn(board, folder);
+  const { at } = await until(() => chatLib().limits().claude, 'the limits');
+  await sleep(5);
+  await chatLib().refreshLimits();
+  const second = chatLib().limits().claude.at;
+  assert.ok(second > at);
+  await sleep(5);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 16 * 60_000 });
+  board.focus(true);
+  t.mock.timers.reset();
+  await until(() => chatLib().limits().claude.at > second, 'the third reading');
 });
 
 test('a renamed task shows its title', async (t) => {

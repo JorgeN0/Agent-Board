@@ -242,6 +242,23 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 /* A small arrow: it opens a menu. */
 .pick { position: relative; padding-right: 18px; }
 .pick::after { content: ""; position: absolute; top: calc(50% - 4px); right: 7px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
+/* How hard the AI thinks: a slider with a stop for each level the model has. */
+.effort { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 360px; padding: 0 4px 0 8px; font-size: var(--text-s); color: var(--muted); }
+.effort[hidden] { display: none; }
+.slider { position: relative; flex: 1; min-width: 60px; height: 22px; }
+.slider input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--radius-s); appearance: none; background: transparent; cursor: pointer; }
+.slider input::-webkit-slider-runnable-track { height: 14px; background: transparent; }
+.slider input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--vscode-button-background, var(--vscode-focusBorder)); background: var(--vscode-button-foreground, var(--vscode-editor-background)); }
+.slider input:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.slider input:disabled { cursor: default; opacity: .5; }
+/* Both leave half of the thumb free at each end, so that a stop is where the thumb stands. */
+.slider .rail { position: absolute; left: 7px; right: 7px; top: calc(50% - 2px); height: 4px; border-radius: 2px; background: var(--line); outline: 1px solid var(--vscode-contrastBorder, transparent); }
+.slider .filled { display: block; height: 100%; border-radius: inherit; background: var(--vscode-button-background, var(--vscode-focusBorder)); }
+.slider .stops { position: absolute; inset: 0 5px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
+.slider .stop { width: 4px; height: 4px; border-radius: 50%; background: var(--vscode-foreground); opacity: .55; }
+.unset .slider input::-webkit-slider-thumb { border-color: var(--muted); background: var(--vscode-input-background); }
+.effort .effortname { flex: none; min-width: 64px; justify-content: flex-start; text-align: left; font-size: inherit; }
+.effortname[aria-disabled="true"] { cursor: default; background: none; opacity: 1; }
 .pick[data-mode="auto"], .menuitem[data-mode="auto"] .itemlabel { font-weight: 700; color: var(--warn-text); }
 .pick[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .send { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; }
@@ -278,9 +295,14 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .foot { flex: none; display: flex; justify-content: space-between; gap: 2px 12px; padding: 4px 4px 0; font-size: var(--text-s); color: var(--muted); }
 #hint { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .meters { margin-left: auto; min-width: 0; }
-.meters, .limits { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; align-items: center; gap: 4px 10px; white-space: nowrap; }
-.limit { display: inline-flex; align-items: center; gap: 4px; }
-.bar { display: inline-block; width: 36px; height: 5px; overflow: hidden; border-radius: var(--radius-s); border: 1px solid var(--vscode-contrastBorder, transparent); background: var(--line); }
+/* The hint gives way first. What does not fit beside it goes on a second line, never outside the panel. */
+#hint { flex: 1 1 0; min-width: 0; }
+.meters .limits { display: contents; }
+.meters, .limits { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; align-items: center; gap: 4px 10px; white-space: nowrap; }
+.limit { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; align-items: center; gap: 2px 8px; }
+.period { display: inline-flex; align-items: center; gap: 4px; }
+.percent { font-variant-numeric: tabular-nums; }
+.bar { display: inline-block; width: 28px; height: 5px; overflow: hidden; border-radius: var(--radius-s); border: 1px solid var(--vscode-contrastBorder, transparent); background: var(--line); }
 .fill { display: block; height: 100%; background: var(--vscode-charts-blue, var(--vscode-focusBorder)); }
 .bar.full .fill { background: var(--vscode-charts-red, var(--vscode-errorForeground)); }
 
@@ -463,7 +485,7 @@ body:has(.menu) .toasts { visibility: hidden; }
   /* One row again, so that a question keeps its room. Shift+Tab still changes the mode. */
   .bottom .composer { flex-direction: row; align-items: flex-end; }
   .bottom .composer textarea { flex: 1; }
-  .bottom .composer .tools > :not(.send) { display: none; }
+  .bottom .composer .tools > :not(.send), .bottom .composer .effort { display: none; }
   .head { padding-block: 3px; }
   .bottom { padding-block: 4px; }
   .pinned { margin-bottom: 4px; }

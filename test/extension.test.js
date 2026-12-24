@@ -680,19 +680,19 @@ test('Add to Chat puts a selection or the chosen files in the message box', asyn
   assert.match(board.infos.at(-1), /Open a chat first/);
 });
 
-test('the status bar shows the fullest window of each plan, and Plan Usage lists them all', async (t) => {
+test('the status bar and Plan Usage show every window of each plan', async (t) => {
   const { main } = makeRepo(t);
   const board = start(main);
   assert.equal(board.status.visible, false);
-  board.chats.known.claude = { windows: [{ label: '5 hours', usedPercent: 20 }, { label: '7 days', usedPercent: 61.4, resetsAt: 0 }] };
+  board.chats.known.claude = { windows: [{ label: '5 hours', usedPercent: 20 }, { label: '7 days', usedPercent: 61.4, resetsAt: 0 }], at: Date.now() };
   board.chats.handlers.onLimits();
-  assert.equal(board.status.text, 'Claude 61% · Astra —');
+  assert.equal(board.status.text, 'Claude 5h 20% 7d 61% · Astra —');
   assert.equal(board.status.visible, true);
   await board.run('usage', undefined, undefined);
   assert.deepEqual(board.chats.calls, [['refreshLimits']]);
   const { message, detail, buttons } = board.asked.at(-1);
   assert.deepEqual([message, buttons], ['Plan usage', []]);
-  assert.match(detail, /^Claude · 5 hours: 20%\nClaude · 7 days: 61%(, resets [^\n]+)?\nAstra: not known$/);
+  assert.match(detail, /^Claude · 5 hours: 20%, read at [^\n]+\nClaude · 7 days: 61%, read at [^\n]+\nAstra: not known$/);
 });
 
 test('one message when a chat nobody looks at is done, none for a visible one', async (t) => {

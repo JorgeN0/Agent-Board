@@ -174,7 +174,10 @@ Page to host:
 - **A mode never carries over to another chat.** New and copied conversations start in `ask`, unless the user picked a mode on the start page. Only model and effort are remembered as defaults.
 - **A terminal and a chat never share a conversation.** Moving to a terminal ends the program first.
 - A task's first message is wrapped in the task prompt (`Task:`), but not a `/` or `$` command and not in a review.
-- The limits are asked for after the plan check and after each turn, at most once in 5 minutes per agent and window.
+- The limits are asked for after the plan check and after each turn, at most once a minute per agent and window. What a turn used within that minute is read when it is over.
+- The plans are also used outside Agent Board, so the limits are read again (`freshenLimits` in `lib/chat.js`) when a page opens, when a period was reset, and every 5 minutes (15 while no page shows). A running program is asked, or else one is started without a message, but only while the window has the focus.
+- Limits read more than 20 minutes ago, or for a period that was reset since, are not shown.
+- Codex's `account/rateLimits/updated` names only what changed, and may be about another limit than the plan's own (`limitId`). It is merged field by field.
 - `openInTab` moves only that chat. Side by side opens new columns when the open ones hold other things.
 - Pages, tabs, popups and the export use the task's title; `redrawTitles()` follows a rename.
 - History: `newChat` keeps the old conversation. A saved one is tied to the folder's creation time, so a new task of the same name does not get it.
@@ -308,7 +311,8 @@ Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `ret
 
 ### On the page
 
-- One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), `How hard it thinks` under the present agent, and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent, model, effort; the agent's name is never cut.
+- One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent and model; the agent's name is never cut.
+- The effort is a slider above the buttons of both boxes (`effortSlider` in `media/pickers.js`), with a stop for each of the model's `efforts`. It is hidden if there are fewer than two. It sends the choice when the user lets go, not while it moves, because Claude has to start again for it. Without a choice it shows `effortInUse` or `defaultEffort`, or `Default` if the program tells neither. A click on the name leaves it to the model again (`effort: null`).
 - After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
 - With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
 - Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.

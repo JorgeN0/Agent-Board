@@ -46,7 +46,7 @@
     models: [{ id: 'default', label: 'Default', efforts: ['low', 'high'], defaultEffort: 'high' }],
     commands: [{ name: 'init', detail: 'Write a guide to this project' }],
   };
-  const limits = { claude: { windows: [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 3600000 }, { label: '7 days', usedPercent: 24 }] }, astra: { windows: [{ label: '5 hours', usedPercent: 12 }] } };
+  const limits = { claude: { windows: [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 3600000 }, { label: '7 days', usedPercent: 24 }] }, astra: { windows: [{ label: '5 hours', usedPercent: 12 }, { label: '7 days', usedPercent: 97 }] } };
   const events = {
     chat: [...chat, { type: 'text', id: 'a2', text: 'The test failed because there is no DOM in Node. I will write it against a small fake form instead.' }, { type: 'busy', busy: false }, { type: 'turn', status: 'done' }],
     ask: [...chat, ...ask],

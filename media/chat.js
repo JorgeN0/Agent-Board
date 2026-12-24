@@ -282,7 +282,7 @@
   }
 
   const picks = ui.pickers({
-    model: byId('model'), mode: byId('mode'), container: bottom,
+    model: byId('model'), mode: byId('mode'), effort: byId('effort'), container: bottom,
     get: () => ({
       agent: task.agent || 'claude', agents, label: task.agentLabel, about, options: state.options || {},
       noMode: task.isReview, isReview: task.isReview, isSwitching: !!switching,

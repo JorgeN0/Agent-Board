@@ -96,6 +96,14 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1 },
     window: {
+      state: { focused: true },
+      onDidChangeWindowState: (handler) => {
+        board.focus = (focused) => {
+          vscode.window.state = { focused };
+          handler({ focused });
+        };
+        return listen();
+      },
       terminals: board.terminals,
       tabGroups: { all: tabGroups },
       createStatusBarItem: () => {
