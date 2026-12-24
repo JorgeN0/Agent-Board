@@ -92,6 +92,7 @@ function activate(context) {
       return vscode.commands.executeCommand('agentBoard.newTask');
     }
     if (!task) return undefined;
+    if (name === 'currentTask') return commands.currentTask(task);
     if (name === 'changesSince') return commands.changesSince({ task }, data.id);
     if (['reviewChanges', 'handOver', 'finish', 'sideBySide', 'runChecks'].includes(name)) {
       return vscode.commands.executeCommand(`agentBoard.${name}`, { task });

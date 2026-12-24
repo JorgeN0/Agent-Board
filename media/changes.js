@@ -30,7 +30,7 @@
     tell('changesClosed', { id });
   }
 
-  function show({ id, title, detail, files = [] }) {
+  function show({ id, title, detail, files = [], notes }) {
     const made = JSON.stringify([title, detail, files]);
     if (shown?.id === id && shown.made === made) return;
     if (!shown) before = document.activeElement;
@@ -42,7 +42,8 @@
     filter.value = '';
     filter.hidden = files.length <= FILTER_ABOVE;
     list.replaceChildren(...files.map((file) => {
-      const view = fileRow(file, () => tell('fileDiff', { id: shown.id, path: file.path }));
+      const view = fileRow(file, () => tell('fileDiff', { id: shown.id, path: file.path }),
+        notes && { view: id, of: notes.of, label: () => notes.agent });
       shown.files.set(file.path, view);
       return view.box;
     }));

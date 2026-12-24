@@ -2043,3 +2043,189 @@ test('the saved file says what an answer changed, and another agent is not told'
   assert.equal(require('../lib/handover').conversationText(events), 'User: go');
   assert.deepEqual(run(...events).entries.map((e) => e.type), ['user', 'changes']);
 });
+
+const DIFF = '@@ -4,3 +4,3 @@\n one\n-two\n+<b>\n last';
+
+/** A chat with a card whose one file is unfolded. */
+function withCard(diff = DIFF) {
+  const page = open();
+  page.event(card([changed('a.js', 1, 1)]));
+  page.host({ type: 'turnDiff', key: 'k', id: 'c1', path: 'a.js', diff });
+  const lines = page.$$('.turnchanges [data-line]');
+  const box = () => page.$('.linenote textarea');
+  const buttons = () => page.$$('.linenote button');
+  const notes = () => page.sent.filter((m) => m.type === 'note');
+  return { page, lines, box, buttons, notes };
+}
+
+test('a click on a changed line opens a note; a click that ends a selection does not', () => {
+  const { page, lines, box, buttons, notes } = withCard();
+  assert.equal(lines.length, 4, 'the hunk line takes no note');
+  page.$('.line.hunk').click();
+  assert.equal(page.$('.linenote'), null);
+  page.window.getSelection = () => ({ isCollapsed: false, containsNode: () => false });
+  lines[2].click();
+  assert.equal(page.$('.linenote'), null);
+  page.window.getSelection = () => ({ isCollapsed: true, containsNode: () => false });
+  lines[2].click();
+  assert.equal(lines[2].nextSibling, page.$('.linenote'), 'under the line');
+  assert.equal(page.document.activeElement, box());
+  assert.deepEqual(buttons().map((b) => b.textContent), ['Send to Claude', 'Add to my message', 'Cancel']);
+  assert.deepEqual(buttons().map((b) => b.disabled), [true, true, false]);
+  page.key('Enter');
+  page.type('   ', box());
+  page.key('Enter');
+  assert.deepEqual(notes(), [], 'an empty note is not sent');
+  page.type('why?', box());
+  assert.deepEqual(buttons().map((b) => b.disabled), [false, false, false]);
+  assert.equal(page.key('Enter', { shiftKey: true }).defaultPrevented, false);
+  page.key('Enter', { isComposing: true });
+  page.key('Enter', { keyCode: 229 });
+  assert.deepEqual(notes(), []);
+  page.key('Enter');
+  assert.deepEqual(notes(), [{ type: 'note', key: 'k', id: 'c1', name: 'send', seq: 1, path: 'a.js', line: 5, side: 'added', content: '<b>', text: 'why?' }]);
+  page.key('Enter');
+  buttons()[1].click();
+  assert.equal(notes().length, 1, 'once');
+});
+
+test('the lines of a diff are one Tab stop, and the keys move, open and come back', () => {
+  const { page, lines, box, notes } = withCard();
+  const stops = () => lines.map((n) => n.getAttribute('tabindex'));
+  assert.equal(page.$('.turnchanges .diff pre').getAttribute('tabindex'), '-1');
+  assert.deepEqual(stops(), ['0', '-1', '-1', '-1']);
+  assert.deepEqual(lines.map((n) => n.getAttribute('aria-label')), ['Line 4: one', 'Removed line 5: two', 'Added line 5: <b>', 'Line 6: last']);
+  lines[0].focus();
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement, lines[1]);
+  page.key('End');
+  assert.equal(page.document.activeElement, lines[3]);
+  page.key('ArrowUp');
+  page.key('Home');
+  assert.equal(page.document.activeElement, lines[0]);
+  assert.equal(page.key('ArrowLeft').defaultPrevented, false, 'it scrolls');
+  page.key('ArrowDown');
+  assert.deepEqual(stops(), ['-1', '0', '-1', '-1']);
+  assert.equal(page.key(' ').defaultPrevented, true);
+  assert.equal(page.document.activeElement, box());
+  page.key('Escape');
+  assert.equal(page.document.activeElement, lines[1]);
+  page.key('Enter');
+  page.type('gone?', box());
+  page.key('Enter');
+  assert.equal(notes()[0].side, 'removed');
+});
+
+test('Escape keeps what was typed and stops nothing, and only one note is open', () => {
+  const { page, lines, box, buttons, notes } = withCard();
+  page.event({ type: 'busy', busy: true });
+  lines[0].click();
+  page.type('first', box());
+  assert.equal(page.key('Escape').defaultPrevented, true);
+  assert.equal(page.$('.linenote'), null);
+  lines[1].click();
+  assert.equal(box().value, '');
+  page.type('second', box());
+  lines[0].click();
+  assert.equal(page.$$('.linenote').length, 1);
+  assert.equal(box().value, 'first');
+  buttons()[2].click();
+  lines[1].click();
+  assert.equal(box().value, 'second');
+  // Words that stream in do not close it or take the focus.
+  page.event({ type: 'text', id: 't', delta: 'more words' });
+  assert.equal(page.document.activeElement, box());
+  assert.equal(box().value, 'second');
+  assert.equal(page.sent.some((m) => m.type === 'stop'), false);
+  assert.deepEqual(notes(), []);
+});
+
+test('a note that worked closes and says so; one that failed stays with its text and the reason', () => {
+  const { page, lines, box, buttons, notes } = withCard();
+  lines[2].click();
+  page.type('keep me', box());
+  buttons()[0].click();
+  assert.equal(box().readOnly, true);
+  page.host({ type: 'noted', seq: 99, name: 'send' });
+  page.host({ type: 'noted', seq: 1, name: 'send', error: 'The checks are running.' });
+  assert.equal(box().value, 'keep me');
+  assert.equal(box().readOnly, false);
+  assert.equal(page.$('.linenote [role="alert"]').textContent, 'The checks are running.');
+  page.key('Escape');
+  lines[2].click();
+  assert.equal(page.$('.linenote [role="alert"]').textContent, 'The checks are running.');
+  buttons()[0].click();
+  page.host({ type: 'noted', seq: 2, name: 'send' });
+  assert.equal(page.$('.linenote textarea'), null);
+  assert.equal(page.$('.linenote.done').textContent, 'Sent to Claude');
+  assert.equal(lines[2].nextSibling, page.$('.linenote.done'));
+  assert.equal(page.document.activeElement, lines[2]);
+  assert.ok(page.$$('.sr').some((n) => n.getAttribute('aria-live') && n.textContent === 'Sent to Claude'));
+  lines[2].click();
+  assert.equal(page.$('.linenote.done'), null);
+  assert.equal(box().value, '');
+  page.type('and', box());
+  buttons()[1].click();
+  assert.equal(notes().at(-1).name, 'insert');
+  page.host({ type: 'noted', seq: 3, name: 'insert' });
+  assert.equal(page.$('.linenote.done').textContent, 'Added to your message');
+});
+
+test('a note added to the message goes to the end of the box of its chat, shown or not', () => {
+  const page = open();
+  page.type('so far\n');
+  page.$('#send').focus();
+  page.host({ type: 'insert', key: 'k', text: 'About a', add: true });
+  assert.equal(page.$('#input').value, 'so far\n\nAbout a');
+  assert.equal(page.document.activeElement, page.$('#send'));
+  page.host({ type: 'insert', key: 'elsewhere', text: 'About b', add: true });
+  page.host({ type: 'insert', key: 'elsewhere', text: 'About c', add: true });
+  assert.equal(page.$('#input').value, 'so far\n\nAbout a');
+  page.host({ type: 'init', place: 'sideBar', key: 'elsewhere', task, events: [] });
+  assert.equal(page.$('#input').value, 'About b\n\nAbout c');
+});
+
+test('the Changes view of a task takes notes; a comparison and a question do not', () => {
+  const page = open();
+  const view = { type: 'changes', id: 'v', title: 'Changes: fix', files: [{ path: 'a', status: 'M' }], notes: { of: '/task', agent: 'Codex' } };
+  page.host(view);
+  page.host({ type: 'fileDiff', id: 'v', path: 'a', diff: DIFF });
+  page.$('#changes [data-line]').click();
+  assert.equal(page.$('.linenote button').textContent, 'Send to Codex');
+  page.type('n', page.$('.linenote textarea'));
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'note', name: 'send', seq: 1, view: 'v', path: 'a', line: 4, side: 'same', content: 'one', text: 'n' });
+  page.host({ type: 'noted', seq: 1, name: 'send' });
+  page.$('#changes [data-line]').click();
+  page.key('Escape');
+  assert.equal(page.$('#changes').hidden, false, 'Escape closed the note only');
+  page.key('Escape');
+  assert.equal(page.$('#changes').hidden, true);
+
+  page.host({ ...view, id: 'w', title: 'Compare: a and b', notes: undefined });
+  page.host({ type: 'fileDiff', id: 'w', path: 'a', diff: DIFF });
+  page.$('#changes [data-line]').click();
+  assert.equal(page.$('.linenote'), null);
+  page.key('Escape');
+
+  const files = [{ path: 'a', diff: DIFF }];
+  page.event({ type: 'tool', id: 't', kind: 'edit', title: 'Edit a', status: 'done', files });
+  page.event({ type: 'ask', id: 'q', kind: 'edit', title: 'Edit a?', files, choices: [{ id: 'allow', label: 'Allow' }] });
+  const lines = [...page.$$('.tool .line'), ...page.$$('#pinned .line')];
+  assert.ok(lines.length >= 8);
+  for (const line of lines) line.click();
+  assert.equal(page.$('.linenote'), null);
+});
+
+test('a long diff gets its note keys on the lines that are shown later too', () => {
+  const { page } = withCard(`@@ -0,0 +1,700 @@\n${'+x\n'.repeat(700)}`);
+  assert.equal(page.$$('.turnchanges [data-line]').length, 599);
+  page.$('.showall').click();
+  const lines = page.$$('.turnchanges [data-line]');
+  assert.equal(lines.length, 700);
+  lines[0].focus();
+  page.key('End');
+  assert.equal(page.document.activeElement, lines[699]);
+  page.key('Enter');
+  assert.equal(page.$('.linenote textarea').placeholder, 'Note on line 700');
+});

@@ -147,7 +147,7 @@
     const small = [];
     let lines = 0;
     for (const file of files) {
-      const row = fileRow(file, () => post('turnDiff', { id: entry.id, path: file.path }));
+      const row = fileRow(file, () => post('turnDiff', { id: entry.id, path: file.path }), { id: entry.id, label: () => ui.agentLabel() });
       rows.set(JSON.stringify([entry.id, file.path]), row);
       list.append(row.box);
       if (file.note) continue;

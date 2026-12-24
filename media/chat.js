@@ -44,9 +44,10 @@
 
   ui.holdStill = () => { follow = false; };
   ui.agentLabel = () => task.agentLabel;
+  const after = (old, text) => (old ? `${old.replace(/\n*$/, '')}\n\n${text}` : text);
   // Text for the agent, after what is in the box already. Sending it is the user's decision.
   ui.give = (text) => {
-    input.value = input.value ? `${input.value.replace(/\n*$/, '')}\n\n${text}` : text;
+    input.value = after(input.value, text);
     input.focus();
     edited();
   };
@@ -485,6 +486,13 @@
         if (!drafts[data.key]) keepDraft(data.key, data.text);
       } else if (!input.value) {
         input.value = data.text;
+        edited();
+      }
+    } else if (data.type === 'insert' && data.add) {
+      // A note from a line of a diff. The focus stays there, and the chat need not be the one shown.
+      if (data.key !== ui.key) keepDraft(data.key, after(drafts[data.key], data.text));
+      else {
+        input.value = after(input.value, data.text);
         edited();
       }
     } else if (data.type === 'insert' && data.key === ui.key) {

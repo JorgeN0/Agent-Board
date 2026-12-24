@@ -117,7 +117,8 @@ Host to page:
 |---|---|
 | `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview, canTerminal, canCopy, canCompact}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}` (the id of Codex: tasks from before 0.6 have it stored). `agents`: `[{id, label}]` |
 | `{type:'event', event}` | One new event |
-| `{type:'insert', key, text, images?}` | Put this into the message box. `images`: `[{name, mime, data}]` |
+| `{type:'insert', key, text, images?, add?}` | Put this into the message box. `images`: `[{name, mime, data}]`. With `add` it goes at the end, after a blank line, also into the kept box of a chat that is not shown, and the focus stays |
+| `{type:'noted', seq, name, error?}` | The answer to `note`, to the page that asked |
 | `{type:'notSent', key, text}` | The box gets the message back |
 | `{type:'completions', key, seq, items:[{label, insert, detail}]}` | Files for `@` |
 | `{type:'turnDiff', key, id, path, diff?, note?}` | The answer to `turnDiff` |
@@ -132,6 +133,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'ready'}` | Send `init` |
 | `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content |
 | `{type:'stop'}`, `{type:'answer', id, choice, answers?, text?}` | |
+| `{type:'note', name, seq, id?, view?, path, line, side, content, text}` | A note on a line of a diff, see below. `name`: `send`, `insert`. `id`: the card of changes. Without it, from the side bar page and without a `key`: the Changes view `view` |
 | `{type:'prompts', name, text?}` | `save` (with what is in the box) or `remove`. The host asks for the name, or which one. The `key` does not matter |
 | `{type:'setOptions', options}` | Changed model and effort become the agent's default for new chats. The mode does not |
 | `{type:'complete', seq, query}` | Ask for files |
@@ -144,6 +146,12 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back. With several agents, `models` (`{ [agent]: id }`) has the models that were picked |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
+
+### Notes on a line
+
+The lines of a card of changes and of the Changes view of one task can be picked (`media/notes.js`). Compare, questions and the steps of an agent take no notes. The Changes view can do so when `changes` has `notes: {of, agent}`: the folder of the task and the name of its working agent.
+
+The host checks every part of `note`: `path` must be a file of that card (from the log) or of the open view, `line` a positive whole number, `side` one of `added`, `removed`, `same`. Anything else is dropped without an answer (a view that is not open any more is answered with an error). `content` is the line as the user saw it, since the file may have changed. The host makes the message (`noteText` in `lib/chat-content.js`): it begins with "About", so it is never a command, and neither the path nor the line can leave its place. `send` is the normal send of the chat, with its checks and queue. `insert` adds to the box and sends nothing. For the Changes view the task is read from Git again, and its working agent gets the note.
 
 ## Everything happens in the panel
 

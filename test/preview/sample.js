@@ -123,7 +123,7 @@
           send({ type: 'toast', id: 'e', level: 'error', text: 'The task could not be merged: both sides changed src/login.js.' });
         }
         if (query.get('changes')) {
-          send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', files: [
+          send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', notes: { of: 'sample', agent: 'Claude' }, files: [
             { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }] });
           send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff });
         }
@@ -156,6 +156,8 @@
           ? "@@ -12,7 +12,4 @@\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }"
           : `@@ -0,0 +1,13 @@\n+const test = require('node:test');\n${'+// a line of the test\n'.repeat(12)}`;
         send({ type: 'turnDiff', key: message.key, id: message.id, path: message.path, diff });
+      } else if (message.type === 'note') {
+        send({ type: 'noted', seq: message.seq, name: message.name });
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {

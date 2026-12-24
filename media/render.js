@@ -183,9 +183,10 @@
 
   /**
    * `whole` shows every line: what the user is asked to allow must all be there. `numbered` marks each
-   * line with its number in the file, a removed line with the one it had before.
+   * line with its number in the file, a removed line with the one it had before. With `noted` the
+   * numbered lines can be picked, to write a note on one.
    */
-  function diffs(files, withPaths, whole, numbered) {
+  function diffs(files, withPaths, whole, numbered, noted) {
     const all = h('div', 'diffs');
     for (const file of files) {
       const lines = diffLines(file.diff);
@@ -216,6 +217,12 @@
             if (hunk) [old, now] = [Number(hunk[1]), Number(hunk[2])];
             else if (numbered) {
               node.dataset.line = String(kind === 'del' ? old : now);
+              if (noted) {
+                node.tabIndex = -1;
+                node.setAttribute('role', 'button');
+                const what = { add: 'Added line', del: 'Removed line' }[kind] || 'Line';
+                node.setAttribute('aria-label', `${what} ${node.dataset.line}: ${node.textContent.slice(1)}`);
+              }
               if (kind !== 'add') old += 1;
               if (kind !== 'del') now += 1;
             }
@@ -268,8 +275,9 @@
   /**
    * A changed file as a row that unfolds to its changed lines. `load` asks the host for them, the first
    * time it is opened; `fill` takes the answer. `added` and `removed` are shown if the file says them.
+   * With `notes` (see notes.js) a line can get a note.
    */
-  function fileRow(file, load) {
+  function fileRow(file, load, notes) {
     const box = h('li', 'changed');
     const toggle = button('quiet toggle');
     const status = h('span', `letter ${file.status}`, file.status);
@@ -299,9 +307,11 @@
       text: String(file.path).toLowerCase(),
       fill({ diff, note }) {
         const lines = diffLines(diff);
-        body.replaceChildren(lines.length
-          ? diffs([{ path: file.path, diff }], false, false, true)
-          : h('p', 'muted', visible(note || 'No lines changed.')));
+        const shown = lines.length
+          ? diffs([{ path: file.path, diff }], false, false, true, !!notes)
+          : h('p', 'muted', visible(note || 'No lines changed.'));
+        if (lines.length && notes) ui.takeNotes(shown, { ...notes, path: file.path });
+        body.replaceChildren(shown);
         if (lines.length && note) body.append(h('p', 'muted', visible(note)));
         if (lines.length && !isCounted) {
           count(lines.filter((l) => l[0] === '+').length, lines.filter((l) => l[0] === '-').length);
