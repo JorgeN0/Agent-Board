@@ -37,10 +37,11 @@
       const dot = h('span', `taskdot ${shape === 'idle' && team.status === 'done' && !one.isOut ? 'done' : shape}`);
       dot.setAttribute('aria-hidden', 'true');
       item.append(dot, h('span', 'membername', name));
-      if (one.isLead) item.append(h('span', 'leadmark', 'lead'));
+      const leads = one.isLead && team.kind !== 'check'; // In a check nobody leads anything.
+      if (leads) item.append(h('span', 'leadmark', 'lead'));
       if (one.isOut) item.append(h('span', 'muted', 'left out'));
       else item.append(h('span', 'sr', word));
-      item.title = [name, one.isLead && 'leads', one.isOut ? 'left out' : word].filter(Boolean).join(', ');
+      item.title = [name, leads && 'leads', one.isOut ? 'left out' : word].filter(Boolean).join(', ');
       return item;
     }
 
@@ -49,10 +50,23 @@
       const steps = team.steps || [];
       const at = `step ${steps.indexOf(team.step) + 1} of ${steps.length}`;
       const reason = visible(team.reason || '');
-      if (team.status === 'done') return { line: ['The team has finished.', reason].filter(Boolean).join(' ') };
-      if (team.status === 'ended') return {};
-      const line = `Team · ${at} · ${doing(team)}`;
-      return { line, reason: team.status === 'paused' ? reason || 'The team waits for you.' : '' };
+      const members = team.members || [];
+      const names = (list) => list.map((m) => visible(m.label || ''));
+      if (team.status === 'done') {
+        const lead = members.find((m) => m.isLead);
+        // Seen from the chat of another one, it is not clear where the work ended up.
+        const where = team.kind !== 'check' && lead && lead.key !== ui.key && `${visible(lead.label || '')} has the result.`;
+        return { line: ['The team has finished.', reason, where].filter(Boolean).join(' ') };
+      }
+      if (team.status === 'ended') {
+        const busy = names(members.filter((m) => m.status === 'working' || m.status === 'needs you'));
+        return { line: busy.length ? `The teamwork has ended. ${sentence(busy)} ${busy.length > 1 ? 'are' : 'is'} still working.` : '' };
+      }
+      if (team.status === 'paused') return { line: `Team · ${at} · Paused`, reason: reason || 'The team waits for you.' };
+      // A question in another chat of the team cannot be seen from here.
+      const asking = names(members.filter((m) => m.status === 'needs you' && m.key !== ui.key));
+      const what = asking.length ? `${sentence(asking)} ${asking.length > 1 ? 'need' : 'needs'} your answer` : doing(team);
+      return { line: `Team · ${at} · ${what}`, reason: '' };
     }
 
     /** `isNew`: a chat is drawn, which is not news. */
@@ -72,7 +86,7 @@
       const { line, reason } = words();
       const parts = [];
       if (line) {
-        const first = h('p', team.status === 'done' ? 'teamline muted' : 'teamline', line);
+        const first = h('p', team.status === 'running' || team.status === 'paused' ? 'teamline' : 'teamover muted', line);
         first.title = line;
         parts.push(first);
       }

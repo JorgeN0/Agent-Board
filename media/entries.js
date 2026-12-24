@@ -172,7 +172,8 @@
         if (next === made) return;
         made = next;
         node.classList.toggle('has-actions', !!entry.checkpoint && entry.id !== undefined);
-        bubble.replaceChildren(h('span', 'words', entry.text));
+        // Not typed by the user: a team sends its own messages.
+        bubble.replaceChildren(...(entry.team ? [h('span', 'fromteam muted', 'Sent by the team')] : []), h('span', 'words', entry.text));
         const images = (entry.images || []).filter((image) => IMAGE.test(image.src));
         if (images.length) {
           const thumbs = h('div', 'thumbs');

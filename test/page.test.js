@@ -1293,37 +1293,43 @@ test('the team strip says the step in words and shows who is in it', () => {
   const page = chat({ team: teamOf(), events: [] });
   assert.equal(page.$('#team').hidden, false);
   const line = () => page.$('#team .teamline').textContent;
-  assert.equal(line(), 'Team · step 2 of 4 · Claude puts the work together');
+  assert.equal(line(), 'Team · step 2 of 4 · Astra needs your answer');
   const members = page.$$('#team .member');
   assert.deepEqual(members.map((n) => n.textContent), ['Claudeleadworking', 'Astraneeds you', 'Localleft out']);
   assert.deepEqual(members.map((n) => n.classList.contains('out')), [false, false, true]);
   assert.equal(page.$('#team .teambuttons'), null);
-  assert.equal(page.$('#team-live').textContent, '', 'drawing a chat is not news');
+  const calm = [member('claude', 'Claude', { isLead: true }), member('astra', 'Astra')];
+  page.event({ type: 'team', team: teamOf({ members: calm }) });
+  assert.equal(line(), 'Team · step 2 of 4 · Claude puts the work together');
 
   const event = (more) => page.event({ type: 'team', team: teamOf(more) });
-  event({ step: 'work' });
+  event({ step: 'work', members: calm });
   assert.equal(line(), 'Team · step 1 of 4 · Everyone does the task');
   assert.match(page.$('#team-live').textContent, /step 1 of 4/);
-  event({ step: 'check' });
+  event({ step: 'check', members: calm });
   assert.equal(line(), 'Team · step 3 of 4 · Astra checks the result');
   event({ step: 'check', members: [member('claude', 'Claude', { isLead: true }), member('astra', 'Astra'), member('gemini', 'Gemini')] });
   assert.equal(line(), 'Team · step 3 of 4 · Astra and Gemini check the result');
-  event({ step: 'fix' });
+  event({ step: 'fix', members: calm });
   assert.equal(line(), 'Team · step 4 of 4 · Claude fixes what they found');
-  event({ kind: 'check', step: 'check', steps: ['check', 'fix'] });
+  event({ kind: 'check', step: 'check', steps: ['check', 'fix'], members: calm });
+  assert.equal(page.$('#team .leadmark'), null, 'nobody leads a check');
   assert.equal(line(), 'Team · step 1 of 2 · Astra checks the result');
 
   page.$$('#team .member')[1].focus();
-  event({ step: 'fix' });
+  event({ step: 'fix', members: calm });
   assert.equal(page.document.activeElement, page.$$('#team .member')[1], 'the focus stays');
   page.document.activeElement.click();
   assert.deepEqual(page.last(), { type: 'team', key: 'k', name: 'show', member: 'astra' });
 
-  event({ status: 'done', reason: 'Nobody found a problem.' });
-  assert.equal(line(), 'The team has finished. Nobody found a problem.');
+  event({ status: 'done', reason: 'Nobody found a problem.', members: calm });
+  const over = () => page.$('#team .teamover').textContent;
+  assert.equal(over(), 'The team has finished. Nobody found a problem. Claude has the result.');
   event({ status: 'ended', reason: 'You ended the teamwork.' });
+  assert.equal(over(), 'The teamwork has ended. Claude and Astra are still working.');
+  event({ status: 'ended', reason: 'You ended the teamwork.', members: calm });
   assert.equal(page.$('#team p'), null);
-  assert.equal(page.$$('#team .member').length, 3);
+  assert.equal(page.$$('#team .member').length, 2);
   page.event({ type: 'team', team: null });
   assert.equal(page.$('#team').hidden, true);
 });
@@ -1340,6 +1346,7 @@ test('a state that the strip shows already is not drawn again', () => {
 test('the chat that is shown is marked in the strip, and a paused team has three buttons', () => {
   const page = chat({ key: 'claude', team: teamOf({ status: 'paused', reason: `Astra was stopped. ${HOSTILE}` }) });
   assert.deepEqual(page.$$('#team .member').map((n) => n.getAttribute('aria-current')), ['true', null, null]);
+  assert.equal(page.$('#team .teamline').textContent, 'Team · step 2 of 4 · Paused');
   assert.equal(page.$('#team .teamreason').textContent, `Astra was stopped. ${HOSTILE}`);
   assert.equal(page.$('#team img'), null);
   const buttons = page.$$('#team .teambuttons button');
@@ -1400,4 +1407,9 @@ test('agent names that are also names of object parts are no trouble', () => {
   const page = start({ agents: odd });
   page.$('#start-model').click();
   assert.equal(entries(page, 'C').length, 1);
+});
+
+test('a message that a team sent is not shown as typed by the user', () => {
+  const page = chat({ events: [{ type: 'user', id: '1', text: 'mine' }, { type: 'user', id: '2', text: 'Check it.', team: true }] });
+  assert.deepEqual(page.$$('#log .user').map((n) => n.textContent), ['mine', 'Sent by the teamCheck it.']);
 });

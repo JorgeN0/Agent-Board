@@ -187,6 +187,9 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .note.error { color: var(--error-text); }
 .note.mark { display: flex; align-items: center; gap: 10px; }
 .note.mark::before, .note.mark::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+/* Where another agent took over: a line right across, and under it the words, which wrap. */
+.note.handover { display: block; margin-block: var(--s3); padding-top: var(--s1); border-top: 1px solid var(--vscode-contrastBorder, var(--muted)); text-align: center; }
+.note.handover::before, .note.handover::after { content: none; }
 
 .jump { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 3px 12px; border-radius: var(--pill); white-space: nowrap; color: var(--vscode-button-foreground, var(--vscode-foreground)); background: var(--vscode-button-background, var(--vscode-editor-background)); border-color: var(--vscode-contrastBorder, var(--vscode-button-border, transparent)); }
 
@@ -419,6 +422,7 @@ body.none .toasts { max-height: 50%; }
 .team { flex: none; max-height: 40vh; overflow-y: auto; padding: var(--s1) 10px; border-bottom: 1px solid var(--line); font-size: var(--text-s); }
 .team p { margin: 0; overflow-wrap: anywhere; }
 .teamline { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fromteam { display: block; font-size: var(--text-s); }
 .teammembers { display: flex; flex-wrap: wrap; }
 .member { display: inline-flex; flex: none; align-items: center; gap: var(--s1); padding: 1px 3px; white-space: nowrap; }
 .member[aria-current="true"] { border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }

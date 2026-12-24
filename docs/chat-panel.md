@@ -313,4 +313,5 @@ Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `ret
 - Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.
 - The team strip is `media/team.js`. `step` is a name and `steps` the list of them. A click on a member posts `team` with `name: 'show'` and `member`, its `key`.
 - A task of the list may have `team`, a short string that begins its second line.
+- A `user` event with `team: true` is marked `Sent by the team` (the host does not set it yet).
 
