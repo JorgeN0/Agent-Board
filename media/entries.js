@@ -128,7 +128,13 @@
 
   function lineView(entry) {
     const node = h('div', 'note');
-    if (entry.type === 'notice') {
+    if (entry.type === 'agent') {
+      node.classList.add('mark');
+      node.classList.add('handover');
+      node.setAttribute('role', 'heading'); // What follows is the new agent's.
+      node.setAttribute('aria-level', '3');
+      node.textContent = visible(entry.text || '');
+    } else if (entry.type === 'notice') {
       node.classList.add(entry.level);
       const word = { warning: 'Warning: ', error: 'Error: ' }[entry.level] || '';
       node.textContent = word + entry.text;

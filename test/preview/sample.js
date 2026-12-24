@@ -64,9 +64,12 @@
       if (message.type === 'ready') {
         const place = query.get('place') || 'tab';
         const isHome = wanted === 'none' || wanted === 'home';
-        const agents = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'Local', isLocal: true }];
+        const agents = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'Local', isLocal: true }];
+        const offers = { claude: about };
+        const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
+        const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Astra was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Astra')] } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, about: { claude: about } } : { type: 'init', place, key: 'sample', task, events, limits, about, agents });
+        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, limits, about, offers, agents, team });
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Astra', state, detail: '', ...more });
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
@@ -106,8 +109,7 @@
         setTimeout(() => {
           if (query.get('open') === 'task') document.querySelector('.taskline button.small').click();
           if (query.get('open') === 'compare') {
-            document.getElementById('start-compare').click();
-            document.querySelectorAll('#start-who .chip')[1].click();
+            document.getElementById('start-several').click();
             const box = document.getElementById('start-input');
             box.value = 'Fix the total in the shopping cart';
             box.dispatchEvent(new Event('input'));

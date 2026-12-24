@@ -21,22 +21,26 @@
     const attach = byId('start-attach');
     const note = byId('start-note');
     const group = byId('start-who');
-    const compare = byId('start-compare');
-    const count = byId('start-count');
-    const chips = new Map(); // agent -> its button
-    let who = memory.get() || { ids: [], compare: false };
+    const several = byId('start-several');
+    const setup = byId('start-team');
+    const leads = byId('start-lead');
+    const cost = byId('start-cost');
+    const hows = { together: byId('start-together'), compare: byId('start-comparing') };
+    const boxes = new Map(); // agent -> { row, box, name }
+    // `several`: the area is open. `one`: who it was before. `ids`: who is ticked.
+    let who = memory.get() || { ids: [] };
+    who = { ...who, ids: who.ids || [], several: !!(who.several ?? who.compare), together: who.together ?? !who.compare };
     let last = ''; // Who was chosen when the options were last looked at.
     let options = { model: null, effort: null, mode: null };
     let sent = false; // A task is being made.
     let scrolled = 0; // Where the list was.
 
-    const isComparing = () => who.compare && agents().length > 1;
-    /** In the order of the chips. */
-    function chosen() {
-      const all = agents().map((a) => a.id);
-      const ids = all.filter((id) => who.ids.includes(id));
-      return (ids.length ? ids : all.slice(0, 1)).slice(0, isComparing() ? MOST : 1);
-    }
+    const isSeveral = () => who.several && agents().length > 1;
+    const known = (ids) => agents().map((a) => a.id).filter((id) => ids.includes(id)); // In the order of the list.
+    /** The one AI that does the task. */
+    const single = () => known([who.one])[0] || agents()[0]?.id;
+    const chosen = () => (isSeveral() ? known(who.ids).slice(0, MOST) : [single()]);
+    const leadOf = (ids) => (ids.includes(who.lead) ? who.lead : ids[0]);
 
     const images = ui.attachments({
       thumbs: byId('start-thumbs'), refused: byId('start-refused'), attach,
@@ -44,52 +48,102 @@
     });
     const picks = ui.pickers({
       model: byId('start-model'), mode: byId('start-mode'), container: byId('start-menu'),
-      get: () => ({ agent: chosen(), about: about(), options }),
+      get: () => {
+        const ids = chosen();
+        return {
+          agent: ids.length ? ids : [single()], agents: agents(), about: about(), options,
+          noModel: isSeveral(), canConnect: true,
+        };
+      },
       set: (next) => {
         options = next;
         paint();
+      },
+      // Another agent's model: the text stays, and the mode if it is offered there.
+      other: (id, chosenModel) => {
+        choose({ one: id });
+        options = { ...options, model: chosenModel };
+        picks.draw();
       },
     });
     const paint = () => { byId('start-composer').dataset.mode = options.mode || 'ask'; };
     const fit = () => ui.grow(input);
 
     function enable() {
-      for (const control of [input, short, attach, compare, ...chips.values()]) control.disabled = sent;
-      go.disabled = sent || !input.value.trim();
+      for (const control of [input, short, attach, several, ...setup.querySelectorAll('input'), ...setup.querySelectorAll('button')]) control.disabled = sent;
+      go.disabled = sent || !input.value.trim() || (isSeveral() && chosen().length < 2);
       go.title = sent ? 'Starting…' : 'Start the task';
       go.setAttribute('aria-label', go.title);
       short.hidden = !input.value.trim();
     }
 
-    function chip(id) {
-      let one = chips.get(id);
+    /** A check box or radio button with its words. */
+    function choice(type, name, value, onChange) {
+      const row = h('label', 'option');
+      const box = h('input');
+      box.type = type;
+      box.name = name;
+      box.value = value;
+      box.addEventListener('change', () => onChange(box));
+      const words = h('span', 'words');
+      row.append(box, words);
+      return { row, box, words };
+    }
+
+    function agentBox(id) {
+      let one = boxes.get(id);
       if (one) return one;
-      one = ui.button('quiet chip', undefined, () => toggle(id));
-      chips.set(id, one);
+      one = choice('checkbox', 'start-who', id, (box) => tick(id, box));
+      boxes.set(id, one);
       return one;
     }
 
+    const names = (ids) => ids.map((id) => visible(agents().find((a) => a.id === id)?.label || id));
+    const sentence = (all) => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`);
+
+    /** What it can use of the plans, before it starts. */
+    function price(ids) {
+      if (ids.length < 2) return 'Tick at least 2 AIs.';
+      const paid = ids.filter((id) => !agents().find((a) => a.id === id)?.isLocal);
+      const who_ = paid.length
+        ? `using the ${paid.length > 1 ? 'plans' : 'plan'} of ${sentence(names(paid))}` : 'free, on this computer';
+      return who.together ? `Sends up to ${2 * ids.length + 1} messages in all, ${who_}.`
+        : `Sends ${ids.length} messages, one each, ${who_}.`;
+    }
+
+    let leadsMade = '';
+
     function drawWho() {
       const all = agents();
-      const on = chosen();
-      const many = isComparing();
+      const many = isSeveral();
+      const ids = chosen();
+      several.hidden = many;
+      several.setAttribute('aria-expanded', String(many));
+      setup.hidden = !many;
       const nodes = all.map(({ id, label, isLocal }) => {
-        const one = chip(id);
-        one.textContent = visible(label || id);
-        one.title = isLocal ? 'Runs on this computer' : '';
-        one.setAttribute('role', many ? 'checkbox' : 'radio');
-        one.setAttribute('aria-checked', String(on.includes(id)));
-        one.tabIndex = many || on.includes(id) ? 0 : -1;
-        return one;
+        const one = agentBox(id);
+        one.words.textContent = visible(label || id);
+        if (isLocal) one.words.append(h('span', 'muted', ' · on this computer'));
+        one.box.checked = ids.includes(id);
+        return one.row;
       });
-      for (const id of chips.keys()) if (!all.some((a) => a.id === id)) chips.delete(id);
-      // Only when the agents changed: moving a button takes the focus from it.
+      for (const id of boxes.keys()) if (!all.some((a) => a.id === id)) boxes.delete(id);
+      // Only when the agents changed: moving a box takes the focus from it.
       if (nodes.length !== group.children.length || nodes.some((n, i) => group.children[i] !== n)) group.replaceChildren(...nodes);
-      group.setAttribute('role', many ? 'group' : 'radiogroup');
-      compare.hidden = all.length < 2;
-      compare.setAttribute('aria-pressed', String(many));
-      count.textContent = many && on.length > 1 ? `${on.length} tasks, one for each` : '';
-      count.hidden = !count.textContent;
+      for (const [how, box] of Object.entries(hows)) box.checked = (how === 'together') === who.together;
+      const lead = leadOf(ids);
+      const made = JSON.stringify([ids, names(ids)]);
+      if (made !== leadsMade) {
+        leadsMade = made;
+        leads.replaceChildren(...ids.map((id, i) => {
+          const one = choice('radio', 'start-lead', id, () => choose({ lead: id }));
+          one.words.textContent = names(ids)[i];
+          return one.row;
+        }));
+      }
+      for (const box of leads.querySelectorAll('input')) box.checked = box.value === lead;
+      byId('start-leads').hidden = !who.together || ids.length < 2;
+      cost.textContent = many ? price(ids) : '';
     }
 
     /** Model and effort belong to one agent, and a mode may not be offered by the new ones. */
@@ -106,51 +160,50 @@
       }
     }
 
-    function choose(ids, many) {
-      // `one`: who it was before Compare, to go back to.
-      who = { ids, compare: many, ...(many && { one: isComparing() ? who.one : chosen()[0] }) };
+    function choose(more) {
+      who = { ...who, ...more };
       memory.set(who);
       settle();
       drawWho();
       picks.draw();
       paint();
+      enable();
     }
 
-    function toggle(id) {
-      if (!isComparing()) return choose([id], false);
+    function tick(id, box) {
       const on = chosen();
-      const next = on.includes(id) ? on.filter((other) => other !== id) : [...on, id];
-      if (next.length > MOST) {
-        count.textContent = `At most ${MOST} at once`;
-        count.hidden = false;
-      } else if (next.length) choose(next, true);
+      const next = box.checked ? [...on, id] : on.filter((one) => one !== id);
+      if (next.length <= MOST) return choose({ ids: next });
+      box.checked = false;
+      cost.textContent = `At most ${MOST} at once`;
     }
 
-    group.addEventListener('keydown', (event) => {
-      const all = [...group.children];
-      const at = all.indexOf(document.activeElement);
-      const to = {
-        ArrowLeft: at - 1, ArrowUp: at - 1, ArrowRight: at + 1, ArrowDown: at + 1, Home: 0, End: all.length - 1,
-      }[event.key];
-      if (at < 0 || to === undefined) return;
-      event.preventDefault();
-      const next = (to + all.length) % all.length;
-      // As with radio buttons, moving chooses. Check boxes are only ticked on purpose.
-      if (!isComparing()) choose([agents()[next].id], false);
-      all[next].focus();
+    several.addEventListener('click', () => {
+      const all = agents().map((a) => a.id);
+      if (all.length < 2) return ui.openConnect('Working with several AIs needs a second one. Connect one here.');
+      const one = single();
+      // The one that was chosen, those ticked before, or else the next one.
+      const before = known(who.ids).filter((id) => id !== one);
+      const ids = known([one, ...(before.length ? before : all.filter((id) => id !== one).slice(0, 1))]).slice(0, MOST);
+      choose({ several: true, one, ids });
+      group.querySelector('input').focus();
     });
-    compare.addEventListener('click', () => choose(chosen(), !isComparing()));
-    byId('start-connect').addEventListener('click', () => ui.openConnect());
+    byId('start-one').addEventListener('click', () => {
+      choose({ several: false });
+      several.focus();
+    });
+    for (const [how, box] of Object.entries(hows)) box.addEventListener('change', () => choose({ together: how === 'together' }));
 
     function start() {
       const text = input.value.trim();
       const attached = images.message();
-      if (sent || !text || !attached) return;
+      const ids = chosen();
+      if (sent || !text || !attached || (isSeveral() && ids.length < 2)) return;
       sent = true; // The text stays until a chat is shown, in case no task could be made.
       enable();
-      const ids = chosen();
       post('newTask', {
         text, agents: ids, images: attached,
+        ...(ids.length > 1 && who.together && { together: true, lead: leadOf(ids) }),
         ...(short.value.trim() && { name: short.value.trim() }),
         options: ids.length > 1 ? { ...options, model: null, effort: null } : options,
       });
@@ -203,7 +256,7 @@
         draft.set('');
         images.take('');
         // The next task goes to one agent again: several would use several plans without a word.
-        if (isComparing()) choose([who.one], false);
+        if (isSeveral()) choose({ several: false });
       },
       failed(text) {
         sent = false;

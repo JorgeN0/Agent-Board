@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat panel preview</title>
-<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none|home (none: home without tasks), ?open=model|slash|more|hover|task|connect|compare, ?dialog=confirm|pick|input, ?toasts=1, ?changes=1 and ?place=sideBar. The body is a copy of media/chat-body.html. -->
+<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none|home (none: home without tasks), ?open=model|slash|more|hover|task|connect|compare, ?team=running|paused|done, ?dialog=confirm|pick|input, ?toasts=1, ?changes=1 and ?place=sideBar. The body is a copy of media/chat-body.html. -->
 <style>
 :root {
   --vscode-foreground: #cccccc;
@@ -93,6 +93,8 @@
     <button type="button" class="quiet" id="more" data-icon="more" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"></button>
   </nav>
 </header>
+<section class="team" id="team" aria-label="Teamwork" hidden></section>
+<div class="sr" id="team-live" aria-live="polite"></div>
 <div class="find" id="find" role="search" hidden>
   <input type="text" id="find-input" aria-label="Find in this chat" placeholder="Find in this chat">
   <span class="muted" id="find-count" aria-live="polite"></span>
@@ -111,9 +113,7 @@
   <section class="start" id="start" aria-labelledby="tasks-title" hidden>
     <div class="taskshead">
       <h2 id="tasks-title">Your tasks</h2>
-      <button type="button" class="quiet small" id="tasks-refresh" data-icon="refresh" title="Refresh the list" aria-label="Refresh the list"></button>
-      <button type="button" class="quiet small" id="tasks-usage" data-icon="gauge" title="Plan usage" aria-label="Plan usage"></button>
-      <button type="button" class="quiet small" id="tasks-connect" data-icon="plug" title="Connect AI models" aria-label="Connect AI models"></button>
+      <button type="button" class="quiet small" id="tasks-more" data-icon="more" title="Refresh, plan usage, connect" aria-label="More for the list" aria-haspopup="menu" aria-expanded="false"></button>
     </div>
     <div class="tasks" id="tasks">
       <p class="muted welcome" id="welcome" hidden>No tasks yet. Each task gets its own folder and branch, so agents never get in each other's way.</p>
@@ -121,15 +121,23 @@
       <div id="tasklist"></div>
     </div>
     <div class="newtask">
-      <div class="whom">
-        <div class="chipside">
-          <div id="start-who" aria-label="Who should do it?"></div>
-          <p class="muted count" id="start-count" role="status" hidden></p>
-        </div>
-        <div class="whomacts">
-          <button type="button" class="quiet textbtn" id="start-compare" aria-pressed="false" title="Give the same task to several, and compare" hidden>Compare</button>
-          <button type="button" class="quiet textbtn" id="start-connect" title="Connect AI models">+ Connect</button>
-        </div>
+      <button type="button" class="quiet textbtn" id="start-several" aria-expanded="false" aria-controls="start-team">Use several AIs</button>
+      <div class="teamsetup" id="start-team" role="group" aria-label="Use several AIs" hidden>
+        <button type="button" class="quiet textbtn" id="start-one">Use one AI</button>
+        <fieldset>
+          <legend>Who?</legend>
+          <div id="start-who"></div>
+        </fieldset>
+        <fieldset>
+          <legend>How?</legend>
+          <label class="option"><input type="radio" id="start-together" name="start-how"><span class="words">Work together<span class="itemdetail muted">They all do it, then the first one puts the best together and the others check it.</span></span></label>
+          <label class="option"><input type="radio" id="start-comparing" name="start-how"><span class="words">Compare<span class="itemdetail muted">Each does it alone, and you pick.</span></span></label>
+        </fieldset>
+        <fieldset id="start-leads">
+          <legend>Who leads?</legend>
+          <div id="start-lead"></div>
+        </fieldset>
+        <p class="muted" id="start-cost" role="status"></p>
       </div>
       <p class="refused" id="start-note" role="status" hidden></p>
       <p class="refused" id="start-refused" role="status" hidden></p>
@@ -141,7 +149,7 @@
         <div class="tools">
           <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
           <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
-          <button type="button" class="quiet pick" id="start-model" aria-haspopup="menu" aria-expanded="false"></button>
+          <button type="button" class="quiet pick" id="start-model" aria-haspopup="true" aria-expanded="false"></button>
           <button type="button" class="primary send" id="start-go" data-icon="send" title="Start the task" aria-label="Start the task"></button>
         </div>
       </div>
@@ -164,6 +172,7 @@
       <button type="button" class="quiet" id="connect-back" data-icon="back">Back</button>
       <h2 id="connect-title">Connect AI models</h2>
     </div>
+    <p id="connect-why" role="status" hidden></p>
     <p class="muted" id="connect-wait">Checking…</p>
     <ul id="connect-cards"></ul>
     <p class="muted">Each program signs in by itself, in your browser. Agent Board never sees your password or keys.</p>
@@ -182,7 +191,7 @@
       <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
       <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
       <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
-      <button type="button" class="quiet pick" id="model" aria-haspopup="menu" aria-expanded="false" hidden></button>
+      <button type="button" class="quiet pick" id="model" aria-haspopup="true" aria-expanded="false"></button>
       <button type="button" class="primary send" id="send"></button>
     </div>
   </div>
@@ -206,6 +215,7 @@
 <script src="../../media/tasks.js"></script>
 <script src="../../media/connect.js"></script>
 <script src="../../media/changes.js"></script>
+<script src="../../media/team.js"></script>
 <script src="../../media/chat.js"></script>
 </body>
 </html>

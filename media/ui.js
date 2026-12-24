@@ -89,24 +89,73 @@
 
   let open; // The menu that is open: { node, anchor, close }
 
-  /** Shows a menu in `container`, or closes it when `anchor` had it open. */
-  function menu(anchor, container, label, groups) {
+  /**
+   * Shows a menu in `container`, or closes it when `anchor` had it open. A group may have a `title`,
+   * a `note` beside it and a `name` for screen readers. With `search` a box above filters the items.
+   */
+  function menu(anchor, container, label, groups, { search } = {}) {
     const was = open?.anchor;
     open?.close();
     if (was === anchor) return;
     const node = h('div', 'menu');
-    node.setAttribute('role', 'menu');
     node.setAttribute('aria-label', label);
     const items = [];
+    const parts = []; // { box, rows: [{ entry, text }], always }
+    let box;
+    let list = node;
+    if (search) {
+      node.setAttribute('role', 'dialog');
+      box = h('input', 'menusearch');
+      box.type = 'text';
+      box.placeholder = search;
+      box.setAttribute('aria-label', search);
+      list = h('div');
+      list.setAttribute('role', 'menu');
+      list.setAttribute('aria-label', label);
+      const none = h('div', 'menutitle muted', 'No match');
+      none.setAttribute('role', 'status');
+      none.hidden = true;
+      node.append(box, list, none);
+      box.addEventListener('input', () => {
+        const word = box.value.trim().toLowerCase();
+        let found = 0;
+        for (const part of parts) {
+          let shown = 0;
+          for (const row of part.rows) {
+            row.entry.hidden = !part.always && !row.text.includes(word);
+            if (!row.entry.hidden) shown += 1;
+          }
+          part.box.hidden = !shown;
+          if (!part.always) found += shown;
+        }
+        none.hidden = !!found;
+      });
+    } else node.setAttribute('role', 'menu');
+    const usable = () => items.filter((item) => !item.hidden && item.getAttribute('aria-disabled') !== 'true');
     const close = () => {
       node.remove();
       anchor.setAttribute('aria-expanded', 'false');
       open = undefined;
     };
     for (const group of groups) {
-      if (group.title) node.append(h('div', 'menutitle muted', group.title));
+      const part = { box: h('div'), rows: [], always: group.always };
+      parts.push(part);
+      part.box.setAttribute('role', 'group');
+      if (group.title) {
+        part.box.setAttribute('aria-label', group.name || group.title);
+        const heading = h('div', 'menutitle muted', group.title);
+        heading.setAttribute('aria-hidden', 'true');
+        if (group.note) heading.append(h('span', 'menunote', ` · ${group.note}`));
+        part.box.append(heading);
+      } else if (items.length) {
+        const line = h('div', 'menusep');
+        line.setAttribute('role', 'separator');
+        part.box.append(line);
+      }
+      list.append(part.box);
       for (const item of group.items) {
         const entry = button('menuitem', undefined, () => {
+          if (item.disabled) return;
           close();
           anchor.focus();
           item.run();
@@ -114,27 +163,37 @@
         entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
         if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
         if (item.mode) entry.dataset.mode = item.mode;
+        if (item.disabled) entry.setAttribute('aria-disabled', 'true');
         entry.tabIndex = -1;
         entry.append(h('span', 'itemlabel', item.label));
         if (item.detail) entry.append(h('span', 'itemdetail muted', item.detail));
         items.push(entry);
-        node.append(entry);
+        part.box.append(entry);
+        part.rows.push({ entry, text: `${group.title || ''} ${item.label}`.toLowerCase() });
       }
     }
     node.addEventListener('keydown', (event) => {
-      const at = items.indexOf(document.activeElement);
-      const to = {
-        ArrowDown: (at + 1) % items.length,
-        ArrowUp: (at - 1 + items.length) % items.length,
-        Home: 0,
-        End: items.length - 1,
+      const all = usable();
+      const at = all.indexOf(document.activeElement);
+      const typing = box && document.activeElement === box;
+      let to = {
+        ArrowDown: all[(at + 1) % all.length],
+        ArrowUp: at < 0 ? all.at(-1) : all[(at - 1 + all.length) % all.length],
+        Home: all[0],
+        End: all.at(-1),
       }[event.key];
-      if (to !== undefined) {
+      if (typing && (event.key === 'Home' || event.key === 'End')) return; // They move in the text.
+      if (box && !typing && ((event.key === 'ArrowUp' && at === 0) || (event.key === 'ArrowDown' && at === all.length - 1))) to = box;
+      if (to) {
         event.preventDefault();
-        items[to].focus();
+        to.focus();
       } else if (event.key === 'Enter') {
         event.preventDefault();
-        if (!event.repeat) items[at]?.click();
+        if (event.repeat || event.isComposing) return;
+        if (!typing) all[at]?.click();
+        else if (box.value.trim()) all[0]?.click();
+      } else if (box && !typing && event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey) {
+        box.focus(); // What is typed goes into the search box.
       } else if (event.key === 'Escape') {
         event.preventDefault(); // So that it does not stop the agent too.
         close();
@@ -143,8 +202,15 @@
     });
     anchor.setAttribute('aria-expanded', 'true');
     container.append(node);
+    // Above the message box there is only so much room: it scrolls inside itself.
+    const room = container.classList.contains('popup') ? container.getBoundingClientRect().top : 0;
+    if (room > 0) node.style.maxHeight = `${Math.min(room - 8, 420)}px`;
     open = { node, anchor, close };
-    (items.find((item) => item.getAttribute('aria-checked') === 'true') || items[0])?.focus();
+    const checked = items.find((item) => item.getAttribute('aria-checked') === 'true');
+    if (box) {
+      checked?.scrollIntoView({ block: 'nearest' });
+      box.focus();
+    } else (checked || usable()[0])?.focus();
   }
 
   document.addEventListener('mousedown', (event) => {
