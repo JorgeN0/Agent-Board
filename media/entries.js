@@ -75,7 +75,9 @@
         setText(detail, visible(entry.detail || ''));
         detail.hidden = !entry.detail || entry.detail === entry.title;
         output.hidden = !entry.output;
-        const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
+        // Reading the position lays out the whole page: with many steps, opening a chat took half a
+        // minute. A closed step has no position to keep.
+        const atEnd = !body.hidden && output.scrollHeight - output.scrollTop - output.clientHeight < 8;
         // Only direction marks here: colour codes are common in output, and harmless.
         setText(output, visible(entry.output || '', /\p{Bidi_Control}/gu));
         if (atEnd) output.scrollTop = output.scrollHeight;

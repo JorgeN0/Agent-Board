@@ -1062,3 +1062,17 @@ test('what leaves the panel is in a last group of the menu', () => {
   assert.deepEqual(page.$$('#head .itemlabel').map((n) => n.textContent).slice(-3),
     ['Side by side in the editor', 'Open in an editor tab', 'Open in terminal']);
 });
+
+test('a closed step is not measured, which would lay out the whole page for each one', () => {
+  const page = open();
+  const step = { type: 'tool', id: 'slow', kind: 'command', title: 'npm test', status: 'running', output: 'one\n' };
+  page.event(step);
+  const output = page.$('.tool .output');
+  let reads = 0;
+  Object.defineProperty(output, 'scrollHeight', { get: () => { reads += 1; return 0; } });
+  page.event({ ...step, output: 'one\ntwo\n' });
+  assert.equal(reads, 0);
+  page.$('.tool .toggle').click();
+  page.event({ ...step, status: 'done' });
+  assert.ok(reads > 0);
+});
