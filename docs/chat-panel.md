@@ -13,6 +13,7 @@ The rules in CLAUDE.md apply everywhere.
 | File | Does |
 |---|---|
 | `lib/claude-session.js`, `lib/codex-session.js` | One program's protocol. No other file knows it |
+| `lib/claude-helpers.js` | What Claude has at work beside its answer |
 | `lib/conversation.js` | Keeps and saves the events, starts and ends the program, queues messages, takes checkpoints, makes the card of what an answer changed |
 | `lib/chat.js` | The set of chats, `mayStart`, what a page is told, what the board may ask for |
 | `lib/chat-actions.js` | What the user does in a page |
@@ -24,7 +25,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/prompts.js` | The saved prompts |
 | `lib/checks.js`, `lib/user-command.js` | The two commands of the user, see below |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
-| `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
+| `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host. `suggest.js`: the grey text and earlier messages. `activity.js`: the card of helpers and the line of the goal. `connected.js`: the connected tools |
 
 A conversation goes on whether or not a page shows it. A program starts with the first message. An idle program that no page shows is ended after 10 minutes, and the next message continues the conversation.
 
@@ -34,6 +35,8 @@ A conversation goes on whether or not a page shows it. A program starts with the
 startClaudeSession({ program, args, env, cwd, isReview, options, onEvent })          // resume and fork are in args
 startCodexSession({ program, args, env, cwd, model, isReview, resume, fork, options, earlier, onEvent })
 // both return { send(text, images), answer(id, choice, more), setOptions(options), stop(), compact(), refresh(), dispose(now) }
+// optional: setGoal(text), clearGoal(), review(target), tools()
+// Claude also takes `suggestions`, and `send(text, images, { human })`
 ```
 
 - `send`: before the program is ready, the message waits. During a turn it goes to that turn (Claude: written at once; Codex: `turn/steer`, or the next turn if that fails). `images` is `[{path, mime}]`.
@@ -41,6 +44,10 @@ startCodexSession({ program, args, env, cwd, model, isReview, resume, fork, opti
 - `stop`: answers open questions with `deny` and interrupts the turn.
 - `compact`: Claude gets `/compact`, Codex `thread/compact/start`, an ACP agent the prompt `/compact` if it offers that command. Without it, `compact` says so in a notice and returns `false`.
 - `refresh`: asks for limits and context. It never sends anything to a model.
+- `setGoal(text)`, `clearGoal()`: Claude gets `/goal <text>` and `/goal clear` as messages.
+- `review(target)`: `'uncommitted'` or `{branch}`. Codex only.
+- `tools()`: resolves with `[{name, status, tools?, note?}]`; `status` is `ready`, `failed`, `signIn`, `starting` or `off`. Nothing else of a tool's configuration leaves the session file: it can hold secrets. It sends no message.
+- `human`: the user typed this message (not a team's, not a handover). Claude is told so (`origin: {kind:'human'}`), or the word "ultracode" in it does nothing.
 - `dispose(now)`: ends the program. No events follow. Resolves when it is gone.
 
 **Plan check.** Nothing is sent before it has passed. Claude: `account` in the reply to `initialize` has a `subscriptionType`, no `apiKeySource`, and `apiProvider` is `firstParty` or missing. Codex: `account/read` gives `type: "chatgpt"`, and the thread's `modelProvider` is `openai` or missing. Read only those fields. Never log, store or emit anything else from `account`.
@@ -49,7 +56,7 @@ Unknown messages are ignored. An unknown request gets an error or a refusal, nev
 
 ## Options and modes
 
-`options` is `{model, effort, mode}`. `null` means the program's default. `setOptions` returns `false` if the program must be started again. The host then ends it once idle and resumes.
+`options` is `{model, effort, mode, fast, style}`. `null` means the program's default. `fast` (Codex) and `style` (Claude's answer style, one of `about.styles`) belong to one chat and never become a default; a new chat has neither. Claude refuses `fast`, which is billed beyond the plan. `setOptions` returns `false` if the program must be started again. The host then ends it once idle and resumes.
 
 | Mode | Claude | Codex |
 |---|---|---|
@@ -58,7 +65,8 @@ Unknown messages are ignored. An unknown request gets an error or a refusal, nev
 | `edits` | `acceptEdits` | Not offered |
 | `auto` | `auto` | `approvalPolicy: 'on-request'`, `approvalsReviewer: 'auto_review'`, own sandbox |
 
-- Claude takes `--permission-mode` at the start, always. While running: `set_model` and `set_permission_mode` (`ask` is called `default` there). Effort needs a new start.
+- Claude takes `--permission-mode` at the start, always. While running: `set_model` and `set_permission_mode` (`ask` is called `default` there).
+- Claude takes a level of effort while running (`apply_flag_settings`); `ultracode`, a level after `max` for models with `xhigh`, is `xhigh` with `ultracode: true`. Back to the model's own choice needs a new start, and so does an answer style (`--settings`). After the start and each change `get_settings` says what the model really uses, which is what `options` reports as `effortInUse`. Nothing else of that reply is read.
 - Codex takes everything with the next `turn/start`, and **it sticks to later turns**. So model, effort and mode that were changed are sent back as the values `thread/start` reported (the model: the `codexModel` setting if there is one). Without a known effort, only a new start gets back to it.
 - A resumed or forked Codex conversation may report a mode as the user's own. So the log keeps `own` (the settings of a new conversation) and `modeUsed`. With `modeUsed` the host passes `earlier`, and those values count.
 - `never ask` and `no sandbox` are never sent. If the user's settings have them, the mode shows as `other` until a mode is chosen. `other` is never asked of a program.
@@ -71,7 +79,10 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | Event | Meaning |
 |---|---|
 | `{type:'session', id, model, own?}` | The id to continue with. `own` (new Codex conversations) stays in the host |
-| `{type:'busy', busy}` | Whether the agent is working |
+| `{type:'busy', busy}` | Whether a turn is under way |
+| `{type:'helpers', helpers}` | All helpers of the present activity, replacing the last list: `[{id, name, kind, status, detail?, tokens?, tools?, seconds?, background?}]`, at most 100, running first. `kind`: `agent`, `command`, `workflow`, `other`. `status`: `running`, `done`, `failed`, `stopped`. `background`: goes on without a turn. State, not a row |
+| `{type:'goal', goal}` | `null` or `{text, status, rounds?, reason?, seconds?, tokens?}`; `status`: `active`, `paused`, `blocked`, `limited`, `done`. State |
+| `{type:'suggestion', text}` | A suggested next message. Live only: never saved, gone with the next `user`, `busy: true`, `agent` or `end`. Claude, with the setting `agentBoard.suggestions`; not for reviews or team members |
 | `{type:'user', id, text, images?, checkpoint?}` | Added by the host. `images`: `[{name, file, mime}]` in the log, `[{name, src?}]` for a page |
 | `{type:'text', id, delta}` or `{type:'text', id, text}` | The answer, in Markdown |
 | `{type:'thinking', id, delta}` or `{type:'thinking', id, text}` | The reasoning |
@@ -88,7 +99,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'changes', id, message, from, to, files, added, removed, more?}` | Added by the host: what a turn changed, see below. `message`: the `user` event that began the turn. `from`, `to`: the checkpoints before and after it. `files`: `[{path, status, added?, removed?, note?}]`, at most 200; `more` is how many are left out. `added` and `removed` count all files |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
-| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |
+| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`). `styles`: names of answer styles (Claude). `can`: of `goal`, `review`, `tools`, `suggest`. A model with a fast speed has `fast: {label, detail}` |
 | `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
 | `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
 | `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
@@ -109,14 +120,36 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 - A question or a plan is shown as its card only, with no tool row. A `Write` whose old file cannot be compared (not text, too large) says `Replaces the whole file`.
 - Every `ask` gets exactly one `asked`. `output` is cut to its last 20,000 characters.
 
+## Helpers that go on without a turn
+
+Claude can go on after its answer: subagents, commands in the background, workflows. So can the helpers of Codex. Files can then change although no turn is under way, so a chat has a fourth status:
+
+| `conversation.status()` | Means |
+|---|---|
+| `needs you` | A question is open |
+| `working` | A turn is under way |
+| `background` | No turn, but a helper with `background` runs |
+| `idle` | Nothing |
+
+- Everything that needs the task to be free asks for `idle`: merge, removal, undo, checks, a switch of agent, another agent in the folder, compact, copy, a team step, ending the program for being unused or for new options. `lib/agents.js` has the words (`helpersAtWork`).
+- Only a turn holds messages: they are sent at once in `background`, and waiting ones leave.
+- `lib/claude-helpers.js` follows `system/background_tasks_changed` (the whole set each time) and `task_started`, `task_progress`, `task_updated`, `task_notification`. That something runs in the background is told at once, the rest at most twice a second.
+- A helper of Codex is a thread of its own (`fromHelper` in `lib/codex-session.js`). What it writes is not an answer, so only what it does is shown, in its line of the card. What it asks is shown under its name (`Helper "name": …`), and its questions stay when the turn ends. Stop interrupts each one, pauses an active goal first, and ends the program if a helper is left after 5 seconds.
+- When a task ends by itself, Claude begins a turn about it. Until it does, for at most 1.5 seconds, the list keeps a line "Claude takes in the results", so that nothing slips in between.
+- A turn that the program begins by itself (`system/init`, a stream event or an answer of its own) is busy, has an end, and its own card of changes, compared with the copy after the turn before. Its card has no user message, so `message` is its own `id`, which Undo accepts. If the folder is reserved just then, the turn is stopped.
+- **Stop** interrupts the turn, clears an active goal (within the same turn) and sends `stop_task` for each task. If one is left after 5 seconds, the program is ended. Without a turn it reports a stopped turn, so that a team waits. A turn that begins after it is interrupted.
+- The list is emptied when the program ends for whatever reason, and a turn before it then counts as `failed` or `stopped`.
+- A permission question of a helper (`agent_id`) stays open when the turn ends.
+
 ## The page
 
 Host to page:
 
 | Message | Meaning |
 |---|---|
-| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview, canTerminal, canCopy, canCompact}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}` (the id of Codex: tasks from before 0.6 have it stored). `agents`: `[{id, label}]` |
+| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview, canTerminal, canCopy, canCompact}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}` (the id of Codex: tasks from before 0.6 have it stored). `agents`: `[{id, label}]`. `suggestions`: whether to suggest in an empty box |
 | `{type:'event', event}` | One new event |
+| `{type:'tools', key, tools}` or `{type:'tools', key, error}` | The answer to the action `tools` |
 | `{type:'insert', key, text, images?, add?}` | Put this into the message box. `images`: `[{name, mime, data}]`. With `add` it goes at the end, after a blank line, also into the kept box of a chat that is not shown, and the focus stays |
 | `{type:'noted', seq, name, error?}` | The answer to `note`, to the page that asked |
 | `{type:'notSent', key, text}` | The box gets the message back |
@@ -142,7 +175,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
 | `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
 | `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
-| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on) |
+| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on), `goal` (the host asks for the text; not in reviews or teams), `clearGoal`, `ownReview` (the host asks what to look at), `tools` (answered with `tools`), `toggleSuggestions` |
 | `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back. With several agents, `models` (`{ [agent]: id }`) has the models that were picked |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
@@ -191,6 +224,7 @@ Page to host:
 ## Rules in the conversation
 
 - **One agent per folder** (`mayStart`): no other work chat with a running program, even an idle one, no terminal tab, and the folder not reserved (`reserve` and `isReserved` in `folder-lock.js`: the files are being changed). `folder-lock.js` also covers other windows. Reviews are read-only and counted apart.
+- **What costs money beyond the plan is asked about.** A message to Claude that begins with `/ultrareview`, `/fast`, `/usage-credits`, `/extra-usage`, or `/code-review` with the word `ultra` needs a yes (`mayCost` in `chat-actions.js`); Cancel gives the text back.
 - **Nothing is sent twice.** A message waits in the host's queue while the agent works, and leaves the queue before it is sent. The next goes when a turn is done. After Stop or a failure the queue waits for the user. The queue is saved with the conversation; after a reload it waits for the user too.
 - **A mode never carries over to another chat.** New and copied conversations start in `ask`, unless the user picked a mode on the start page. Only model and effort are remembered as defaults.
 - **A terminal and a chat never share a conversation.** Moving to a terminal ends the program first.
@@ -346,11 +380,13 @@ Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `ret
 ### On the page
 
 - One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent and model; the agent's name is never cut.
-- The effort is a slider above the buttons of both boxes (`effortSlider` in `media/pickers.js`), with a stop for each of the model's `efforts`. It is hidden if there are fewer than two. It sends the choice when the user lets go, not while it moves, because Claude has to start again for it. Without a choice it shows `effortInUse` or `defaultEffort`, or `Default` if the program tells neither. A click on the name leaves it to the model again (`effort: null`).
+- The effort is a slider above the buttons of both boxes (`effortSlider` in `media/pickers.js`), with a stop for each of the model's `efforts`. It is hidden if there are fewer than two. It sends the choice when the user lets go, not while it moves. `ultracode` is never remembered as a default (`remember` in `lib/chat.js`). `max`, `ultra`, `ultracode` and the last stop of any model show all colors (`peak`); sparks fly only when the user gets there, and nothing moves with "reduce motion". Without a choice it shows `effortInUse` or `defaultEffort`, or `Default` if the program tells neither. A click on the name leaves it to the model again (`effort: null`).
 - After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
 - With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
 - Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.
 - Saved prompts (`media/prompts.js`, `lib/prompts.js`): a row above the box of the home page and a menu in a chat's tools row. A click inserts at the cursor, with a blank line around it, and puts the cursor after the first `: .` of the text. It never sends. They are kept in `globalState`, for all projects: at most 30, a name of one line and 40 characters, a text of 4,000. Another window shows a change when its page is next drawn. Up to 240 px the chat hides the attach button to make room.
+- The grey text (`media/suggest.js`) shows in an empty box what the agent suggested (`suggestion`), else what `freeSuggestion` makes of the last answer, else nothing. Text of three characters or more is completed from earlier messages and saved prompts. Tab writes it into the box and never sends; Escape puts it away. A list of commands or files that is open keeps the keys. The host saves the switch (`toggleSuggestions`), and `init.suggestions` is `false` when it is off.
+- Fast is a button beside the model for one with `fast`. `options` has `fast` and `style` only once they were set.
 - The team strip is `media/team.js`. `step` is a name and `steps` the list of them. A click on a member posts `team` with `name: 'show'` and `member`, its `key`.
 - A task of the list may have `team`, a short string that begins its second line.
 - A `user` event with `team: true` is marked `Sent by the team` (the host does not set it yet).

@@ -5,6 +5,12 @@
 // AGENT_BOARD_TEST_OUT: a folder to record how it was started. FAKE_CLAUDE_LOG: a file that gets
 // every line it receives. FAKE_CLAUDE_USAGE: the reply to get_usage, as JSON. FAKE_CLAUDE_CONTEXT: fields
 // that replace those of the reply to get_context_usage, as JSON. FAKE_CLAUDE_COMPACT: `fail` or `slow`.
+// FAKE_CLAUDE_XHIGH: the usual model has `xhigh` too. FAKE_CLAUDE_NO_ULTRA: it says it cannot do ultracode.
+//
+// `background` leaves a task running when the turn ends. It ends once a file `release` is in the folder,
+// and then a turn begins by itself, unless the file says `quiet`; with `crash` in it the program dies.
+// With `stubborn` in the message the task ignores being told to stop, with `wakes` a turn follows even
+// then, and with `asking` it asks for permission after the turn. `helpers` runs a helper within a turn.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -56,6 +62,13 @@ if (out) {
 }
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
+const system = (subtype, more) => send({ type: 'system', subtype, session_id: sessionId, ...more });
+const init = () => system('init', { model: 'fake-model', permissionMode });
+const goal = (value) => send({ type: 'active_goal', value, session_id: sessionId });
+const tasks = new Map(); // id -> { stubborn, wakes, poll }
+let suggests = false;
+let effort = flag('--effort') === 'ultracode' ? 'xhigh' : flag('--effort') || 'high';
+let ultracode = flag('--effort') === 'ultracode';
 const stream = (event, parent = null) => send({ type: 'stream_event', parent_tool_use_id: parent, event });
 const usage = { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 30, output_tokens: 40 };
 const assistant = (id, block, parent = null) =>
@@ -63,6 +76,81 @@ const assistant = (id, block, parent = null) =>
 
 function finish(subtype = 'success') {
   send({ type: 'result', subtype, is_error: subtype !== 'success', result: '', session_id: sessionId, usage });
+  if (suggests && subtype === 'success') send({ type: 'prompt_suggestion', suggestion: 'Run the tests', session_id: sessionId });
+}
+
+const running = () => system('background_tasks_changed', {
+  tasks: [...tasks.keys()].map((id) => ({ task_id: id, task_type: 'local_agent', description: 'Look around' })),
+});
+
+/** A turn that begins without a message. */
+function wake(text) {
+  init();
+  say([['text', text]]);
+  finish();
+}
+
+function endTask(id, status) {
+  clearInterval(tasks.get(id).poll);
+  tasks.delete(id);
+  system('task_updated', { task_id: id, patch: { status: status === 'stopped' ? 'killed' : status } });
+  system('task_notification', { task_id: id, status, summary: 'Looked', output_file: '' });
+  running();
+}
+
+function background(text) {
+  const id = `task_${++count}`;
+  const release = path.join(process.cwd(), 'release');
+  const task = { stubborn: text.includes('stubborn'), wakes: text.includes('wakes') };
+  tasks.set(id, task);
+  system('task_started', { task_id: id, task_type: 'local_agent', description: 'Look around', is_backgrounded: true });
+  running();
+  system('task_progress', { task_id: id, description: 'Reading a.txt', usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 4000 } });
+  say([['text', 'Started.']]);
+  finish();
+  if (text.includes('asking')) {
+    const input = { command: 'echo from the helper' };
+    ask({ subtype: 'can_use_tool', tool_name: 'Bash', input, tool_use_id: 'toolu_helper', agent_id: id }, () => {});
+  }
+  task.poll = setInterval(() => {
+    if (!fs.existsSync(release)) return;
+    const how = fs.readFileSync(release, 'utf8');
+    fs.rmSync(release);
+    if (how === 'crash') {
+      process.stderr.write('The fake claude crashed.\n', () => process.exit(1));
+      return;
+    }
+    fs.writeFileSync(path.join(process.cwd(), 'helper.txt'), 'written by the helper\n');
+    endTask(id, 'completed');
+    if (how !== 'quiet') wake('The helper is done.');
+  }, 20);
+}
+
+/** A helper that the turn waits for. */
+function helpers() {
+  system('task_started', { task_id: 'fg', task_type: 'local_agent', description: 'Count the files', is_backgrounded: false });
+  system('task_started', { task_id: 'mine', task_type: 'local_bash', description: 'Housekeeping', ambient: true });
+  system('task_progress', { task_id: 'fg', description: 'Counting', usage: { total_tokens: 5, tool_uses: 1, duration_ms: 1000 } });
+  system('task_notification', { task_id: 'fg', status: 'completed', summary: 'Counted', output_file: '' });
+  say([['text', 'There are two.']]);
+  finish();
+}
+
+function aim(text) {
+  const condition = text.slice('/goal '.length).trim();
+  if (condition === 'clear') {
+    goal(null);
+    say([['text', 'Goal cleared.']]);
+    finish();
+  } else if (condition.includes('forever')) {
+    goal({ condition, iterations: 1, set_at: 0, tokens_at_start: 0, last_reason: 'Not yet' });
+    slow();
+  } else {
+    goal({ condition, iterations: 1, set_at: 0, tokens_at_start: 0, last_reason: 'Not yet' });
+    say([['text', 'Reached.']]);
+    goal(null);
+    finish();
+  }
 }
 
 /** Streams each block, then sends it finished, alone in its message, as the real program does. */
@@ -159,7 +247,7 @@ function compact(trigger, how = process.env.FAKE_CLAUDE_COMPACT) {
 
 function reply(content) {
   const text = Array.isArray(content) ? content.find((part) => part.type === 'text')?.text ?? '' : content;
-  send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', permissionMode });
+  init();
   const step = script('claude');
   if (step) {
     if (step.ask) runEcho();
@@ -168,6 +256,8 @@ function reply(content) {
       for (const one of step.say || []) say([['text', one]]);
       finish(step.fail ? 'error_during_execution' : 'success');
     }
+  } else if (text.startsWith('/goal ')) {
+    aim(text);
   } else if (text === '/compact') {
     if (compact('manual')) finish();
     else timer = setInterval(() => {}, 1000); // Until it is interrupted.
@@ -180,6 +270,10 @@ function reply(content) {
   } else if (text.startsWith('ask ')) { // Exactly the question the test describes.
     const { name, input, suggestions } = JSON.parse(text.slice(4));
     useTool(name, input, () => 'ok', suggestions);
+  } else if (text.includes('background')) {
+    background(text);
+  } else if (text.includes('helpers')) {
+    helpers();
   } else if (text.includes('question')) {
     const options = [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cold' }];
     consult('AskUserQuestion', { questions: [
@@ -235,10 +329,35 @@ function receive(message) {
   const answer = { subtype: 'success', request_id: message.request_id, response: {} };
   if (message.request.subtype === 'initialize' && process.env.FAKE_CLAUDE_MUTE) return;
   if (message.request.subtype === 'initialize') {
+    suggests = message.request.promptSuggestions === true;
     const account = process.env.ANTHROPIC_API_KEY
       ? { apiKeySource: 'ANTHROPIC_API_KEY', apiProvider: 'firstParty' }
       : { subscriptionType: 'Claude Pro', apiProvider: 'firstParty' };
-    answer.response = { account: { ...account, email: 'someone@example.com' }, models: MODELS, commands: COMMANDS };
+    const models = MODELS.map((model) => (process.env.FAKE_CLAUDE_XHIGH && model.value === 'default'
+      ? { ...model, supportedEffortLevels: ['low', 'high', 'xhigh'] } : model));
+    answer.response = {
+      account: { ...account, email: 'someone@example.com' }, models, commands: COMMANDS,
+      output_style: 'default', available_output_styles: ['default', 'Concise', '--not a style', 7],
+    };
+  }
+  if (message.request.subtype === 'apply_flag_settings') {
+    ({ effortLevel: effort, ultracode } = message.request.settings);
+  }
+  if (message.request.subtype === 'get_settings') {
+    answer.response = {
+      applied: { effort, ultracode, ultracodeAvailable: !process.env.FAKE_CLAUDE_NO_ULTRA },
+      effective: { env: { TOKEN: 'settings-secret' } },
+    };
+  }
+  if (message.request.subtype === 'mcp_status') {
+    const config = { url: 'https://example.test/?key=config-secret' };
+    answer.response = {
+      mcpServers: [
+        { name: 'files', status: 'connected', tools: [{ name: 'a' }, { name: 'b' }], config },
+        { name: 'web', status: 'failed', error: `No answer from https://example.test/?key=config-secret ${'x'.repeat(300)}`, config },
+        { name: 'mail', status: 'needs-auth', config },
+      ],
+    };
   }
   const { subtype, model, mode } = message.request;
   if (subtype === 'set_model') {
@@ -253,6 +372,16 @@ function receive(message) {
   if (subtype === 'get_context_usage') answer.response = context();
   send({ type: 'control_response', response: answer });
   if (subtype === 'set_permission_mode') status();
+  if (message.request.subtype === 'stop_task') {
+    const task = tasks.get(message.request.task_id);
+    if (task && !task.stubborn) {
+      endTask(message.request.task_id, 'stopped');
+      if (task.wakes) {
+        init();
+        slow();
+      }
+    }
+  }
   if (message.request.subtype === 'interrupt' && timer) {
     clearInterval(timer);
     timer = undefined;

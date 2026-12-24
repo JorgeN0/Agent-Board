@@ -979,7 +979,9 @@ test('options: asked for per chat, never a mode for the next one, model and effo
   assert.match(board.errors.at(-1), /cannot use the effort/);
   assert.deepEqual(choice(), { model: 'opus', effort: null, mode: 'plan' });
 
-  await page.tell({ type: 'setOptions', options: { effort: 'high' } }); // Claude needs a new start for this.
+  await page.tell({ type: 'setOptions', options: { effort: 'high' } }); // A running program takes it.
+  await page.tell({ type: 'setOptions', options: { effort: null } }); // The model's own needs a new start.
+  await page.tell({ type: 'setOptions', options: { effort: 'high' } });
   await page.tell({ type: 'send', text: 'again' });
   await turnEnds(page, 2);
   await isIdle('claude', folder);
@@ -1338,25 +1340,25 @@ test('a change that needs a new start reaches the waiting message too', async (t
   const page = await newTask(board, 'Claude', 'run it');
   const ask = await asked(page);
   await page.tell({ type: 'send', text: 'next one' });
-  await page.tell({ type: 'setOptions', options: { effort: 'high', mode: 'auto' } });
+  await page.tell({ type: 'setOptions', options: { style: 'Concise', mode: 'auto' } }); // A style needs a new start.
   await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
   await turnEnds(page, 2);
   await isIdle('claude', folder);
   assert.equal(told().split('"next one"').length, 2);
   assert.equal(started().length, 2);
-  assert.ok(started()[1].args.includes('high'));
+  assert.ok(started()[1].args.includes('{"outputStyle":"Concise"}'));
 });
 
 test('a change that needs a new start, followed at once by a message: sent once', async (t) => {
   const { board, folder, told, started } = open(t);
   const page = await oneTurn(board, folder);
-  const changing = page.tell({ type: 'setOptions', options: { effort: 'high' } });
+  const changing = page.tell({ type: 'setOptions', options: { style: 'Concise' } });
   const sending = page.tell({ type: 'send', text: 'right away' });
   await Promise.all([changing, sending]);
   await turnEnds(page, 2);
   assert.equal(told().split('"right away"').length, 2);
   assert.equal(started().length, 2);
-  assert.ok(started()[1].args.includes('high'));
+  assert.ok(started()[1].args.includes('{"outputStyle":"Concise"}'));
 });
 
 test('Undo with a message waiting: it is not sent meanwhile, and says so afterwards', async (t) => {
@@ -1508,7 +1510,7 @@ test('the choice of model stays none while the page is told what is in use', asy
   const { board, folder } = open(t);
   const page = await oneTurn(board, folder);
   const chat = chatOf('claude', folder);
-  assert.deepEqual(chat.options(), { model: null, effort: null, mode: 'ask', modelInUse: 'fake-model', effortInUse: null });
+  assert.deepEqual(chat.options(), { model: null, effort: null, mode: 'ask', fast: false, style: null, modelInUse: 'fake-model', effortInUse: 'high' });
   assert.equal(lastEvent(page, 'options').model, null);
   assert.equal(lastEvent(page, 'options').modelInUse, 'fake-model');
   await page.tell({ type: 'ready' });
@@ -2970,4 +2972,355 @@ test('a note for a task that runs in a terminal is refused in plain words', asyn
   assert.equal(board.terminals.length, 1);
   assert.deepEqual(noted(page).map((m) => /terminal/.test(m.error)), [true, true]);
   assert.deepEqual(boxAdds(page), []);
+});
+
+// ---------------------------------------------------------------- Helpers that go on without a turn
+
+/** Lets the fake's background task end: '' and Claude begins a turn about it, 'quiet' and it does not. */
+const release = (folder, how = '') => {
+  fs.writeFileSync(path.join(folder, '..', 'release.tmp'), how);
+  fs.renameSync(path.join(folder, '..', 'release.tmp'), path.join(folder, 'release'));
+};
+
+async function helping(t, text = 'background') {
+  const made = open(t);
+  const page = await newTask(made.board, 'Claude', text);
+  const chat = chatOf('claude', made.folder);
+  const waited = text.includes('asking') ? 'needs you' : 'background';
+  await until(() => chat.status() === waited, 'the task in the background');
+  return { ...made, page, chat };
+}
+
+const STILL = /Helpers of Claude are still at work here/;
+
+test('while helpers go on the task is not free: not for undo, merge, removal, checks or another agent', async (t) => {
+  const { board, folder, main, page, chat } = await helping(t);
+  await turnEnds(page);
+  assert.equal(shown(page).busy, false);
+  assert.equal(shown(page).helpers[0].name, 'Look around');
+  const [row] = await board.rows();
+  assert.equal(row.state, 'working');
+  assert.match(row.description, /helpers at work/);
+  const refused = async (act) => {
+    board.errors.length = 0;
+    await act();
+    assert.match(board.errors[0] ?? '', STILL);
+  };
+  await refused(() => page.tell({ type: 'undo', id: userEvents(page)[0].id }));
+  await refused(() => page.tell({ type: 'action', name: 'compact' }));
+  await refused(() => page.tell({ type: 'action', name: 'fork' }));
+  await refused(() => page.tell({ type: 'switchAgent', agent: 'astra', model: null }));
+  assert.throws(() => chatLib().getChat(chat.task, 'astra').check(), STILL);
+  for (const name of ['finish', 'removeTask', 'runChecks']) {
+    await board.run(name, row, undefined);
+    assert.match(board.asked.at(-1).detail, STILL, name);
+  }
+  assert.equal(run(main, 'branch', '--list', 'claude/fix').trim(), '+ claude/fix');
+  assert.ok(fs.existsSync(folder));
+  chat.renew(); // As when the agent is switched off: the program is only ended once it is free.
+  assert.ok(chat.isRunning());
+  release(folder, 'quiet');
+  await until(() => chat.status() === 'idle' && !chat.isRunning(), 'the end of it all');
+});
+
+test('a turn that Claude begins by itself is busy, ends, and has a card of changes that can be undone', async (t) => {
+  const { board, folder, page, chat } = await helping(t);
+  await turnEnds(page);
+  await require('../lib/conversation').copied(folder); // Or the copy after the first turn sees the file below.
+  release(folder);
+  await turnEnds(page, 2);
+  await until(() => chat.status() === 'idle', 'idle');
+  // The page was there only after the first turn had begun.
+  assert.deepEqual(page.events('busy').map((e) => e.busy).slice(-3), [false, true, false]);
+  assert.equal(chat.outcome(), 'done');
+  const card = await until(() => page.events('changes').at(-1), 'the card');
+  assert.deepEqual(card.files.map((f) => f.path), ['helper.txt']);
+  assert.equal(card.message, card.id);
+  board.answers = ['Change Files Back'];
+  await page.tell({ type: 'undo', id: card.message });
+  assert.equal(fs.existsSync(path.join(folder, 'helper.txt')), false);
+  assert.deepEqual(board.errors, []);
+});
+
+test('a message goes at once while helpers work, and a choice that needs a new start waits for them', async (t) => {
+  const { folder, page, chat, told, started } = await helping(t);
+  await page.tell({ type: 'setOptions', options: { style: 'Concise' } });
+  await page.tell({ type: 'send', text: 'meanwhile' });
+  await turnEnds(page, 2);
+  assert.deepEqual(chat.queue(), []);
+  assert.match(told(), /meanwhile/);
+  assert.equal(started().length, 1);
+  assert.equal(chat.status(), 'background');
+  release(folder, 'quiet');
+  await until(() => !chat.isRunning(), 'the program to end');
+});
+
+test('a helper asks without a turn: the chat needs the user', async (t) => {
+  const { page, chat } = await helping(t, 'background asking');
+  const ask = await asked(page);
+  await turnEnds(page);
+  assert.equal(chat.status(), 'needs you');
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+  assert.equal(chat.status(), 'background');
+});
+
+for (const [how, stop] of [
+  ['in the chat', (page) => page.tell({ type: 'stop' })],
+  ['in the list', async (page, board) => board.run('stop', (await board.rows())[0])],
+]) {
+  test(`Stop ${how} ends the helpers when no turn is under way`, async (t) => {
+    const { board, page, chat } = await helping(t);
+    await turnEnds(page);
+    await stop(page, board);
+    await until(() => chat.status() === 'idle', 'idle');
+    assert.equal(chat.outcome(), 'stopped');
+    assert.deepEqual(board.errors, []);
+  });
+}
+
+test('a program whose helpers are at work is not ended for being unused', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  const chat = chatOf('claude', folder);
+  page.visible = false;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // The mocked clock holds `until`, so the events are waited for by the turns of the event loop.
+  const seen = async (check) => { while (!check()) await new Promise(setImmediate); };
+  await page.tell({ type: 'send', text: 'background' });
+  await seen(() => chat.status() === 'background');
+  t.mock.timers.tick(11 * 60_000);
+  assert.ok(chat.isRunning());
+  release(folder, 'quiet');
+  await seen(() => {
+    t.mock.timers.tick(100); // For the moment in which a turn is waited for.
+    return chat.status() === 'idle';
+  });
+  t.mock.timers.tick(11 * 60_000);
+  assert.equal(chat.isRunning(), false);
+  t.mock.timers.reset();
+});
+
+test('New conversation stops the helpers, after saying so', async (t) => {
+  const { board, page, chat } = await helping(t);
+  await turnEnds(page);
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.match(board.asked.at(-1).detail, STILL);
+  assert.equal(chat.status(), 'idle');
+  assert.equal(chat.isRunning(), false);
+  assert.deepEqual(shown(page).helpers, []);
+});
+
+test('a program that dies leaves no helper behind, and the turn before counts as failed', async (t) => {
+  const { folder, page, chat } = await helping(t);
+  await turnEnds(page);
+  release(folder, 'crash');
+  await until(() => chat.status() === 'idle', 'idle');
+  assert.equal(chat.outcome(), 'failed');
+  assert.deepEqual(shown(page).helpers, []);
+});
+
+test('closing VS Code ends the helpers, and the conversation says so afterwards', async (t) => {
+  const { page, pids, reload, folder } = await helping(t);
+  await turnEnds(page);
+  const after = await reload();
+  await until(() => !pids().some(isAlive), 'every program to end');
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await after.run('openAgent', (await after.rows())[0]);
+  await after.sideBar.tell({ type: 'ready' });
+  assert.equal(chatOf('claude', folder).status(), 'idle');
+  assert.deepEqual(shown(after.sideBar).helpers, []);
+  assert.ok(shown(after.sideBar).entries.some((e) => /closed or reloaded/.test(e.text)));
+});
+
+test('a command that can cost money is asked about, and Cancel gives the text back', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  for (const text of ['/fast', '/ultrareview 12', '/usage-credits', '/extra-usage', '/code-review ultra']) {
+    board.answers = [undefined];
+    await page.tell({ type: 'send', text });
+    assert.deepEqual(board.asked.at(-1).danger, ['Send Anyway'], text);
+    assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, text);
+  }
+  assert.doesNotMatch(told(), /ultra|\/fast/);
+  const asked = board.asked.length;
+  await page.tell({ type: 'send', text: '/code-review high' });
+  await turnEnds(page, 2);
+  assert.equal(board.asked.length, asked);
+  board.answers = ['Send Anyway'];
+  await page.tell({ type: 'send', text: '/fast' });
+  await turnEnds(page, 3);
+  assert.match(told(), /\/fast/);
+  // On the start page too, before a task is made.
+  await page.tell({ type: 'action', name: 'newTask' });
+  board.answers = [undefined];
+  await page.tell({ key: '', type: 'newTask', text: '/ultrareview', agents: ['claude'], options: {}, images: [] });
+  assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, '/ultrareview');
+  assert.equal((await board.rows()).length, 1);
+});
+
+test('fast is refused for Claude, and only an offered answer style is taken', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  const chat = chatOf('claude', folder);
+  await page.tell({ type: 'setOptions', options: { fast: true } });
+  assert.match(board.errors.at(-1), /money beyond your plan/);
+  await page.tell({ type: 'setOptions', options: { style: 'Invented' } });
+  assert.equal(chat.options().style, null);
+  await page.tell({ type: 'setOptions', options: { style: 'Concise' } });
+  assert.equal(chat.options().style, 'Concise');
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.equal(chat.options().style, null);
+});
+
+test('a goal is asked for, shown and cleared; suggestions come and can be switched off', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await until(() => page.events('suggestion').length, 'a suggestion');
+  assert.equal(lastInit(page).suggestions, true);
+  board.answers = ['run forever'];
+  await page.tell({ type: 'action', name: 'goal' });
+  await until(() => shown(page).goal?.rounds === 1, 'the goal');
+  assert.equal(said(page).at(-1), '/goal run forever');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  assert.equal(shown(page).goal, null);
+  assert.equal(chatOf('claude', folder).outcome(), 'stopped');
+  assert.match(told(), /\/goal clear/);
+  assert.match(told(), /"origin":\{"kind":"human"\}/);
+
+  await page.tell({ type: 'action', name: 'toggleSuggestions' });
+  assert.equal(board.settings.suggestions, false);
+  assert.equal(lastInit(page).suggestions, false);
+  assert.deepEqual(board.errors, []);
+});
+
+test('connected tools are sent to the page, and the program starts without a message for that', async (t) => {
+  const { board, folder, told, started } = open(t);
+  const page = await oneTurn(board, folder);
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  const before = told();
+  await page.tell({ type: 'action', name: 'tools' });
+  const { tools, key } = page.posted.findLast((m) => m.type === 'tools');
+  assert.equal(key, chatOf('claude', folder).key);
+  assert.deepEqual(tools.map((one) => one.status), ['ready', 'failed', 'signIn']);
+  assert.equal(started().length, 2);
+  assert.doesNotMatch(told().slice(before.length), /"type":"user"/);
+});
+
+test('Codex\'s own review offers what to look at; Claude has none, and a goal needs a first message', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder, 'Say hello', 'Codex');
+  board.answers = [undefined];
+  await page.tell({ type: 'action', name: 'ownReview' });
+  assert.deepEqual(board.asked.at(-1).labels, ['The uncommitted changes', 'All of the task, compared with main']);
+  await page.tell({ type: 'switchAgent', agent: 'claude', model: null });
+  await page.tell({ type: 'action', name: 'ownReview' });
+  assert.match(board.errors.at(-1), /Claude has no review of its own/);
+  await page.tell({ type: 'action', name: 'goal' });
+  assert.match(board.errors.at(-1), /Send Claude a message first/);
+});
+
+// ---------------------------------------------------------------- Codex's helpers, goals, review and speed, in a chat
+
+test('while helpers of Codex go on the task is not free, and Stop ends them', async (t) => {
+  const { board, folder, main } = open(t);
+  const page = await newTask(board, 'Codex', 'linger');
+  const chat = chatOf('astra', folder);
+  await until(() => chat.status() === 'background', 'a helper without a turn');
+  await turnEnds(page);
+  assert.equal(shown(page).helpers[0].status, 'running');
+  const [row] = await board.rows();
+  assert.equal(row.state, 'working');
+  const still = /Helpers of Codex are still at work here/;
+  const refused = async (message) => {
+    board.errors.length = 0;
+    await page.tell(message);
+    assert.match(board.errors[0] ?? '', still);
+  };
+  await refused({ type: 'undo', id: userEvents(page)[0].id });
+  await refused({ type: 'switchAgent', agent: 'claude', model: null });
+  assert.throws(() => chatLib().getChat(chat.task, 'claude').check(), still);
+  for (const name of ['finish', 'removeTask', 'runChecks']) {
+    await board.run(name, row, undefined);
+    assert.match(board.asked.at(-1).detail, still, name);
+  }
+  assert.equal(run(main, 'branch', '--list', 'codex/fix').trim(), '+ codex/fix');
+  assert.ok(fs.existsSync(folder));
+  await page.tell({ type: 'stop' });
+  await isIdle('astra', folder);
+  assert.ok(!shown(page).helpers.some((one) => one.status === 'running'));
+});
+
+test('a question of a Codex helper after the answer needs the user, and the answer reaches it', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Codex', 'linger asks');
+  const chat = chatOf('astra', folder);
+  await until(() => chat.status() === 'needs you', 'the question');
+  const ask = page.events('ask').at(-1);
+  assert.match(ask.title, /^Helper /);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await isIdle('astra', folder);
+  assert.equal(shown(page).entries.find((e) => e.type === 'ask').choice, 'allow');
+});
+
+test('Codex works towards a goal, looks over its own work and lists its tools', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder, 'Say hello', 'Codex');
+  board.answers = ['eager tests pass'];
+  await page.tell({ type: 'action', name: 'goal' });
+  await until(() => shown(page).goal?.text === 'eager tests pass', 'the goal');
+  await isIdle('astra', folder);
+  assert.match(told(), /thread\/goal\/set/);
+  await page.tell({ type: 'action', name: 'clearGoal' });
+  await until(() => shown(page).goal === null, 'no goal');
+  board.answers = ['All of the task, compared with main'];
+  await page.tell({ type: 'action', name: 'ownReview' });
+  await until(() => shown(page).entries.some((e) => /Looks fine:.*"branch":"main"/.test(e.text)), 'the review');
+  await isIdle('astra', folder);
+  await page.tell({ type: 'action', name: 'tools' });
+  const { tools } = await until(() => page.posted.findLast((m) => m.type === 'tools'), 'the tools');
+  assert.deepEqual(tools.map((one) => [one.name, one.status]), [['files', 'ready'], ['web', 'signIn']]);
+  assert.deepEqual(board.errors, []);
+});
+
+test('Fast reaches Codex for one chat only', async (t) => {
+  process.env.CODEX_FAKE_FAST = '1';
+  t.after(() => delete process.env.CODEX_FAKE_FAST);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder, 'Say hello', 'Codex');
+  assert.doesNotMatch(told(), /serviceTierForTurn/);
+  await page.tell({ type: 'setOptions', options: { model: 'fake-astra', fast: true } });
+  assert.equal(shown(page).options.fast, true);
+  await page.tell({ type: 'send', text: 'quickly' });
+  await turnEnds(page, 2);
+  await isIdle('astra', folder);
+  assert.match(told(), /"serviceTierForTurn":"priority"/);
+  assert.equal(board.global.get('agentBoard.defaults').astra.fast, undefined);
+});
+
+test('ultracode never becomes the default for new chats', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'setOptions', options: { effort: 'high' } });
+  await page.tell({ type: 'setOptions', options: { effort: 'ultracode' } });
+  assert.equal(chatOf('claude', folder).options().effort, 'ultracode');
+  assert.equal(board.global.get('agentBoard.defaults').claude.effort, 'high');
+});
+
+test('nothing works on a goal after a reload, so it is shown as paused', async (t) => {
+  const { board, folder, reload } = open(t);
+  const page = await oneTurn(board, folder);
+  board.answers = ['run forever'];
+  await page.tell({ type: 'action', name: 'goal' });
+  await until(() => shown(page).goal?.rounds === 1, 'the goal');
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.equal(shown(after.sideBar).goal.status, 'paused');
 });

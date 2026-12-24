@@ -102,7 +102,7 @@ function createPage(saved) {
       this.tag = tag;
       this.attrs = new Map();
       this.listeners = {};
-      this.style = {};
+      this.style = Object.defineProperty({}, 'setProperty', { value(name, value) { this[name] = value; } });
       this.value = '';
       this.checked = false;
       this.selectionStart = 0;
