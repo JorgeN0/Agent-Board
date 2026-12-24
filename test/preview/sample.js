@@ -100,6 +100,15 @@
           { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit' })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });
+        // The work of a day: bursts and pauses. ?work=none|quiet leaves it out or shows a silent hour.
+        const minute = Math.floor(Date.now() / 60000);
+        const burst = (seed, often) => Object.fromEntries(Array.from({ length: 1440 }, (_, back) => {
+          const wave = Math.sin((back + seed * 37) / (11 + seed * 3)) + Math.sin((back + seed * 91) / (47 + seed));
+          return [minute - back, wave > often && (back * 7 + seed) % 3 ? 1 + ((back * 13 + seed * 5) % 4) : 0];
+        }).filter(([, steps]) => steps));
+        const minutes = query.get('work') === 'quiet' ? {} : { claude: burst(1, 0.2), astra: burst(4, 0.7), gemini: burst(9, 1.1) };
+        const hours = Object.fromEntries(['claude', 'astra', 'gemini'].map((id, i) => [id, Object.fromEntries(Array.from({ length: 168 }, (_, back) => [Math.floor(minute / 60) - back, Math.max(0, Math.round(30 * Math.sin(back / (4 + i)) + 12 - i * 9))]).filter(([, steps]) => steps))]));
+        if (query.get('work') !== 'none') send({ type: 'work', now: Date.now(), isAll: true, minutes, hours, busy: query.get('work') === 'quiet' ? [] : ['claude', 'astra'] });
         // ?open=connect shows one program in each state.
         const programs = [
           { id: 'claude', label: 'Claude', tool: 'Claude Code', state: 'ready', detail: 'Signed in with your plan.', isOn: true, isFixed: true },

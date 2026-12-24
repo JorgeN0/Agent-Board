@@ -673,20 +673,94 @@ body:has(.menu) .toasts { visibility: hidden; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* Who is who: a colour for each AI. These are not from the theme, which has too few; the letters say the same. */
-[data-agent] { --own: #9aa4b2; --agent: var(--own); --agent-text: color-mix(in oklab, var(--agent) 80%, var(--vscode-foreground)); }
-[data-agent="claude"] { --own: #ff8f5e; }
-[data-agent="astra"] { --own: #2fd6b5; }
-[data-agent="gemini"] { --own: #7c9bff; }
-[data-agent="grok"] { --own: #f36bb4; }
-[data-agent="local"] { --own: #f2c94c; }
+/* Who is who: a colour for each AI. These are not from the theme, which has too few; the letters say the same. Checked for contrast and
+   for colour blindness on dark and light panels; `--own-light` is for the light ones. */
+[data-agent] { --own: #9aa4b2; --own-light: color-mix(in oklab, var(--own) 68%, #000); --agent: var(--own); --agent-text: color-mix(in oklab, var(--agent) 80%, var(--vscode-foreground)); }
+[data-agent="claude"] { --own: #eb6834; --own-light: #c4501f; }
+[data-agent="astra"] { --own: #17a398; --own-light: #00816b; }
+[data-agent="gemini"] { --own: #6f86f7; --own-light: #3b5bdb; }
+[data-agent="grok"] { --own: #d9539b; --own-light: #b8327a; }
+[data-agent="local"] { --own: #b98a00; --own-light: #8a6100; }
 [data-agent="copilot"] { --own: #b388ff; }
 [data-agent="cursor"] { --own: #56c7f2; }
 [data-agent="qwen"] { --own: #a3dd5c; }
 [data-agent="kimi"] { --own: #e57373; }
 [data-agent="vibe"] { --own: #ffb74d; }
-body.vscode-light [data-agent], body.vscode-high-contrast-light [data-agent] { --agent: color-mix(in oklab, var(--own) 68%, #000); }
+body.vscode-light [data-agent], body.vscode-high-contrast-light [data-agent] { --agent: var(--own-light); }
 .mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 16px; border: 1px solid color-mix(in srgb, var(--agent) 55%, transparent); border-radius: var(--radius-s); font-size: 9px; font-weight: 700; line-height: 1; letter-spacing: .02em; color: var(--agent-text); background: color-mix(in srgb, var(--agent) 16%, transparent); }
 body.vscode-high-contrast .mark, body.vscode-high-contrast-light .mark { color: var(--vscode-foreground); border-color: var(--vscode-contrastBorder, var(--agent)); background: none; }
 
 /* The graph */
+.work { flex: none; }
+.work .mark { font-size: 10px; } /* Here the tiles are the only names of the lines. */
+.workhead { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.worktoggle { display: inline-flex; gap: 4px; margin-left: -4px; font-size: var(--text-s); font-weight: 600; color: var(--muted); }
+.worktoggle .icon { width: 12px; height: 12px; } /* The shared chevron rule turns it. */
+.workranges { display: flex; gap: 2px; }
+.workranges button { height: 20px; padding: 0 6px; font-size: var(--text-s); color: var(--muted); border-radius: var(--pill); }
+.workranges [aria-pressed="true"] { color: var(--vscode-foreground); background: var(--soft); border-color: var(--vscode-contrastActiveBorder, transparent); }
+/* A dark instrument in a dark theme, a light one in a light theme: only the text colour is mixed in. */
+.workplot { position: relative; height: 92px; overflow: hidden; border-radius: var(--radius); outline-offset: 2px; background:
+  radial-gradient(90% 120% at 100% 0, color-mix(in srgb, var(--vscode-foreground) 7%, transparent), transparent 70%),
+  radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--vscode-foreground) 13%, transparent) .7px, transparent 1px) 0 0 / 12px 12px,
+  color-mix(in srgb, var(--vscode-foreground) 3%, transparent);
+  box-shadow: inset 0 0 0 1px var(--vscode-contrastBorder, var(--line)); cursor: crosshair; touch-action: pan-y; }
+.workcanvas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.workgrid path { stroke: color-mix(in srgb, var(--vscode-foreground) 12%, transparent); stroke-width: 1; stroke-dasharray: 2 4; }
+.workline { transition: opacity 200ms ease-out; }
+.workline.dim { opacity: .13; }
+.workline path { fill: none; stroke: var(--agent); stroke-linejoin: round; stroke-linecap: round; }
+.workline .area { stroke: none; }
+.workline .from { stop-color: var(--agent); stop-opacity: .22; }
+.workline .to { stop-color: var(--agent); stop-opacity: 0; }
+.workline .glow { stroke-width: 6; opacity: .38; filter: blur(4px); }
+.workline .core { stroke-width: 2; }
+/* On a light ground a strong glow looks like a smudge. */
+body.vscode-light .workline .glow { opacity: .22; }
+/* A quiet time: faint level lines, and nothing that crosses the words. */
+.workplot.silent :is(.glow, .area), .workplot.silent .workgrid path:nth-child(2), .workplot.silent .worktop { display: none; }
+.workplot.silent .core { opacity: .5; }
+/* Only while an agent is at work: a light runs along its line, and the end of the line sends out rings. */
+.worklight { position: absolute; top: 0; bottom: 0; left: -60px; width: 60px; overflow: hidden; pointer-events: none; mask-image: linear-gradient(90deg, transparent, #000 80%, transparent); animation: worklight 3.4s linear infinite; }
+.worklight .workcanvas { left: 60px; right: auto; width: var(--width); animation: worklines 3.4s linear infinite; }
+.spark { fill: none; stroke: color-mix(in oklab, var(--agent) 45%, var(--vscode-foreground)); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 2px var(--agent)) drop-shadow(0 0 5px var(--agent)); }
+/* Mixed with dark text it would be a shadow: here the light is the colour itself, wider. */
+body.vscode-light .spark { stroke: var(--agent); stroke-width: 3.5; filter: drop-shadow(0 0 2px var(--agent)); }
+@keyframes worklight { to { transform: translateX(calc(var(--width) + 60px)); } }
+@keyframes worklines { to { transform: translateX(calc(var(--width) * -1 - 60px)); } }
+.workdot { position: absolute; top: -4px; left: -4px; width: 8px; height: 8px; border-radius: 50%; translate: var(--x) var(--y); pointer-events: none; background: var(--agent); box-shadow: 0 0 0 2px var(--vscode-sideBar-background, var(--vscode-editor-background)); transition: opacity 200ms ease-out; }
+.workdot.dim { opacity: .13; }
+.workdot.busy::after { content: ""; position: absolute; inset: 0; border: 1.5px solid var(--agent); border-radius: 50%; animation: workwave 1.7s ease-out infinite; }
+@keyframes workwave { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(2.6); } }
+.workline .spot { fill: var(--agent); stroke: var(--vscode-sideBar-background, var(--vscode-editor-background)); stroke-width: 2; opacity: 0; }
+.workline .spot.on { opacity: 1; }
+.worktop, .workquiet { position: absolute; font-size: 10px; line-height: 1; pointer-events: none; }
+.worktop { left: 6px; top: 3px; }
+.workquiet { inset: 0 32px 0 0; display: grid; place-items: center; font-size: var(--text-s); }
+.worktiles { position: absolute; right: 4px; top: 0; bottom: 0; width: 18px; pointer-events: none; }
+.worktiles .mark { position: absolute; top: 0; left: 0; translate: 0 var(--y); transition: translate 420ms cubic-bezier(.2, .8, .2, 1); background: color-mix(in srgb, var(--agent) 20%, var(--vscode-sideBar-background, var(--vscode-editor-background))); }
+.workcross { position: absolute; top: 0; bottom: 0; left: 0; width: 1px; translate: var(--x) 0; pointer-events: none; background: linear-gradient(transparent, color-mix(in srgb, var(--vscode-foreground) 45%, transparent) 30%); }
+.worktip { position: absolute; z-index: 1; top: 4px; left: 0; translate: var(--x) 0; display: flex; flex-direction: column; gap: 1px; padding: 4px 7px; font-size: var(--text-s); line-height: 1.35; white-space: nowrap; pointer-events: none; border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-contrastBorder, var(--line))); border-radius: var(--radius-s); background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); box-shadow: 0 2px 8px rgb(0 0 0 / .25); }
+.tiprow { display: flex; align-items: center; gap: 6px; }
+.tiprow .percent { margin-left: auto; padding-left: 8px; font-weight: 600; }
+/* With many agents: two beside each other, named by their tiles. */
+.worktip.many:not([hidden]) { display: grid; grid-template-columns: auto auto; column-gap: 10px; }
+.worktip.many > .muted { grid-column: 1 / -1; }
+.worktip.many .tiprow > :not(.mark, .percent) { display: none; }
+.workaxis { display: flex; justify-content: space-between; padding: 2px 34px 0 2px; font-size: 10px; line-height: 1.3; }
+.worklegend { display: flex; flex-wrap: wrap; gap: 2px 4px; margin-left: -4px; padding: 3px 0 4px; }
+.workchip { display: inline-flex; gap: 5px; height: 22px; padding: 0 7px 0 3px; border-radius: var(--pill); font-size: var(--text-s); }
+.workchip[aria-pressed="true"] { background: var(--soft); border-color: var(--vscode-contrastActiveBorder, var(--line)); }
+body.vscode-high-contrast .workline .glow, body.vscode-high-contrast-light .workline .glow { display: none; }
+body.vscode-high-contrast .spark, body.vscode-high-contrast-light .spark { filter: none; }
+body.vscode-high-contrast .workplot, body.vscode-high-contrast-light .workplot { background: none; }
+/* A low panel needs its room for the tasks. The tiles still name the lines. */
+@media (max-height: 640px) { .workaxis, .worklegend { display: none; } .work { padding-bottom: 6px; } }
+@media (max-height: 460px) { .work { display: none; } }
+.vscode-reduce-motion .worklight { display: none; }
+.vscode-reduce-motion :is(.workdot, .workline, .worktiles .mark, .worktoggle .icon) { animation: none; transition: none; }
+.vscode-reduce-motion .workdot.busy::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .worklight { display: none; }
+  .workdot, .workdot.busy::after, .workline, .worktiles .mark, .worktoggle .icon { animation: none; transition: none; }
+}

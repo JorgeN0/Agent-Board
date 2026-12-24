@@ -2618,3 +2618,92 @@ test('what was put away in one chat is not put away in the next', () => {
   page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [you('x'), answer('Shall I?')], about });
   assert.equal(ghost(page), 'Yes, go ahead.');
 });
+
+// ---------------------------------------------------------------- The graph of the work
+
+const minuteNow = () => Math.floor(Date.now() / 60_000);
+const agentsOf = (...names) => names.map(([id, label]) => ({ id, label }));
+function withWork(more, agents = agentsOf(['claude', 'Claude'], ['astra', 'Codex'], ['gemini', 'Gemini'])) {
+  const page = createPage();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents });
+  page.host({ type: 'work', now: Date.now(), isAll: true, minutes: {}, hours: {}, busy: [], ...more });
+  return page;
+}
+const chipsOf = (page) => page.$('.worklegend').children.map((chip) => chip.getAttribute('aria-label'));
+
+test('the graph is not there before an agent has done something', () => {
+  const page = createPage();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  assert.equal(page.$('#work').hidden, true);
+  page.host({ type: 'work', now: Date.now(), isAll: true, minutes: {}, hours: {}, busy: [] });
+  assert.equal(page.$('#work').hidden, true);
+  page.host({ type: 'work', now: Date.now(), isAll: false, minutes: {}, hours: {}, busy: ['claude'] });
+  assert.equal(page.$('#work').hidden, false, 'an agent has begun');
+});
+
+test('each agent has its line and its steps, in the order of the other lists', () => {
+  const now = minuteNow();
+  const page = withWork({ minutes: { gemini: { [now - 3]: 1 }, claude: { [now]: 2, [now - 30]: 5, [now - 200]: 40 } }, busy: ['claude'] });
+  assert.deepEqual(chipsOf(page), ['Claude: 7 steps in the last hour, working now', 'Gemini: 1 step in the last hour']);
+  assert.equal(page.$('.worklines').children.length, 2);
+  assert.equal(page.$('.workdots').children.filter((dot) => dot.classList.contains('busy')).length, 1);
+  assert.equal(page.$('.worklight').hidden, false);
+  page.$('.workranges').children[1].click();
+  assert.match(chipsOf(page)[0], /^Claude: 47 steps in the last 24 hours/);
+});
+
+test('a later message replaces the numbers of its minutes and keeps the others', () => {
+  const now = minuteNow();
+  const page = withWork({ minutes: { claude: { [now]: 2, [now - 9]: 5 } }, busy: ['claude'] });
+  page.host({ type: 'work', now: Date.now(), isAll: false, minutes: { claude: { [now]: 3 }, astra: { [now]: 1 } }, hours: {}, busy: [] });
+  assert.deepEqual(chipsOf(page), ['Claude: 8 steps in the last hour', 'Codex: 1 step in the last hour']);
+  assert.equal(page.$('.worklight').hidden, true, 'nobody works, so nothing moves');
+  page.host({ type: 'work', now: Date.now(), isAll: true, minutes: { astra: { [now]: 4 } }, hours: {}, busy: [] });
+  assert.deepEqual(chipsOf(page), ['Codex: 4 steps in the last hour'], 'another project begins from nothing');
+});
+
+test('one agent can be looked at alone, and the arrow keys read the graph out', () => {
+  const now = minuteNow();
+  const page = withWork({ minutes: { claude: { [now]: 6 }, astra: { [now]: 1, [now - 40]: 2 } } });
+  page.$('.worklegend').children[1].click();
+  assert.deepEqual(page.$('.worklegend').children.map((chip) => chip.getAttribute('aria-pressed')), ['false', 'true']);
+  assert.match(page.$('.worklines').children[0].getAttribute('class'), /dim/);
+  page.$('.worklegend').children[1].click();
+  assert.doesNotMatch(page.$('.worklines').children[0].getAttribute('class'), /dim/);
+
+  const plot = page.$('.workplot');
+  assert.equal(page.$('.worktip').hidden, true);
+  plot.dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(page.$('.worktip').hidden, false);
+  assert.match(plot.getAttribute('aria-valuetext'), /: Claude 6 steps, Codex 1 step$/);
+  plot.dispatch('keydown', { key: 'Home' });
+  assert.match(plot.getAttribute('aria-valuetext'), /: nothing$/);
+  plot.dispatch('keydown', { key: 'Escape' });
+  assert.equal(page.$('.worktip').hidden, true);
+});
+
+test('the graph can be folded, and stays as the user left it', () => {
+  const page = withWork({ minutes: { claude: { [minuteNow()]: 6 } } });
+  page.$('.workranges').children[2].click();
+  page.$('.worktoggle').click();
+  assert.equal(page.$('.workplot').hidden, true);
+  assert.equal(page.$('.worktoggle').getAttribute('aria-expanded'), 'false');
+  const saved = page.window.AgentBoardUI.vscode.getState();
+  assert.deepEqual({ ...saved.work }, { range: '7d', isOpen: false });
+
+  const later = createPage(saved);
+  later.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  later.host({ type: 'work', now: Date.now(), isAll: true, minutes: { claude: { [minuteNow()]: 6 } }, hours: {}, busy: [] });
+  assert.equal(later.$('.workplot').hidden, true);
+  later.$('.worktoggle').click();
+  assert.equal(later.$('.workplot').hidden, false);
+  assert.equal(later.$('.workranges').children[2].getAttribute('aria-pressed'), 'true');
+});
+
+test('the name of an agent stays text in the graph', () => {
+  const evil = '<img src=x onerror=alert(1)>\u202egpj';
+  const page = withWork({ minutes: { odd: { [minuteNow()]: 1 } } }, agentsOf(['odd', evil]));
+  const [chip] = chipsOf(page);
+  assert.ok(chip.startsWith('<img src=x') && !chip.includes('\u202e'), chip);
+  assert.equal(page.$('#work img'), null);
+});
