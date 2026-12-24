@@ -32,17 +32,20 @@ const isAlive = (pid) => {
 
 /**
  * A fake agent that also writes down its process number and what it is told, and waits to read
- * anything while the file `hold` exists.
+ * anything while the file `hold` exists. One that is only asked what it offers, in the extension's own
+ * folder, does no work and leaves no trace here.
  */
 function program(root, fake) {
   const file = path.join(root, `run-${fake}`);
   const at = (name) => JSON.stringify(path.join(root, name));
   fs.writeFileSync(file, `#!${process.execPath}
 const fs = require('fs');
-fs.appendFileSync(${at('pids')}, process.pid + '\\n');
+const asked = process.cwd() === ${at('storage')};
+if (asked) delete process.env.AGENT_BOARD_TEST_OUT;
+else fs.appendFileSync(${at('pids')}, process.pid + '\\n');
 (function begin() {
-  if (fs.existsSync(${at('hold')})) return setTimeout(begin, 10);
-  process.stdin.on('data', (chunk) => fs.appendFileSync(${at('told')}, chunk));
+  if (!asked && fs.existsSync(${at('hold')})) return setTimeout(begin, 10);
+  if (!asked) process.stdin.on('data', (chunk) => fs.appendFileSync(${at('told')}, chunk));
   require(${JSON.stringify(path.join(__dirname, 'fakes', fake))});
 })();
 `, { mode: 0o755 });
@@ -621,7 +624,7 @@ test('a connected agent is offered, has no terminal and no copy, and opens in a 
   const page = board.sideBar;
   await page.tell({ type: 'ready' });
   assert.deepEqual(lastInit(page).agents, [
-    { id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }, { id: 'gemini', label: 'Gemini' },
+    { id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }, { id: 'gemini', label: 'Gemini', canReview: false },
   ]);
   assert.deepEqual(Object.keys(lastInit(page).about), ['claude', 'astra', 'gemini']);
   run(main, 'worktree', 'add', '-q', '-b', 'gemini/g', path.join(main, '..', 'project-g'));
@@ -1144,7 +1147,7 @@ test('a waiting message that is edited comes back with its pictures', async (t) 
   assert.deepEqual(inQueue(page), []);
 });
 
-test('every page hears of both subscriptions, and only of what its own agent offers', async (t) => {
+test('every page hears of both subscriptions, and of what every agent offers', async (t) => {
   const { board, folder } = open(t);
   const page = await oneTurn(board, folder);
   const { task } = chatOf('claude', folder);
@@ -1154,8 +1157,7 @@ test('every page hears of both subscriptions, and only of what its own agent off
   await chatLib().refreshLimits();
   await until(() => tab.events('limits').some((e) => e.agent === 'claude'), 'the limits on the other page');
   await until(() => page.events('limits').some((e) => e.agent === 'astra'), 'the limits on this page');
-  assert.ok(tab.events('about').every((e) => e.agent === 'astra'));
-  assert.ok(page.events('about').every((e) => e.agent === 'claude'));
+  await until(() => page.events('about').some((e) => e.agent === 'astra'), 'what Astra offers on a Claude chat');
 });
 
 test('Codex: a mode is taken back after the program was ended and started again', async (t) => {
@@ -1746,4 +1748,291 @@ test('pictures for an agent that is known not to see them: refused before any ta
   await page.tell({ type: 'newTask', text: 'look', agents: ['claude', 'gemini'], images: [{ name: 'p.png', mime: 'image/png', data }], key: '' });
   assert.deepEqual(board.errors, ['Gemini cannot look at images.']);
   assert.equal(run(main, 'branch', '--list', '*/*'), '');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Switching the agent of a chat
+
+const switchTo = (page, agent, model = null) => page.tell({ type: 'switchAgent', agent, model });
+const send = async (page, text) => {
+  const turns = page.events('turn').length;
+  await page.tell({ type: 'send', text });
+  await turnEnds(page, turns + 1);
+  await until(() => !shown(page).busy, 'the end of the turn');
+};
+/** The messages that reached the programs, in order. */
+const prompts = (told) => told().split('\n').filter(Boolean).flatMap((line) => {
+  const sent = JSON.parse(line);
+  if (sent.method === 'turn/start' || sent.method === 'turn/steer') return [sent.params.input[0].text];
+  const content = sent.type === 'user' && sent.message.content;
+  if (!content) return [];
+  return [Array.isArray(content) ? content.find((part) => part.type === 'text').text : content];
+});
+const dividers = (page) => shown(page).entries.filter((e) => e.type === 'agent').map((e) => e.text);
+const storedAgent = (main) => run(main, 'config', 'branch.claude/fix.agentBoardAgent');
+
+test('a new agent gets the conversation and the rules once, and the page only the message of the user', async (t) => {
+  const { board, folder, main, told, pids } = open(t);
+  const page = await oneTurn(board, folder);
+  const oldKey = lastInit(page).key;
+  await switchTo(page, 'astra');
+  assert.deepEqual(board.errors, []);
+  assert.equal(pids().length, 1, 'a switch starts nothing');
+  assert.equal(isAlive(pids()[0]), false);
+  const init = lastInit(page);
+  assert.deepEqual([init.task.agent, init.cameFrom, init.team, page.title], ['astra', oldKey, null, 'Astra · fix']);
+  assert.deepEqual(Object.keys(init.offers), ['claude', 'astra']);
+  assert.deepEqual(dividers(page), ['Astra goes on from here. It gets the conversation so far with your next message.']);
+  assert.deepEqual(said(page), ['Say hello']);
+  assert.equal(storedAgent(main), 'astra');
+  assert.match(await describe(board), /^Astra · /);
+  assert.equal((await rowOf(board)).unread, false);
+  assert.equal(chatOf('claude', folder), undefined);
+  assert.equal(chatOf('astra', folder).log().sessionId(), undefined);
+  await page.tell({ type: 'action', name: 'openInTerminal' });
+  assert.match(board.errors.pop(), /Send a message first, so that Astra gets the conversation\./);
+
+  await send(page, 'and now you');
+  const first = prompts(told).at(-1);
+  assert.match(first, /^Handover: you take over[^]*User: Say hello\nClaude: # Hello[^]*AGENTS\.md[^]*Never push[^]*\nand now you$/);
+  assert.doesNotMatch(first, /already looks done|SECRET|Let me think/);
+  await send(page, 'again');
+  assert.equal(prompts(told).at(-1), 'again');
+  assert.deepEqual(said(page), ['Say hello', 'and now you', 'again']);
+  await page.tell({ type: 'ready' });
+  assert.equal(lastInit(page).cameFrom, undefined);
+});
+
+test('the handover waits until the agent shows that it has it, also over a reload', async (t) => {
+  t.after(() => delete process.env.CODEX_FAKE_NO_THREAD);
+  const { board, folder, told, reload } = open(t);
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  process.env.CODEX_FAKE_NO_THREAD = '1';
+  await page.tell({ type: 'send', text: 'first try' });
+  await until(() => page.events('end').length, 'the program to give up');
+  delete process.env.CODEX_FAKE_NO_THREAD;
+  assert.equal(chatOf('astra', folder).log().handover, true);
+
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await send(after.sideBar, 'second try');
+  assert.match(prompts(told).at(-1), /^Handover: you take over[^]*User: first try[^]*\nsecond try$/);
+  assert.equal(chatOf('astra', folder).log().handover, undefined);
+});
+
+test('a local model gets at most 12,000 characters, and hears when the conversation leaves this computer', async (t) => {
+  const { board, folder, root } = open(t);
+  await oneTurn(board, folder);
+  const { task } = chatOf('claude', folder);
+  const sessions = require('../lib/codex-session');
+  const { startCodexSession } = sessions;
+  const sent = [];
+  sessions.startCodexSession = () => ({ send: (text) => sent.push(text), dispose: async () => {} });
+  const forget = () => delete require.cache[require.resolve('../lib/conversation')];
+  t.after(() => {
+    sessions.startCodexSession = startCodexSession;
+    forget();
+  });
+  forget();
+  const { openConversation } = require('../lib/conversation');
+  const openAs = (agent) => openConversation({ task, agent, isReview: false }, {
+    storage: path.join(root, 'other'), settings: () => ({}), mayStart: () => {},
+    isShown: () => true, onEvent: () => {}, onStatus: () => {}, onQueue: () => {}, onLearn: () => {}, defaults: () => ({}),
+  });
+  const local = openAs('local');
+  await local.takeOver({ agent: 'claude', label: 'Claude', events: [{ type: 'user', text: 'x'.repeat(30_000) }], queue: [], session: {} });
+  await local.send('shorter');
+  const quoted = sent[0].slice(sent[0].indexOf('<<<\n') + 4, sent[0].indexOf('\n>>>'));
+  assert.ok(quoted.length > 5000 && quoted.length <= 12_000);
+  const left = await local.leave();
+  const cloud = openAs('astra');
+  await cloud.takeOver(left);
+  assert.match(cloud.log().events().findLast((e) => e.type === 'agent').text, /That leaves this computer\.$/);
+  await cloud.end();
+});
+
+test('going back goes on in the own session with only what is new, and leaves no second copy', async (t) => {
+  const { board, folder, root, told, started } = open(t);
+  const page = await oneTurn(board, folder, 'the first words');
+  const { id } = shown(page).session;
+  const { listLogs } = require('../lib/chat-log');
+  const history = (agent) => listLogs(storageOf(root), { folder, agent, isReview: false });
+  await switchTo(page, 'astra');
+  await send(page, 'told to astra');
+  await switchTo(page, 'claude');
+  assert.match(dividers(page).at(-1), /^Claude goes on from here\. It gets what was said since/);
+  await send(page, 'back again');
+  assert.deepEqual(started().at(-1).args.slice(-2), ['--resume', id]);
+  const prompt = prompts(told).at(-1);
+  assert.match(prompt, /^Handover: you are back[^]*User: told to astra\nAstra: \*\*Hello\*\*[^]*\nback again$/);
+  assert.doesNotMatch(prompt, /the first words|Rules:/);
+  assert.equal(history('claude').length, 1);
+
+  await switchTo(page, 'astra');
+  await send(page, 'astra once more');
+  assert.equal(started().at(-1).thread.threadId, 'thread-1');
+  assert.equal(history('astra').length, 1);
+});
+
+test('two switches in a row without a message change nothing for the history', async (t) => {
+  const { board, folder, root, told, pids } = open(t);
+  const page = await oneTurn(board, folder);
+  const { listLogs } = require('../lib/chat-log');
+  for (const agent of ['astra', 'claude', 'astra', 'claude']) await switchTo(page, agent);
+  assert.deepEqual(board.errors, []);
+  assert.equal(pids().length, 1);
+  assert.equal(listLogs(storageOf(root), { folder, agent: 'claude' }).length, 1);
+  await send(page, 'still here');
+  assert.match(prompts(told).at(-1), /^Handover: you are back[^]*still here$/);
+});
+
+test('switching while the agent works asks first, and the old program ends before the new one', async (t) => {
+  const { board, folder, main, pids, told } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'waiting one' });
+
+  board.answers = [undefined];
+  await switchTo(page, 'astra');
+  assert.deepEqual([board.asked.at(-1).message, board.asked.at(-1).buttons],
+    ['Stop Claude and go on with Astra?', ['Stop and Switch']]);
+  assert.equal(isAlive(pids()[0]), true);
+  assert.equal(chatOf('claude', folder).status(), 'working');
+  assert.equal(storedAgent(main), 'claude');
+
+  const post = page.webview.postMessage;
+  let aliveAtSwitch;
+  page.webview.postMessage = (message) => {
+    if (message.type === 'init') aliveAtSwitch = isAlive(pids()[0]);
+    post(message);
+  };
+  board.answers = ['Stop and Switch'];
+  const switching = switchTo(page, 'astra');
+  await sleep(0);
+  await switchTo(page, 'astra'); // While it happens.
+  await switching;
+  assert.match(board.errors.pop(), /moving already|switched already/);
+  assert.equal(aliveAtSwitch, false);
+  assert.equal(pids().length, 1);
+  assert.deepEqual(inQueue(page).map((item) => item.text), ['waiting one']);
+  await sleep(100);
+  assert.equal(pids().length, 1, 'what waits, waits for the user');
+  await page.tell({ type: 'queue', name: 'sendNow', id: inQueue(page)[0].id });
+  // The fake finds "slow" in the conversation, so this turn goes on.
+  await until(() => prompts(told).length === 2, 'the waiting message');
+  assert.match(prompts(told).at(-1), /^Handover:[^]*User: slow please\nClaude: word[^]*\nwaiting one$/);
+  assert.equal(pids().length, 2);
+});
+
+test('an open question is closed by a switch, the mode goes back to ask, and plan stays', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'run it');
+  await asked(page);
+  board.answers = ['Stop and Switch'];
+  await switchTo(page, 'astra');
+  assert.equal(shown(page).entries.find((e) => e.type === 'ask').choice, 'none');
+  assert.equal(chatOf('astra', folder).status(), 'idle');
+  assert.equal(board.sideBar.badge, undefined);
+
+  await page.tell({ type: 'setOptions', options: { mode: 'auto' } });
+  await switchTo(page, 'claude');
+  assert.equal(chatOf('claude', folder).options().mode, 'ask');
+  await page.tell({ type: 'setOptions', options: { mode: 'plan' } });
+  await switchTo(page, 'astra', 'fake-astra');
+  assert.deepEqual([chatOf('astra', folder).options().mode, chatOf('astra', folder).options().model], ['plan', 'fake-astra']);
+  assert.equal(board.global.get('agentBoard.defaults').astra.model, 'fake-astra');
+});
+
+test('undo works for a message from before the switch', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'new\n');
+  await switchTo(page, 'astra');
+  board.answers = ['Change Files Back'];
+  await page.tell({ type: 'undo', id: userEvents(page)[0].id });
+  assert.deepEqual(board.errors, []);
+  assert.equal(fs.existsSync(path.join(folder, 'new.txt')), false);
+});
+
+test('a review goes to another agent that can be held to reading, and stays one', async (t) => {
+  const { board, folder, main, told } = withGemini(t);
+  const page = await oneTurn(board, folder);
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x\n');
+  await page.tell({ type: 'action', name: 'handOver' });
+  await page.tell({ type: 'ready' });
+  await refuseEdit(page);
+  await isIdle('astra', folder, true);
+  await switchTo(page, 'claude');
+  assert.equal(lastInit(page).task.isReview, true);
+  assert.equal(storedAgent(main), 'claude');
+  await page.tell({ type: 'send', text: 'your view?' });
+  await refuseEdit(page);
+  await isIdle('claude', folder, true);
+  assert.match(prompts(told).findLast((text) => text.startsWith('Handover:')), /This is a review only[^]*your view\?$/);
+
+  await switchTo(page, 'gemini');
+  assert.match(board.errors.at(-1), /Gemini cannot be held to reading only, so it cannot review\./);
+});
+
+test('a switch is refused for what cannot take the chat, and then nothing changes', async (t) => {
+  const { board, root, folder, main } = open(t);
+  const page = await oneTurn(board, folder);
+  const chat = chatOf('claude', folder);
+  const refused = async (agent, pattern, model) => {
+    board.errors.length = 0;
+    await switchTo(page, agent, model);
+    assert.match(board.errors[0], pattern);
+    assert.equal(chatOf('claude', folder), chat);
+    assert.equal(chat.isMoving, false);
+    assert.equal(storedAgent(main), 'claude');
+  };
+  for (const odd of ['gemini', 'nobody', '__proto__', 'constructor', 7, undefined, ['astra']]) await refused(odd, /not turned on/);
+  await refused('astra', /model cannot be used/, '--yolo');
+
+  const release = folderLock.reserve(storageOf(root), folder);
+  await refused('astra', /being changed/);
+  release();
+  board.terminals.push({ name: 'Claude: project-fix' });
+  await refused('astra', /terminal tab/);
+  board.terminals.length = 0;
+
+  fs.writeFileSync(path.join(main, '.git', 'config.lock'), '');
+  await refused('astra', /config/);
+  fs.rmSync(path.join(main, '.git', 'config.lock'));
+
+  const lock = JSON.stringify(require.resolve('../lib/folder-lock'));
+  const storage = JSON.stringify(storageOf(root));
+  const other = spawn(process.execPath, ['-e', `require(${lock}).take(${storage}, { folder: ${JSON.stringify(folder)}, isReview: false });
+    console.log('taken'); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => other.kill('SIGKILL'));
+  await once(other.stdout, 'data');
+  await refused('astra', /Another VS Code window/);
+});
+
+test('a chat that cannot be taken over is opened again', async (t) => {
+  const { board, folder, main } = open(t);
+  const page = await oneTurn(board, folder);
+  const { task } = chatOf('claude', folder);
+  chatLib().getChat(task, 'astra').takeOver = async () => { throw new Error('no room'); };
+  await switchTo(page, 'astra');
+  assert.match(board.errors[0], /could not be handed to Astra: no room/);
+  assert.equal(storedAgent(main), 'claude');
+  assert.equal(page.title, 'Claude · fix');
+  await send(page, 'go on');
+  assert.deepEqual(said(page), ['Say hello', 'go on']);
+});
+
+test('a message that had not left when the agent was switched waits for the new one', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  const sending = page.tell({ type: 'send', text: 'on its way' }); // A copy of the files is made first.
+  board.answers = ['Stop and Switch'];
+  await switchTo(page, 'astra');
+  await sending;
+  assert.deepEqual(inQueue(page).map((item) => item.text), ['on its way']);
+  assert.deepEqual(said(page), ['Say hello']);
+  assert.deepEqual(page.posted.filter((m) => m.type === 'notSent'), []);
+  assert.deepEqual(board.errors, []);
 });
