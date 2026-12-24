@@ -25,6 +25,7 @@
   function teamStrip({ node, live }) {
     let team = null;
     let said = '';
+    let drawn = ''; // What the strip was made from.
 
     function member(one) {
       const [shape, word] = Object.hasOwn(STATE, one.status) ? STATE[one.status] : STATE.idle;
@@ -57,6 +58,10 @@
     /** `isNew`: a chat is drawn, which is not news. */
     function show(next, isNew) {
       team = next || null;
+      // The same state arrives again and again. Drawing it would swap the button under the pointer.
+      const made = JSON.stringify([team, ui.key]);
+      if (made === drawn) return;
+      drawn = made;
       node.hidden = !team;
       const held = node.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
       if (!team) {
