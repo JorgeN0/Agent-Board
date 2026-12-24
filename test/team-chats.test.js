@@ -32,6 +32,7 @@ const path = require('path');
 const alive = (pid) => { try { return process.kill(pid, 0); } catch { return false; } };
 if (process.cwd() === ${at('storage')}) delete process.env.AGENT_BOARD_TEST_SCRIPT;
 else {
+  if (fs.existsSync(${at('broken')} + '-' + ${JSON.stringify(fake)})) process.exit(1);
   for (const other of fs.readdirSync(${at('running')})) {
     const where = fs.readFileSync(path.join(${at('running')}, other), 'utf8');
     if (where === process.cwd() && alive(Number(other))) fs.appendFileSync(${at('clashes')}, where + ' ' + ${JSON.stringify(fake)} + '\\n');
@@ -413,4 +414,17 @@ test('a step that has not left yet does not go to the agent the chat is switched
   await made;
   assert.deepEqual(at.chat('gemini', 'claude').queue(), []);
   await at.reaches('work', 'paused');
+});
+
+test('Try Again sends the whole step to an agent whose program did not start', async (t) => {
+  const at = open(t);
+  fs.writeFileSync(path.join(at.root, 'broken-claude.js'), '');
+  const page = await newTeam(at);
+  await at.reaches('work', 'paused');
+  fs.rmSync(path.join(at.root, 'broken-claude.js'));
+  await page.tell({ type: 'team', name: 'retry' });
+  await at.reaches('fix', 'done');
+  const prompts = at.prompts();
+  assert.equal(prompts.filter((text) => text.startsWith('Task:')).length, 2, 'both got the task');
+  assert.ok(!prompts.includes('Go on where you stopped.'));
 });
