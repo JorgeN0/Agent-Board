@@ -41,6 +41,12 @@ function program(root, fake) {
   fs.writeFileSync(file, `#!${process.execPath}
 const fs = require('fs');
 const asked = process.cwd() === ${at('storage')};
+// One that goes on although it was told to end: only SIGKILL helps.
+if (!asked && fs.existsSync(${at('stubborn')})) {
+  process.exit = () => {};
+  process.on('SIGTERM', () => {});
+  setInterval(() => {}, 1000);
+}
 if (asked) delete process.env.AGENT_BOARD_TEST_OUT;
 else fs.appendFileSync(${at('pids')}, process.pid + '\\n');
 (function begin() {
@@ -2094,4 +2100,96 @@ test('a Show button from before two switches shows who has the chat now', async 
     assert.equal(lastInit(page).task.agent, 'claude');
     assert.equal(lastInit(page).key, chatOf('claude', folder).key);
   }
+});
+
+test('a tab is named after the agent that has the chat now', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await switchTo(tab, 'astra');
+  assert.equal(tab.title, 'Astra: fix');
+});
+
+test('a tab that shows the chat an agent had here before is drawn again when that agent gets the chat', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  await send(page, 'one for astra');
+  await switchTo(page, 'claude');
+  await require('../lib/chat').openSideBySide([{ task: chatOf('claude', folder).task, agent: 'astra' }]);
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await send(page, 'two for claude');
+  await switchTo(page, 'astra');
+  assert.deepEqual(said(tab), said(page));
+});
+
+/** From here on a program takes seconds to go. */
+const stubborn = (root) => fs.writeFileSync(path.join(root, 'stubborn'), '');
+
+test('a task cannot be removed while the program of its old agent has not ended yet', async (t) => {
+  const { board, folder, root, main, pids } = open(t);
+  stubborn(root);
+  const page = await oneTurn(board, folder);
+  run(folder, 'commit', '-q', '--allow-empty', '-m', 'done');
+  run(main, 'merge', '-q', 'claude/fix');
+  const switching = switchTo(page, 'astra');
+  await sleep(200);
+  assert.ok(isAlive(pids()[0]));
+  await board.run('removeTask', await rowOf(board), 'Remove Folder and Branch');
+  assert.ok(fs.existsSync(folder));
+  await switching;
+});
+
+test('files are not changed back while a program in the folder has not ended yet', async (t) => {
+  const { board, folder, root, pids } = open(t);
+  stubborn(root);
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  await send(page, 'one for astra');
+  // The chat Claude had, opened next to it: it has the copy made before the first message.
+  await require('../lib/chat').openSideBySide([{ task: chatOf('astra', folder).task, agent: 'claude' }]);
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  write(folder, 'new.txt', 'x');
+  const switching = switchTo(page, 'claude');
+  await sleep(200);
+  assert.ok(isAlive(pids().at(-1)));
+  board.answers = ['Change Files Back'];
+  await tab.tell({ type: 'undo', id: shown(tab).entries.find((e) => e.type === 'user').id });
+  assert.ok(fs.existsSync(path.join(folder, 'new.txt')));
+  await switching;
+});
+
+test('a waiting message survives a window that closes while the agent is being switched', async (t) => {
+  const at = open(t);
+  const { board, folder, root } = at;
+  stubborn(root);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => shown(page).entries.some((e) => e.type === 'text'), 'words');
+  await page.tell({ type: 'send', text: 'keep me' });
+  board.answers = ['Stop and Switch'];
+  switchTo(page, 'astra');
+  await sleep(300);
+  await at.reload();
+  const { getChat } = require('../lib/chat');
+  const waiting = ['claude', 'astra'].flatMap((agent) => getChat({ folder, branch: 'claude/fix', agent }, agent).queue());
+  assert.deepEqual(waiting.map((item) => item.text), ['keep me']);
+});
+
+test('two messages sent now, one right after the other, are both kept by a switch', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => shown(page).entries.some((e) => e.type === 'text'), 'words');
+  await page.tell({ type: 'send', text: 'first' });
+  await page.tell({ type: 'send', text: 'second' });
+  const [first, second] = chatOf('claude', folder).queue();
+  board.answers = ['Stop and Switch'];
+  const sent = [first, second].map(({ id }) => page.tell({ type: 'queue', name: 'sendNow', id }));
+  await switchTo(page, 'astra');
+  await Promise.all(sent);
+  const kept = [...said(page), ...chatOf('astra', folder).queue().map((item) => item.text)];
+  assert.ok(kept.includes('first') && kept.includes('second'), JSON.stringify(kept));
 });
