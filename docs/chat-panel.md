@@ -223,9 +223,9 @@ Only the page in the side bar gets `tasks`, `live` and `work`. No Git is read fo
 
 Every task of `tasks` has `live: {line?, kind?, helpers?, queued?, model?, effort?}`, and each `live` is whole: a field that is missing is gone. It is that of the chat that waits for the user, also a review, else of the task's own chat.
 
-- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think`, `write`, `helpers` (`Helpers go on`). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
+- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think` (also after a tool: nobody knows yet what comes), `write`, `helpers` (`Helpers go on`). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
 - `helpers`, `queued`: how many helpers run and messages wait, left out when 0.
-- `model`: the label that `about.models` has for the chosen model, else for the one in use; or its id. `effort`: the id of the level.
+- `model`: the label that `about.models` has for the chosen model, else for the one in use; or its id, which `modelName` makes readable for Claude. `effort`: the id of the level.
 
 `work`: `minutes` and `hours` are `{[agent]: {[slot]: steps}}`, a slot being `Math.floor(ms / 60000)` or `Math.floor(ms / 3600000)`, for the last 24 hours and 7 days. `isAll` has everything and follows `tasks` whenever the page says `ready`; otherwise only the slots that changed, each with its whole number. `busy`: the agents with a chat that is `working` or `background`. At most one a second.
 
