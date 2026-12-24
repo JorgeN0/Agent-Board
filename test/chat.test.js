@@ -2095,3 +2095,13 @@ test('a Show button from before two switches shows who has the chat now', async 
     assert.equal(lastInit(page).key, chatOf('claude', folder).key);
   }
 });
+
+test('a tab is named after the agent that has the chat now', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await switchTo(tab, 'astra');
+  assert.equal(tab.title, 'Astra: fix');
+});
