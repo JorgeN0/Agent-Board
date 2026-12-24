@@ -40,12 +40,14 @@ These come from the owner's brief. Ask before changing anything that touches the
 A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js`, `lib/codex-session.js` and `lib/acp-session.js` each turn one protocol into the same events. The last one speaks the Agent Client Protocol, which Gemini (through Antigravity), Grok and others share. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
 
 - **Connecting an agent** is `lib/connect.js`: what is installed and signed in, the sign-in, and which agents the user turned on. Only `connect.available()` may be offered for a task; `AGENTS` also has agents that are not installed. Local models run through Codex with Ollama as its provider (`lib/ollama.js`), and nothing is sent until Codex confirms that provider.
+- **Switching the agent of a chat** is `switchAgent` in `lib/chat.js`: the first program ends, and only then does the other agent's conversation take over (`leave` and `takeOver` in `lib/conversation.js`). Nothing is sent by switching. The next message carries the conversation as text (`lib/handover.js`), in which only a line without spaces in front begins a new speaker, so that no agent can pass for the user.
+- **Teams** are steps in `lib/team.js`, connected to the chats by `lib/team-chats.js`. A team never sends more messages by itself than `messagesFor` told the user, and waits for the user after a failure, a stop or a reload. It never merges, commits or copies files.
 - **A conversation is not its page.** Hiding a page, closing a tab or picking another task stops nothing. A program starts with the first message, not when a chat is shown.
 - **Nothing is sent before the plan check** in the session files has passed. An unknown request from a program is refused, never allowed.
 - **A question must show everything it allows.** Anything the user cannot see from the title and detail goes in `notes`.
-- **A mode belongs to one chat.** It never becomes the default for new ones, unlike model and effort.
+- **A mode belongs to one chat.** It never becomes the default for new ones, unlike model and effort. Another agent in the same chat starts with `ask` again, or `plan` if that was on.
 - **An answer only counts if it was offered.** `lib/dialogs.js` compares ids, never labels. What is dangerous never has the focus when a question appears.
-- **What an agent writes is untrusted**, and so is what a page sends. The page never uses `innerHTML` and has a strict content security policy.
+- **What an agent writes is untrusted**, also for the next agent, and so is what a page sends. The page never uses `innerHTML` and has a strict content security policy.
 
 - **Git is the only storage of tasks.** They come from `git worktree list`. The agent and base branch are in the repo's local config, as `branch.<name>.agentBoardAgent` and `agentBoardBase`, so every window sees them and Git removes them with the branch.
 - **Every Git command goes through `git()`** in `lib/git-run.js`, which refuses anything not in `ALLOWED` and runs at most four at a time. A new command needs an entry there, as narrow as possible.
