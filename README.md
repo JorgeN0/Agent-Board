@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.4.0.vsix
+code --install-extension agent-board-0.5.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -33,13 +33,39 @@ If you would rather have the panel on the right, drag its icon to the bar on tha
 
 ### Start a task
 
-Write what should be done, choose an agent above the box, and press Enter. "Astra" is Codex.
+Write what should be done and press Enter. The button in the box, such as **Claude**, shows which AI gets it. Click it to choose another AI or model. "Astra" is Codex.
 
-Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`. With **Compare** you can choose up to four agents. Each gets its own copy of the same task, and they work at the same time. Look at the results with **Compare with...** and keep the one you like.
+Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
+
+### Switch to another AI in a chat
+
+The same button is in every chat, with every model you have connected. If you pick one of another AI, that AI takes over the chat:
+
+- The first one stops, and you are asked before that if it is still working. Two AIs never work in one folder at the same time.
+- Nothing is sent when you switch. Your next message takes along what was said so far, shortened if it is very long. So you can plan with one AI and build with another.
+- If you go back, the first AI still knows its own part and gets only what it missed.
+- The chat goes back to the mode that asks, unless it was in Plan.
+
+The new AI's maker gets that conversation. This also counts for a chat that ran on a local model before.
+
+### Use several AIs at once
+
+**Use several AIs** above the box gives one task to two, three or four of them. Each works in a folder of its own, all at the same time. There are two ways:
+
+- **Compare**: each does it alone. Look at the results with **Compare with...** and keep the one you like.
+- **Work together**: they are a team, and one of them leads.
+  1. Everyone does the task.
+  2. The lead gets what the others wrote and changed, and puts the best of it together in its own folder.
+  3. The others check the result.
+  4. The lead fixes what they found. If they found nothing, this step is left out.
+
+The result is in the lead's task. The other tasks stay in the list until you remove them. A team uses your plans more than one agent does: at most 5 messages for two AIs, 7 for three and 9 for four. You see the number before you start. A bar at the top of the chat shows the step and who is at work. If one of them fails or you stop it, the team waits until you choose **Try Again**, **Go On Without It** or **End**. It also waits after you reload VS Code.
+
+To have work checked that is already there, choose **Have Another AI Check This...** in the **...** menu of its chat. Claude or Astra reads the changes, and what it finds goes back to the first AI, which fixes it. That takes at most 2 messages.
 
 ### Connect AI models
 
-**+ Connect** above the box shows which AI programs are on your computer and whether they are signed in.
+**Connect more AIs...** at the end of the model menu shows which AI programs are on your computer and whether they are signed in. It is in the **...** menu above your tasks too.
 
 | Name | Program | What it uses |
 |---|---|---|
@@ -55,7 +81,7 @@ GitHub Copilot, Cursor, Qwen, Kimi and Mistral Vibe appear too if their programs
 - Claude and Astra are always on. The others stay off until you turn them on, and you can turn them off again. An agent that you turn off finishes what it is doing first.
 - Agent Board can check that Claude, Astra and Gemini use a plan. For the others it cannot see what they charge, so look at your account there first. Environment variables that look like keys are not passed on to any agent but Claude and Astra.
 - Every agent sends your code to its maker, except Local.
-- Agents other than Claude and Astra have no terminal and cannot continue in a copy of a chat. Claude reviews their work.
+- Agents other than Claude and Astra have no terminal, cannot continue in a copy of a chat, and cannot review, because nothing holds them to reading only. In a team they check the result from a folder of their own.
 
 **Local** needs [Ollama](https://ollama.com/download) and a model that can use tools, for example `ollama pull qwen3.5`. Ollama gives a model too little room for this work, so Agent Board adds a copy with more room of each model you use. The copies start with `agent-board/`, take almost no space, and go away when you turn Local off. It asks before every command, also one that only reads. The parts of Codex that go online, such as your ChatGPT apps, plugins and web search, are switched off.
 
@@ -87,7 +113,7 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 - **Questions**: before an agent does something that needs permission, you see exactly what it wants, with buttons to allow or deny it. "Allow for this conversation" lasts until its program ends, so it may ask again later.
 - **Enter** sends, **Shift+Enter** makes a new line, **Esc** stops the agent. A message you send while it works waits above the box until it is done; you can change it, remove it or send it right away.
 - Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
-- **Model and mode** are below the box. Every new chat starts in the mode that asks:
+- **Mode and model** are below the box. Every new chat starts in the mode that asks:
 
 | Mode | Claude | Astra |
 |---|---|---|
@@ -99,8 +125,8 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 Gemini and the others have the modes that their own programs offer. If one changes by itself to a mode that asks you less, Agent Board changes it back, and ends the chat if that does not work.
 
 - **Undo**: point at one of your messages and choose to change the files back to before it. A copy of the present files is saved first, so you can get them back. Commits stay. What Git ignores is not touched.
-- **Send to the other agent** puts an answer into the other agent's message box. You decide whether to send it.
-- The **...** menu has a new task, earlier conversations, continuing in a copy, and saving the chat as a file. Under **Elsewhere** it can show chats side by side in the editor, or move the conversation to a terminal.
+- **Send to the other agent** puts an answer into the message box of the agent that works on or reviews the same task. You decide whether to send it.
+- The **...** menu has a new task, a check by another AI, earlier conversations, continuing in a copy, and saving the chat as a file. Under **Elsewhere** it can show chats side by side in the editor, or move the conversation to a terminal.
 - Closing or reloading VS Code stops the agents. The conversations are still there afterwards; send a message to continue.
 - An agent that is idle and not shown for 10 minutes is ended to save memory. Your next message starts it again. Something it had left running, such as a development server, ends too.
 
@@ -185,6 +211,7 @@ Plain JavaScript, with no dependencies and no build step.
 - `lib/connect.js`: which agents are installed, signed in and turned on. `lib/ollama.js`: the local models.
 - `lib/dialogs.js`: every question and message to you, shown in the panel. `lib/changes-view.js`: the changes.
 - `lib/chat.js`, `lib/conversation.js`, `lib/claude-session.js`, `lib/codex-session.js`, `lib/acp-session.js` (Gemini, Grok and others) and `media/`: the chats. `docs/chat-panel.md` explains how they fit together.
+- `lib/handover.js`: what the next AI is told when you switch. `lib/team.js`: the steps of a team, connected to the chats by `lib/team-chats.js`. `lib/changes-text.js`: the changes of a task as text for another AI.
 
 Tests:
 
