@@ -4,7 +4,8 @@
 // Stands in for `codex app-server`. What it does depends on a word in the message.
 // AGENT_BOARD_TEST_OUT: a folder to record how threads were opened. FAKE_CODEX_LOG: a file that gets
 // every line it receives. CODEX_FAKE_CONFIG: the user's settings it reports, as JSON.
-// CODEX_FAKE_LIMITS: the reply to account/rateLimits/read, as JSON.
+// CODEX_FAKE_LIMITS: the reply to account/rateLimits/read, as JSON. CODEX_FAKE_FAST: the model has a
+// fast speed. CODEX_FAKE_NO_MODELS: model/list fails.
 // As the real one may, it keeps the permissions of a turn for the thread and reports them on resume.
 
 const fs = require('node:fs');
@@ -21,6 +22,7 @@ let turns = 0;
 let lastRequest = 0;
 let timer;
 let onSteer;
+let goal;
 
 const CONFIG = {
   approvalPolicy: 'on-request',
@@ -32,7 +34,8 @@ const CONFIG = {
 const effort = (reasoningEffort) => ({ reasoningEffort, description: reasoningEffort });
 const MODELS = [
   { id: 'fake-astra', model: 'fake-astra', displayName: 'Fake Astra', description: 'The usual one', hidden: false,
-    supportedReasoningEfforts: [effort('low'), effort('high')], defaultReasoningEffort: 'low', inputModalities: ['text', 'image'] },
+    supportedReasoningEfforts: [effort('low'), effort('high')], defaultReasoningEffort: 'low', inputModalities: ['text', 'image'],
+    ...(process.env.CODEX_FAKE_FAST && { serviceTiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed.' }] }) },
   { id: 'secret-model', model: 'secret-model', hidden: true },
 ];
 const SKILLS = [{ cwd: '.', errors: [], skills: [
@@ -75,7 +78,96 @@ const report = (answer) => {
   finish();
 };
 
+// Helpers of Codex: threads of their own, with a turn each.
+const HELPER = { threadId: 'helper-1', turnId: 'helper-turn' };
+let isStubborn = false;
+const helper = (method, params) => notify(method, { ...HELPER, ...params });
+
+function spawn(nickname = 'Robie') {
+  send({ method: 'thread/started', params: { thread: {
+    id: HELPER.threadId, parentThreadId: threadId, agentNickname: nickname, status: { type: 'idle' },
+  } } });
+  completed({
+    type: 'collabAgentToolCall', id: newId('spawn'), tool: 'spawnAgent', status: 'completed', prompt: 'Look around',
+    senderThreadId: threadId, receiverThreadIds: [HELPER.threadId], agentsStates: { [HELPER.threadId]: { status: 'pendingInit' } },
+  });
+  helper('turn/started', { turn: { id: HELPER.turnId } });
+}
+
+const helperCommand = (command, id = newId('helper-command')) => {
+  const item = { type: 'commandExecution', id, command, cwd, status: 'inProgress' };
+  helper('item/started', { item });
+  return item;
+};
+const helperDone = (status = 'completed') => helper('turn/completed', { turn: { id: HELPER.turnId, status } });
+
+/** The helper asks, and then runs a command that says what it was told. */
+function helperAsks(method, params, then) {
+  request(method, { ...HELPER, ...params }, (answer) => {
+    helperCommand(`echo ${JSON.stringify(answer.result ?? answer.error)}`);
+    then?.(answer);
+  });
+}
+
 const turnKinds = {
+  // A helper talks, works and asks while Codex waits for it.
+  delegate(text) {
+    spawn();
+    helper('item/agentMessage/delta', { itemId: 'helper-message', delta: 'helper words' });
+    helper('item/completed', { item: { type: 'agentMessage', id: 'helper-message', text: 'helper words' } });
+    helper('item/reasoning/summaryTextDelta', { itemId: 'helper-thought', delta: 'helper thoughts' });
+    helper('turn/plan/updated', { plan: [{ step: 'helper step', status: 'pending' }] });
+    helper('thread/tokenUsage/updated', { tokenUsage: { total: { totalTokens: 700 }, last: { totalTokens: 9 } } });
+    if (text.includes('crash')) return process.stderr.write('codex fell over\n', () => process.exit(1));
+    const item = helperCommand('npm test');
+    const after = (answer) => {
+      helper('item/completed', { item: { ...item, status: 'completed' } });
+      helperDone();
+      say([JSON.stringify(answer.result ?? answer.error)]);
+      finish();
+    };
+    if (text.includes('file')) {
+      const change = { type: 'fileChange', id: 'helper-change', status: 'inProgress', changes: [{ path: 'h.txt', kind: { type: 'add' }, diff: 'x\n' }] };
+      helper('item/started', { item: change });
+      helperAsks('item/fileChange/requestApproval', { itemId: change.id }, after);
+    } else if (text.includes('access')) {
+      helperAsks('item/permissions/requestApproval', { itemId: 'p', cwd, permissions: { network: { enabled: true } } }, after);
+    } else if (text.includes('wonders')) {
+      const questions = [{ id: 'colour', header: 'Colour', question: 'Which colour?', options: [] }];
+      helperAsks('item/tool/requestUserInput', { itemId: 'q', questions }, after);
+    } else helperAsks('item/commandExecution/requestApproval', { itemId: item.id, command: item.command }, after);
+  },
+  // A helper goes on after the answer. With "stubborn" it does not stop when told to.
+  linger(text) {
+    isStubborn = text.includes('stubborn');
+    spawn();
+    helperCommand('sleep 100', 'lingering');
+    say(['I started a helper.']);
+    finish();
+    if (text.includes('asks')) helperAsks('item/commandExecution/requestApproval', { itemId: 'late', command: 'ls' }, () => helperDone());
+    if (text.includes('edits')) {
+      const changes = [{ path: 'late.txt', kind: { type: 'add' }, diff: 'x\n' }];
+      helper('item/started', { item: { type: 'fileChange', id: 'late-change', status: 'inProgress', changes } });
+      helperAsks('item/fileChange/requestApproval', { itemId: 'late-change' }, () => helperDone());
+    }
+    if (text.includes('brief')) helperDone();
+  },
+  // Known only from what Codex says about it.
+  hearsay() {
+    const state = (status) => ({
+      type: 'collabAgentToolCall', id: newId('wait'), tool: 'wait', status: 'completed', senderThreadId: threadId,
+      receiverThreadIds: ['silent'], agentsStates: { silent: { status } },
+    });
+    completed({ type: 'subAgentActivity', id: newId('activity'), kind: 'started', agentThreadId: 'silent', agentPath: '/root/scout' });
+    completed(state('running'));
+    completed(state('errored'));
+    finish();
+  },
+  picture() {
+    completed({ type: 'imageGeneration', id: 'made', status: 'completed', result: 'BASE64DATA', savedPath: path.join(cwd, 'cat.png') });
+    completed({ type: 'imageView', id: 'seen', path: '/elsewhere/dog.png' });
+    finish();
+  },
   // Codex sums up the conversation by itself, in the middle of a turn.
   autocompact() {
     const item = { type: 'contextCompaction', id: newId('compaction') };
@@ -255,6 +347,8 @@ function handle({ id, method, params, result, error }) {
     const { approvalPolicy, approvalsReviewer } = params; // It reports what it was started with.
     const given = { ...(approvalPolicy && { approvalPolicy }), ...(approvalsReviewer && { approvalsReviewer }) };
     send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...given, ...kept } });
+  } else if (method === 'model/list' && process.env.CODEX_FAKE_NO_MODELS) {
+    send({ id, error: { code: -32000, message: 'no models' } });
   } else if (method === 'model/list') {
     send({ id, result: { data: MODELS, nextCursor: null } });
   } else if (method === 'skills/list') {
@@ -299,7 +393,44 @@ function handle({ id, method, params, result, error }) {
     }
   } else if (method === 'turn/interrupt') {
     send({ id, result: {} });
-    if (params.turnId === turnId) finish('interrupted');
+    if (params.threadId === HELPER.threadId) {
+      if (!isStubborn) helperDone('interrupted');
+    } else if (params.turnId === turnId) finish('interrupted');
+  } else if (method === 'thread/goal/set') {
+    if (params.objective?.includes('refused')) return send({ id, error: { code: -32000, message: 'goals are off' } });
+    goal = {
+      threadId, objective: params.objective ?? goal?.objective, status: params.status,
+      createdAt: 0, updatedAt: 0, timeUsedSeconds: 3, tokensUsed: 40,
+    };
+    send({ id, result: { goal } });
+    notify('thread/goal/updated', { goal });
+    if (params.objective?.includes('eager')) {
+      turns += 1;
+      turnId = `turn-${turns}`;
+      notify('turn/started', { turn: { id: turnId } });
+      if (params.objective.includes('slow')) return turnKinds.slow();
+      say(['Working on the goal.']);
+      finish();
+    }
+  } else if (method === 'thread/goal/clear') {
+    send({ id, result: { cleared: true } });
+    notify('thread/goal/cleared', {});
+  } else if (method === 'review/start') {
+    turns += 1;
+    turnId = `turn-${turns}`;
+    send({ id, result: { turn: { id: turnId }, reviewThreadId: threadId } });
+    notify('turn/started', { turn: { id: turnId } });
+    started({ type: 'enteredReviewMode', id: newId('review'), review: 'current changes' });
+    completed({ type: 'exitedReviewMode', id: newId('verdict'), review: `Looks fine: ${JSON.stringify(params.target)}` });
+    finish();
+  } else if (method === 'mcpServerStatus/list') {
+    const server = (name, more) => ({
+      name, authStatus: 'unsupported', tools: {}, resources: [], resourceTemplates: [],
+      httpOrigin: 'https://secret.invalid', serverInfo: { name: 'SECRET' }, toolsError: 'SECRET', ...more,
+    });
+    send({ id, result: params.cursor
+      ? { data: [server('web', { authStatus: 'notLoggedIn' })], nextCursor: null }
+      : { data: [server('files', { runtimeStatus: 'connected', tools: { read: {}, write: {} } })], nextCursor: 'more' } });
   }
 }
 

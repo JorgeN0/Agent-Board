@@ -279,7 +279,7 @@ test('a move names both files, and one outside the folder is noted', async (t) =
 test("a helper's updated patch is known when it asks", async (t) => {
   const chat = start(t);
   chat.session.send('helperpatch');
-  assert.equal((await chat.next('ask')).title, 'Add helped.txt');
+  assert.equal((await chat.next('ask')).title, 'Helper 1: Add helped.txt');
   assert.deepEqual(chat.of('tool'), []);
 });
 
@@ -320,6 +320,7 @@ test('tells what Codex offers and what is in use', async (t) => {
     models: [{ id: 'fake-astra', label: 'Fake Astra', detail: 'The usual one', efforts: ['low', 'high'], defaultEffort: 'low', images: true }],
     commands: [{ name: '$tidy', detail: 'Tidy up', hint: '' }],
     modes: chat.of('about')[0].modes,
+    can: ['goal', 'review', 'tools'],
   });
   assert.deepEqual(chat.of('about')[0].modes.map((m) => m.id), ['ask', 'plan', 'auto']);
   assert.deepEqual(chat.of('options'), [{ type: 'options', model: 'some-model', effort: 'low', mode: 'ask' }]);
@@ -747,3 +748,269 @@ for (const [name, env, error] of [
     t.mock.timers.reset();
   });
 }
+
+// Helpers
+
+const HELPER = 'helper-1';
+const lastHelpers = (chat) => chat.of('helpers').at(-1)?.helpers;
+/** Waits until the list of helpers looks like this. */
+async function helpersWhen(chat, fits) {
+  for (let count = 1; ; count += 1) {
+    const { helpers } = await chat.next('helpers', count);
+    if (fits(helpers)) return helpers;
+  }
+}
+
+for (const [word, choice, decision] of [['', 'allow', 'accept'], ['', 'deny', 'decline'], [' file', 'allow', 'accept'], [' file', 'deny', 'decline']]) {
+  test(`helper${word || ' command'}: asks under its name, ${choice} reaches it, and its words stay its own`, async (t) => {
+    const chat = start(t);
+    chat.session.send(`delegate${word}`);
+    const ask = await chat.next('ask');
+    assert.equal(ask.title, word ? 'Helper "Robie": Add h.txt' : 'Helper "Robie": Run npm test');
+    chat.session.answer(ask.id, choice);
+    assert.deepEqual(await idle(chat), [`{"decision":"${decision}"}`]);
+    assert.doesNotMatch(JSON.stringify(chat.events.filter((one) => one.type !== 'helpers')), /helper words|helper thoughts|helper step|helper-1/);
+    assert.deepEqual(chat.of('tool').map((one) => one.title), ['Start a helper']);
+    assert.deepEqual(chat.of('usage'), []);
+    const [helper] = await helpersWhen(chat, ([one]) => one?.status === 'done');
+    assert.equal(helper.name, 'Robie');
+    assert.equal(helper.tokens, 700);
+    assert.equal(helper.detail, 'Run npm test');
+    assert.equal(helper.background, undefined);
+  });
+}
+
+for (const [word, title] of [['access', 'Helper "Robie": Allow more access'], ['wonders', 'Helper "Robie" has a question']]) {
+  test(`a helper that wants ${word} is named`, async (t) => {
+    const chat = start(t);
+    chat.session.send(`delegate ${word}`);
+    const ask = await chat.next('ask');
+    assert.equal(ask.title, title);
+    chat.session.answer(ask.id, 'deny');
+    await idle(chat);
+  });
+}
+
+test('a helper that goes on after the answer is in the background, before the turn is over', async (t) => {
+  const chat = start(t);
+  chat.session.send('linger');
+  await chat.next('turn');
+  const at = (type, more = () => true) => chat.events.findIndex((one) => one.type === type && more(one));
+  const behind = at('helpers', (one) => one.helpers[0]?.background);
+  assert.ok(behind >= 0 && behind < at('turn'));
+  assert.ok(behind < at('busy', (one) => !one.busy) || at('busy', (one) => !one.busy) < 0);
+  assert.equal(lastHelpers(chat)[0].status, 'running');
+});
+
+test('a helper can ask after the turn, and the answer reaches it', async (t) => {
+  const chat = start(t);
+  chat.session.send('linger asks');
+  const ask = await chat.next('ask');
+  await chat.next('turn');
+  assert.equal(ask.title, 'Helper "Robie": Run ls');
+  assert.deepEqual(chat.of('asked'), []);
+  chat.session.answer(ask.id, 'allow');
+  const [helper] = await helpersWhen(chat, ([one]) => one?.status === 'done');
+  assert.equal(helper.detail, 'Run echo {"decision":"accept"}');
+  assert.equal(helper.background, undefined);
+});
+
+test('a file change of a helper is still known after the turn', async (t) => {
+  const chat = start(t);
+  chat.session.send('linger edits');
+  const ask = await chat.next('ask');
+  await chat.next('turn');
+  assert.equal(ask.title, 'Helper "Robie": Add late.txt');
+  chat.session.answer(ask.id, 'deny');
+  await helpersWhen(chat, ([one]) => one?.status === 'done');
+  assert.deepEqual(chat.of('notice'), []);
+});
+
+test('a reason for refusing a helper says which one it was about', async (t) => {
+  const chat = start(t);
+  chat.session.send('delegate');
+  const ask = await chat.next('ask');
+  chat.session.answer(ask.id, 'deny', { text: 'not now' });
+  await chat.next('turn');
+  const sent = [...chat.received('turn/steer'), ...chat.received('turn/start').slice(1)];
+  assert.equal(sent[0].input[0].text, 'About what Helper "Robie" asked: not now');
+});
+
+test('a finished helper leaves the list with the next turn', async (t) => {
+  const chat = start(t);
+  chat.session.send('linger brief');
+  await helpersWhen(chat, ([one]) => one?.status === 'done');
+  chat.session.send('hello');
+  assert.deepEqual(await helpersWhen(chat, (all) => !all.length), []);
+});
+
+test('Stop interrupts a helper after the turn, and the program goes on', async (t) => {
+  const chat = start(t);
+  chat.session.send('linger asks');
+  const ask = await chat.next('ask');
+  await chat.next('turn');
+  chat.session.stop();
+  await helpersWhen(chat, ([one]) => one?.status === 'stopped');
+  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: ask.id, choice: 'deny' }]);
+  assert.deepEqual(chat.received('turn/interrupt'), [{ threadId: HELPER, turnId: 'helper-turn' }]);
+  chat.session.send('hello');
+  await chat.next('turn', 2);
+  assert.deepEqual(chat.of('end'), []);
+});
+
+test('a helper that does not stop ends the program', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chat = start(t);
+  chat.session.send('linger stubborn');
+  await chat.next('turn');
+  chat.session.stop();
+  assert.deepEqual(chat.of('end'), []);
+  t.mock.timers.tick(5000);
+  await chat.next('end');
+  assert.match(chat.of('notice').at(-1).text, /did not stop, so Codex was ended/);
+  assert.deepEqual(lastHelpers(chat), []);
+});
+
+test('a program that dies takes its helpers off the list', async (t) => {
+  const chat = start(t);
+  chat.session.send('delegate crash');
+  assert.match((await chat.next('end')).error, /codex fell over/);
+  assert.deepEqual(lastHelpers(chat), []);
+});
+
+test('helpers known only from what Codex says about them', async (t) => {
+  const chat = start(t);
+  chat.session.send('hearsay');
+  await chat.next('turn');
+  const [helper] = await helpersWhen(chat, ([one]) => one?.status === 'failed');
+  assert.equal(helper.name, 'scout');
+  assert.deepEqual(chat.of('tool'), []);
+});
+
+// Fast, goals, reviews, tools, pictures
+
+test('the fast speed is used only when chosen and the model has it', async (t) => {
+  const chat = start(t, { model: 'fake-astra', env: { CODEX_FAKE_FAST: '1' }, options: { fast: true } });
+  chat.session.send('hello');
+  await chat.next('turn');
+  assert.deepEqual(chat.of('about')[0].models[0].fast, { label: 'Fast', detail: '1.5x speed. Uses more of your plan.' });
+  chat.session.setOptions({});
+  chat.session.send('hello');
+  await chat.next('turn', 2);
+  assert.deepEqual(chat.received('turn/start').map((one) => one.serviceTierForTurn), ['priority', undefined]);
+});
+
+for (const [name, env] of [['the model has none', {}], ['the models are not listed', { CODEX_FAKE_NO_MODELS: '1' }]]) {
+  test(`nothing is sent about speed when ${name}`, async (t) => {
+    const chat = start(t, { model: 'fake-astra', env, options: { fast: true } });
+    chat.session.send('hello');
+    await chat.next('turn');
+    assert.equal('serviceTierForTurn' in chat.received('turn/start')[0], false);
+  });
+}
+
+async function goalWhen(chat, fits) {
+  for (let count = 1; ; count += 1) {
+    const { goal } = await chat.next('goal', count);
+    if (fits(goal)) return goal;
+  }
+}
+
+test('a goal Codex does not begin on is sent as a message', async (t) => {
+  const chat = start(t);
+  chat.session.setGoal('  all tests pass  ');
+  assert.equal(chat.of('busy')[0].busy, true);
+  await chat.next('turn');
+  assert.deepEqual(chat.received('thread/goal/set'), [{ threadId: 'thread-1', objective: 'all tests pass', status: 'active', origin: 'user' }]);
+  assert.deepEqual(chat.received('turn/start').map((one) => one.input[0].text), ['all tests pass']);
+  assert.deepEqual(chat.of('goal')[0].goal, { text: 'all tests pass', status: 'active', seconds: 3, tokens: 40 });
+  chat.session.clearGoal();
+  assert.equal(await goalWhen(chat, (goal) => !goal), null);
+});
+
+test('a goal Codex begins on by itself is not sent again, and Stop pauses it', async (t) => {
+  const chat = start(t);
+  await chat.next('session');
+  chat.session.setGoal('eager and slow');
+  await chat.next('text', 2);
+  chat.session.stop();
+  assert.equal((await chat.next('turn')).status, 'stopped');
+  await goalWhen(chat, (goal) => goal?.status === 'paused');
+  assert.deepEqual(chat.received('turn/start'), []);
+  assert.equal(chat.of('busy').at(-1).busy, false);
+});
+
+test('Stop before Codex has begun on a goal sends nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chat = start(t);
+  await chat.next('session');
+  chat.session.setGoal('later');
+  await chat.next('goal');
+  chat.session.stop();
+  t.mock.timers.tick(2000);
+  assert.equal(chat.of('busy').at(-1).busy, false);
+  await goalWhen(chat, (goal) => goal?.status === 'paused');
+  assert.deepEqual(chat.received('turn/start'), []);
+});
+
+test('a goal that is refused is said, and a review has none', async (t) => {
+  const chat = start(t);
+  chat.session.setGoal('refused');
+  assert.match((await chat.next('notice')).text, /could not set the goal: goals are off/);
+  assert.equal(chat.of('busy').at(-1).busy, false);
+  const review = start(t, { isReview: true });
+  review.session.setGoal('x');
+  assert.match(review.of('notice')[0].text, /A review cannot have a goal/);
+});
+
+for (const [target, sent] of [['uncommitted', { type: 'uncommittedChanges' }], [{ branch: 'main' }, { type: 'baseBranch', branch: 'main' }]]) {
+  test(`Codex's own review of ${sent.type} is an answer`, async (t) => {
+    const chat = start(t);
+    chat.session.review(target);
+    assert.deepEqual(await idle(chat), [`Looks fine: ${JSON.stringify(sent)}`]);
+    assert.deepEqual(chat.received('review/start'), [{ threadId: 'thread-1', target: sent }]);
+    assert.equal(chat.of('turn')[0].status, 'done');
+  });
+}
+
+test('lists the connected tools with nothing from their settings', async (t) => {
+  const chat = start(t);
+  const found = await chat.session.tools();
+  assert.deepEqual(found, [{ name: 'files', status: 'ready', tools: 2 }, { name: 'web', status: 'signIn', tools: 0 }]);
+  assert.doesNotMatch(JSON.stringify(chat.events), /SECRET|secret/);
+});
+
+test('shows a picture by its path, never its data', async (t) => {
+  const chat = start(t);
+  chat.session.send('picture');
+  await chat.next('turn');
+  assert.deepEqual(chat.of('tool').map((one) => [one.title, one.detail]), [['Make an image', 'cat.png'], ['Look at an image', '/elsewhere/dog.png']]);
+  assert.doesNotMatch(JSON.stringify(chat.events), /BASE64DATA/);
+});
+
+test('a model on this computer gets none of this', async (t) => {
+  const chat = startLocal(t, { options: { fast: true } });
+  chat.session.setGoal('x');
+  chat.session.review('uncommitted');
+  await assert.rejects(chat.session.tools(), /no connected tools/);
+  chat.session.send('hello');
+  await idle(chat);
+  assert.deepEqual((await chat.next('about')).can, []);
+  assert.equal('serviceTierForTurn' in chat.received('turn/start')[0], false);
+  assert.deepEqual([...chat.received('thread/goal/set'), ...chat.received('review/start')], []);
+});
+
+test('a review and a goal wait until Codex has taken on the chosen mode', async (t) => {
+  const chat = start(t, { options: { mode: 'plan' } });
+  chat.session.review('uncommitted');
+  chat.session.setGoal('x');
+  await chat.next('notice', 2);
+  assert.match(chat.of('notice')[0].text, /Send a message first/);
+  assert.equal(chat.of('busy').at(-1).busy, false);
+  assert.deepEqual([...chat.received('review/start'), ...chat.received('thread/goal/set')], []);
+  chat.session.send('hello');
+  await chat.next('turn');
+  chat.session.review('uncommitted');
+  await chat.next('turn', 2);
+  assert.equal(chat.received('review/start').length, 1);
+});
