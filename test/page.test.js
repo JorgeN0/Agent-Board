@@ -585,9 +585,10 @@ test('a question card sends nothing until every question has an answer', () => {
 
 test('the header menu, both limits, and find', () => {
   const windows = [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 1000 }, { label: '7 days', usedPercent: 24 }];
-  const page = open({ limits: { claude: { windows }, astra: null }, events: [{ type: 'user', id: '1', text: 'one two one' }] });
-  assert.equal(page.$$('#limits .limit').length, 2);
-  assert.match(page.$('.limit').title, /^Claude: 5 hours 61%, 7 days 24%, resets /);
+  const page = open({ limits: { claude: { windows, at: Date.now() }, astra: null }, events: [{ type: 'user', id: '1', text: 'one two one' }] });
+  assert.deepEqual(page.$$('#limits .limit').map((n) => n.textContent), ['Claude5h61%7d24%', 'Astra–']);
+  assert.deepEqual(page.$$('#limits .fill').map((n) => n.style.width), ['61%', '24%']);
+  assert.match(page.$('.limit').title, /^Claude: 5 hours 61% used, resets [^·]+ · 7 days 24% used · read at /);
   page.$('#more').click();
   page.$$('.menuitem').find((n) => n.textContent === 'Past conversations').click();
   assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'history' });
@@ -612,9 +613,9 @@ test('news of an agent changes only that agent, also on the start page', () => {
   const page = open();
   const limits = (agent, usedPercent) => ({ type: 'limits', agent, windows: [{ label: '5 hours', usedPercent }] });
   const titles = () => page.$$('#limits .limit').map((n) => n.title);
-  assert.equal(titles()[0], 'Claude: use not known yet. It is filled in once Claude has worked');
+  assert.equal(titles()[0], 'Claude: use not known at the moment');
   page.event(limits('astra', 40));
-  assert.equal(titles()[1], 'Astra: 5 hours 40%');
+  assert.equal(titles()[1], 'Astra: 5 hours 40% used');
   page.event({ type: 'about', agent: 'astra', models: [{ id: 'm', label: 'Other' }], modes: [{ id: 'plan' }], commands: [] });
   assert.equal(page.$('#model').textContent, 'Claude');
   assert.equal(page.$('#mode').textContent, 'Ask');

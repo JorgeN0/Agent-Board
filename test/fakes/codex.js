@@ -129,8 +129,9 @@ const turnKinds = {
     request('item/commandExecution/requestApproval', { itemId: newId('command'), command: 'ls' }, () => {});
     finish();
   },
-  spend() {
-    const rateLimits = { primary: { usedPercent: 100 }, credits: { hasCredits: true, unlimited: false } };
+  spend(text) {
+    const limitId = text.includes('elsewhere') ? 'other' : null;
+    const rateLimits = { limitId, primary: { usedPercent: 100, windowDurationMins: null }, credits: { hasCredits: true, unlimited: false } };
     notify('account/rateLimits/updated', { rateLimits });
     notify('account/rateLimits/updated', { rateLimits });
     finish();
@@ -277,7 +278,7 @@ function handle({ id, method, params, result, error }) {
     notify('turn/started', { turn: { id: turnId } });
     const step = script('astra');
     const kind = Object.keys(turnKinds).find((word) => text.includes(word)) || 'answer';
-    if (!step) turnKinds[kind]();
+    if (!step) turnKinds[kind](text);
     else if (step.ask) turnKinds.run();
     else if (step.slow) turnKinds.slow();
     else {

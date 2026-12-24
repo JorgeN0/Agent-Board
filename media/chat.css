@@ -278,9 +278,14 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .foot { flex: none; display: flex; justify-content: space-between; gap: 2px 12px; padding: 4px 4px 0; font-size: var(--text-s); color: var(--muted); }
 #hint { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .meters { margin-left: auto; min-width: 0; }
-.meters, .limits { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: none; align-items: center; gap: 4px 10px; white-space: nowrap; }
-.limit { display: inline-flex; align-items: center; gap: 4px; }
-.bar { display: inline-block; width: 36px; height: 5px; overflow: hidden; border-radius: var(--radius-s); border: 1px solid var(--vscode-contrastBorder, transparent); background: var(--line); }
+/* The hint gives way first. What does not fit beside it goes on a second line, never outside the panel. */
+#hint { flex: 1 1 0; min-width: 0; }
+.meters .limits { display: contents; }
+.meters, .limits { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; align-items: center; gap: 4px 10px; white-space: nowrap; }
+.limit { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; align-items: center; gap: 2px 8px; }
+.period { display: inline-flex; align-items: center; gap: 4px; }
+.percent { font-variant-numeric: tabular-nums; }
+.bar { display: inline-block; width: 28px; height: 5px; overflow: hidden; border-radius: var(--radius-s); border: 1px solid var(--vscode-contrastBorder, transparent); background: var(--line); }
 .fill { display: block; height: 100%; background: var(--vscode-charts-blue, var(--vscode-focusBorder)); }
 .bar.full .fill { background: var(--vscode-charts-red, var(--vscode-errorForeground)); }
 

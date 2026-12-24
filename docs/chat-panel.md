@@ -174,7 +174,10 @@ Page to host:
 - **A mode never carries over to another chat.** New and copied conversations start in `ask`, unless the user picked a mode on the start page. Only model and effort are remembered as defaults.
 - **A terminal and a chat never share a conversation.** Moving to a terminal ends the program first.
 - A task's first message is wrapped in the task prompt (`Task:`), but not a `/` or `$` command and not in a review.
-- The limits are asked for after the plan check and after each turn, at most once in 5 minutes per agent and window.
+- The limits are asked for after the plan check and after each turn, at most once a minute per agent and window. What a turn used within that minute is read when it is over.
+- The plans are also used outside Agent Board, so the limits are read again (`freshenLimits` in `lib/chat.js`) when a page opens, when a period was reset, and every 5 minutes (15 while no page shows). A running program is asked, or else one is started without a message, but only while the window has the focus.
+- Limits read more than 20 minutes ago, or for a period that was reset since, are not shown.
+- Codex's `account/rateLimits/updated` names only what changed, and may be about another limit than the plan's own (`limitId`). It is merged field by field.
 - `openInTab` moves only that chat. Side by side opens new columns when the open ones hold other things.
 - Pages, tabs, popups and the export use the task's title; `redrawTitles()` follows a rename.
 - History: `newChat` keeps the old conversation. A saved one is tied to the folder's creation time, so a new task of the same name does not get it.

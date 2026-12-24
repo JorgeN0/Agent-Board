@@ -5,6 +5,7 @@
 (() => {
   const ui = window.AgentBoardUI;
   const { h, button, iconButton, post, visible } = ui;
+  const { shortPeriod } = window.AgentBoardTranscript;
 
   const OWN = [
     ['new', 'Start a new conversation'],
@@ -183,29 +184,31 @@
     return time - Date.now() < 86_400_000 ? clock : `${date.toLocaleDateString([], { weekday: 'short' })} ${clock}`;
   }
 
-  /** One small bar for each subscription, with the numbers in the tooltip. */
+  /** For each subscription a small bar with its number for every period that has a limit. */
   function drawLimits(node, agents, limits) {
     node.replaceChildren(...agents.map(({ id, label }) => {
+      const { note, at } = limits[id] || {};
       const windows = (limits[id]?.windows || []).filter((w) => Number.isFinite(w.usedPercent));
-      const note = limits[id]?.note;
-      const parts = windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%`);
-      if (windows[0]?.resetsAt) parts.push(`resets ${when(windows[0].resetsAt)}`);
-      if (!windows.length) parts.push(`use not known yet. It is filled in once ${label} has worked`);
+      const parts = windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ''}`);
+      if (!windows.length) parts.push('use not known at the moment');
+      else if (at) parts.push(`read at ${when(at)}`);
       if (note) parts.push(note);
       const meter = h('span', 'limit');
       meter.tabIndex = 0;
-      meter.title = `${label}: ${parts.join(', ')}`;
+      meter.title = `${label}: ${parts.join(' · ')}`;
       meter.setAttribute('role', 'img');
       meter.setAttribute('aria-label', meter.title);
       meter.append(h('span', '', label));
-      if (windows.length) {
-        const most = Math.min(100, Math.max(0, ...windows.map((w) => w.usedPercent)));
-        const bar = h('span', `bar${most >= 90 ? ' full' : ''}`);
+      if (!windows.length) meter.append(h('span', '', '–'));
+      for (const { label: period, usedPercent } of windows) {
+        const bar = h('span', `bar${usedPercent >= 90 ? ' full' : ''}`);
         const fill = h('span', 'fill');
-        fill.style.width = `${most}%`;
+        fill.style.width = `${Math.min(100, Math.max(0, usedPercent))}%`;
         bar.append(fill);
-        meter.append(bar);
-      } else meter.append(h('span', '', '–'));
+        const part = h('span', 'period');
+        part.append(h('span', '', shortPeriod(period)), bar, h('span', 'percent', `${Math.round(usedPercent)}%`));
+        meter.append(part);
+      }
       return meter;
     }));
   }
