@@ -32,6 +32,9 @@ async function withTasks(t, names, options = {}) {
   return { ...repo, board, chats: board.chats, rowFor, itemFor, folderOf };
 }
 
+/** The changes the board last asked the panel to show. */
+const shownChanges = (board) => board.chats.calls.findLast(([name]) => name === 'showChanges')[1];
+
 /** Commits a new file in a task, so that there is something to merge. */
 function work(folder, name = 'new.txt') {
   write(folder, name, 'new\n');
@@ -172,6 +175,13 @@ test('Review Changes opens one diff per file, with the right sides', async (t) =
   fs.rmSync(path.join(row.task.folder, 'gone.txt'));
   write(row.task.folder, 'added.txt', 'hi\n');
   await board.run('reviewChanges', row);
+  const view = shownChanges(board);
+  assert.equal(view.title, 'Changes: x');
+  assert.deepEqual(view.files.map((f) => `${f.status} ${f.path}`), ['M edit #1?.txt', 'D gone.txt', 'A added.txt']);
+  assert.equal(String(await view.before(view.files[1])), 'was here\n');
+  assert.equal(String(await view.after(view.files[2])), 'hi\n');
+  assert.deepEqual(board.diffs, [], 'no diff editor unless it is asked for');
+  await view.openInEditor();
   const [title, resources] = board.diffs[0];
   assert.equal(title, 'Changes: x');
   const sides = resources.map(([uri, original, modified]) => [path.basename(uri.path), Boolean(original), Boolean(modified)]);
@@ -190,6 +200,8 @@ test('Review Changes opens at most 300 files, your own edits first, and says so'
   write(row.task.folder, 'z-edited.txt', 'new\n');
   for (let i = 0; i < 400; i += 1) write(row.task.folder, `generated/${i}.txt`, 'x');
   await board.run('reviewChanges', row);
+  assert.equal(shownChanges(board).files.length, 401);
+  await shownChanges(board).openInEditor();
   const [, resources] = board.diffs[0];
   assert.equal(resources.length, 300);
   assert.equal(path.basename(resources[0][0].path), 'z-edited.txt');
@@ -466,7 +478,9 @@ test('Finish Task merges after a yes, then removes only after a second yes that 
   assert.notEqual(head(), before);
   assert.ok(fs.existsSync(folder), 'merged, but kept');
   const question = board.asked.at(-1);
-  assert.deepEqual(question.buttons, ['Keep Them', 'Remove Folder and Branch'], 'the harmless one is first');
+  assert.deepEqual(question.buttons, ['Remove Folder and Branch']);
+  assert.deepEqual(question.danger, ['Remove Folder and Branch'], 'it is marked as the one that loses something');
+  assert.equal(question.cancel, 'Keep Them');
   assert.match(question.detail, /\.env/);
   assert.match(question.detail, /and 7 more/);
   assert.equal(question.detail.split('\n').filter((line) => /\.log$|^\.env$|^node_modules\/$/.test(line)).length, 15);
@@ -558,7 +572,7 @@ test('New Task with Both makes one task for each agent; a failing second keeps t
   t.after(() => { gitLib.createTask = real; });
   gitLib.createTask = (where, agent, name) => (agent === 'astra' ? Promise.reject(new Error('disk full')) : real(where, agent, name));
   await board.run('newTask', undefined, 'again', 'Both', 'go');
-  assert.match(board.errors[0], /only the Claude task was created\. The Astra task could not be: disk full/);
+  assert.match(board.errors[0], /^Only the Claude task was created\. The Astra task could not be: disk full/);
   assert.equal(board.terminals.length, 3);
   assert.match(run(main, 'branch', '--list', 'claude/again-claude'), /again-claude/);
 });
@@ -577,7 +591,13 @@ test('the start page makes a task from the first words, and both side by side', 
   ]);
   assert.deepEqual(started[0][3], { text: data.text, options: { mode: 'plan' }, images: [] });
   assert.deepEqual(started[2][3].options, data.options);
-  assert.deepEqual(board.chats.calls.find(([name]) => name === 'sideBySide')[1].length, 2);
+  // Both at once: the panel shows the first of the two, and no tab is opened.
+  const shown = () => board.chats.calls.filter(([name]) => name === 'showChat' || name === 'sideBySide');
+  assert.deepEqual(shown(), [['showChat', 'claude', 'claude/fix-the-login-page-it-claude']]);
+  assert.deepEqual(board.panels, []);
+  board.settings.openIn = 'tab';
+  await board.chats.handlers.onAction('newTask', undefined, { ...data, text: 'in tabs' });
+  assert.deepEqual(shown().at(-1), ['sideBySide', ['claude claude/in-tabs-claude', 'astra astra/in-tabs-astra']]);
 
   write(main, 'dirty.txt', 'x');
   board.answers = [undefined];
@@ -607,6 +627,11 @@ test('Compare Tasks shows the files that differ, and Open Folder opens a new win
   assert.match(board.infos.at(-1), /no files that differ/);
   write(folderOf('y'), 'new.txt', 'y\n');
   await board.run('compare', await rowFor('x'), 'y');
+  const view = shownChanges(board);
+  assert.deepEqual([view.title, view.files.map((f) => `${f.status} ${f.path}`)], ['Compare: x and y', ['A new.txt']]);
+  assert.equal(String(await view.after(view.files[0])), 'y\n');
+  assert.deepEqual(board.diffs, []);
+  await view.openInEditor();
   const [title, resources] = board.diffs.at(-1);
   assert.equal(title, 'Compare: x and y');
   assert.deepEqual(resources.map(([, a, b]) => [a?.path, b?.path]), [[undefined, path.join(folderOf('y'), 'new.txt')]]);
@@ -654,7 +679,9 @@ test('the status bar shows the fullest window of each plan, and Plan Usage lists
   assert.equal(board.status.visible, true);
   await board.run('usage', undefined, undefined);
   assert.deepEqual(board.chats.calls, [['refreshLimits']]);
-  assert.deepEqual(board.asked.at(-1).labels, ['Claude · 5 hours: 20%', 'Claude · 7 days: 61%', 'Astra: not known']);
+  const { message, detail, buttons } = board.asked.at(-1);
+  assert.deepEqual([message, buttons], ['Plan usage', []]);
+  assert.match(detail, /^Claude · 5 hours: 20%\nClaude · 7 days: 61%(, resets [^\n]+)?\nAstra: not known$/);
 });
 
 test('one message when a chat nobody looks at is done, none for a visible one', async (t) => {

@@ -91,7 +91,7 @@
         "command": "agentBoard.openAgent",
         "title": "Open Agent",
         "category": "Agent Board",
-        "icon": "$(terminal)"
+        "icon": "$(comment-discussion)"
       },
       {
         "command": "agentBoard.openInTab",
@@ -189,7 +189,7 @@
       },
       {
         "command": "agentBoard.sideBySide",
-        "title": "Show Agents Side by Side",
+        "title": "Show Agents Side by Side in the Editor",
         "category": "Agent Board",
         "icon": "$(split-horizontal)",
         "enablement": "workspaceFolderCount > 0"
@@ -224,7 +224,7 @@
         {
           "command": "agentBoard.sideBySide",
           "when": "view == agentBoard.tasks",
-          "group": "navigation@2"
+          "group": "2_editor@1"
         },
         {
           "command": "agentBoard.refresh",
@@ -276,7 +276,7 @@
         {
           "command": "agentBoard.openInTab",
           "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "1_task@2"
+          "group": "4_folder@0"
         },
         {
           "command": "agentBoard.reviewChanges",
@@ -429,7 +429,7 @@
             "terminal"
           ],
           "enumDescriptions": [
-            "In the Agent Board side bar.",
+            "In the Agent Board panel, with everything else.",
             "In an editor tab, so that two chats can be side by side.",
             "The agent's own program in a terminal tab."
           ],
@@ -465,7 +465,7 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "description": "Show a message when a chat you are not looking at finishes or fails."
+          "description": "Say so when a chat you are not looking at finishes or fails: in the panel, or with a VS Code message while the panel is hidden."
         }
       }
     },

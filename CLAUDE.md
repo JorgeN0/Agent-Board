@@ -27,12 +27,13 @@ These come from the owner's brief. Ask before changing anything that touches the
 - **Merge, remove and undo only as the owner allowed on 2026-12-22**: always after a confirmation, never with force. A merge or removal needs everything committed and no agent at work. A removal also needs the branch to be merged, and names the ignored files that go with it. An undo first saves a copy of the present files.
 - **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`) or loosens the sandbox.
 - **Text is never a command.** Programs get an argument list, never a shell string. Prompts start with a fixed word (`Task:`, `Review:`) so that a leading `-` is not read as an option.
+- **Everything happens in the panel** (the owner, 2026-12-23: "i want everything done in the extension window"). Ask and tell through `lib/dialogs.js`, show things in the page. No quick picks, input boxes, message popups, editor tabs or terminals, unless the owner picks one on purpose.
 - **Personal use only.** The package stays `private`, and its name and logo must not use "Claude Code" or "Anthropic".
 - Do not install the extension or test on the owner's real projects. Use a throwaway repo.
 
 ## Architecture
 
-`extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat*.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
+`extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat.js`, `chat-actions.js`, `chat-pages.js`), the questions and messages to the user (`lib/dialogs.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
 
 `lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments.
 
@@ -42,6 +43,7 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - **Nothing is sent before the plan check** in the session files has passed. An unknown request from a program is refused, never allowed.
 - **A question must show everything it allows.** Anything the user cannot see from the title and detail goes in `notes`.
 - **A mode belongs to one chat.** It never becomes the default for new ones, unlike model and effort.
+- **An answer only counts if it was offered.** `lib/dialogs.js` compares ids, never labels. What is dangerous never has the focus when a question appears.
 - **What an agent writes is untrusted**, and so is what a page sends. The page never uses `innerHTML` and has a strict content security policy.
 
 - **Git is the only storage of tasks.** They come from `git worktree list`. The agent and base branch are in the repo's local config, as `branch.<name>.agentBoardAgent` and `agentBoardBase`, so every window sees them and Git removes them with the branch.
@@ -51,7 +53,7 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - **A checkpoint** is a commit on no branch, kept by a ref under `refs/agent-board/`. Making or restoring one never touches the agent's index, HEAD or an ignored file.
 - **A task is identified by its folder, not its branch**, because an agent may switch branches while it works. Losing track of an agent could start a second agent in the same folder, which is the one thing this extension exists to prevent.
 - **Rows can be out of date.** Commands read the task from Git again (`reload`) before acting on it.
-- **Changes** are the work tree compared with `git merge-base <base> HEAD`, plus untracked files. The left side of each diff comes from a read-only file system (`agent-board-original:`) that serves raw bytes, so files that are not UTF-8 compare correctly.
+- **Changes** are the work tree compared with `git merge-base <base> HEAD`, plus untracked files. The panel shows them through `lib/changes-view.js` and `lib/line-diff.js`, one file at a time. **Open in the editor** uses a read-only file system (`agent-board-original:`) that serves raw bytes, so files that are not UTF-8 compare correctly.
 
 ## Traps
 
@@ -66,4 +68,4 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - After a full restart VS Code starts saved terminals again with their original arguments, so an agent can receive its prompt twice. The task prompt tells it to stop and ask.
 - In a submodule, Git reports its own data folder as the main worktree. `startingBranch` refuses this.
 - `vscode.changes` loads every file at once; thousands use gigabytes of memory. Hence `MAX_DIFFS`.
-- `test/stand-in.js` replaces `vscode` for each test. A new file that imports `vscode` must also be cleared from `require.cache` in its `start()`.
+- `test/stand-in.js` replaces `vscode` for each test. A new file that imports `vscode` must also be cleared from `require.cache` in its `start()`. It also answers the questions of `lib/dialogs.js` from `board.answers`, unless `realDialogs` is set.

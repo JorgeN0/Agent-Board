@@ -17,7 +17,7 @@ const STEPS = {
     'New Task starts Claude and Astra in their task folders',
     'the two tabs are side by side in the editor area',
     'a hostile description arrives unchanged and runs nothing',
-    'Review Changes opens the diff with the original text',
+    'Review Changes shows the changes in the panel, and opens the diff with the original text',
     'Hand Over opens a read-only review beside the first tab',
     'Open Agent does not start a second tab',
     'Review Changes stays quick with 20,000 new files',
@@ -25,6 +25,8 @@ const STEPS = {
   ],
   chats: [
     'New Task shows the chats of Claude and Astra in the side bar',
+    'the list in the panel shows the tasks',
+    'a task for both agents opens no editor tab',
     'Open in tab puts two chats side by side',
     'an answer in the chat reaches the agent',
     'Hand Over shows a review chat in the side bar',
@@ -59,24 +61,44 @@ async function run() {
     if (!answers.length) errors.push(`unexpected question: ${question}`);
     return answers.shift();
   };
-  const stubs = {
-    showInputBox: async (options) => answer(options.title),
-    showQuickPick: async (items, options) => {
-      const label = answer(options.title);
-      if (options.canPickMany) return (await items).filter((item) => label.includes(item.label));
-      return (await items).find((item) => item.label === label);
+  // What the side bar page is sent. Its view is only made once it is shown, so this is set up first.
+  const posted = [];
+  const register = vscode.window.registerWebviewViewProvider;
+  vscode.window.registerWebviewViewProvider = (id, provider, options) => register(id, {
+    resolveWebviewView(view, ...rest) {
+      const post = view.webview.postMessage.bind(view.webview);
+      view.webview.postMessage = (message) => {
+        posted.push(message);
+        return post(message);
+      };
+      return provider.resolveWebviewView(view, ...rest);
     },
-    showWarningMessage: async (message, options) => (options?.modal ? answer(message) : void notices.push(message)),
-    showErrorMessage: async (message) => { errors.push(message); },
+  }, options);
+  const lastPosted = (type) => posted.findLast((message) => message.type === type);
+
+  // The extension asks and tells through lib/dialogs.js, and loads this same module.
+  const dialogs = require('../../lib/dialogs');
+  Object.assign(dialogs, {
+    input: async ({ title }) => answer(title),
+    pick: async (items, { title, many }) => {
+      const label = answer(title);
+      return many ? items.filter((item) => label.includes(item.label)) : items.find((item) => item.label === label);
+    },
+    confirm: async (title) => answer(title),
+    tell: async (level, text) => { (level === 'error' ? errors : notices).push(text); },
+    news: async (text) => { notices.push(text); },
+  });
+  // And it shows changes through lib/chat.js, whose view can also open the diff editor.
+  const chatModule = require('../../lib/chat');
+  const showChanges = chatModule.showChanges;
+  let view;
+  chatModule.showChanges = (shown) => {
+    view = shown;
+    return showChanges(shown);
   };
-  const notStubbed = Object.entries(stubs).filter(([name, stub]) => {
-    try { vscode.window[name] = stub; } catch { /* reported by command() */ }
-    return vscode.window[name] !== stub;
-  }).map(([name]) => name);
 
   /** Runs an Agent Board command, answering its questions in order. */
   async function command(name, row, ...replies) {
-    assert.deepEqual(notStubbed, [], 'cannot replace these vscode.window functions');
     answers = replies;
     errors = [];
     notices = [];
@@ -124,6 +146,15 @@ async function run() {
     // Astra keeps the variable: that shows the dummy key did reach the terminals.
     assert.equal(got.key, agent === 'claude' ? null : 'must-not-arrive');
     return got;
+  }
+
+  /** Review Changes, up to the list in the panel. */
+  async function review(row, title) {
+    view = undefined;
+    posted.length = 0;
+    await command('reviewChanges', row);
+    await until(() => lastPosted('changes')?.title === title, `"${title}" in the panel`);
+    assert.equal(lastPosted('changes').id, view?.id);
   }
 
   // The extension loaded this same module, so these are its own chats.
@@ -191,7 +222,9 @@ async function run() {
         .filter((tab) => tab.label.includes('Changes: one')).length;
       const had = tabs();
       try {
-        await command('reviewChanges', row);
+        await review(row, 'Changes: one');
+        assert.equal(tabs(), had, 'no diff editor unless it is asked for');
+        await view.openInEditor();
       } finally {
         if (vscode.commands.executeCommand === spy) vscode.commands.executeCommand = real;
       }
@@ -223,8 +256,11 @@ async function run() {
       fs.mkdirSync(generated);
       for (let i = 0; i < 20_000; i += 1) fs.writeFileSync(path.join(generated, `${i}.txt`), 'x\n');
       const start = Date.now();
-      await command('reviewChanges', row);
+      await review(row, 'Changes: two');
       const seconds = (Date.now() - start) / 1000;
+      assert.match(lastPosted('changes').detail, /first 1000 of 20000 files/);
+      notices = [];
+      await view.openInEditor();
       assert.match(notices.join(), /first 300 of 20000 changed files/);
       assert.ok(seconds < 10, `took ${seconds} seconds`);
     },
@@ -247,12 +283,27 @@ async function run() {
 
   const chats = [
     async () => {
-      await vscode.extensions.getExtension('local.agent-board').activate();
+      const extension = vscode.extensions.getExtension('local.agent-board');
+      assert.equal(extension.isActive, false, 'the extension started before the page could be watched');
+      await extension.activate();
       const count = vscode.window.terminals.length;
       await answered(await newChat('three', 'claude', 'say hello'));
       await answered(await newChat('four', 'astra', 'say hello'));
       assert.equal(vscode.window.terminals.length, count);
       assert.deepEqual(chatTabs(), []);
+    },
+    async () => {
+      const names = () => lastPosted('tasks')?.groups.flatMap((group) => group.tasks.map((task) => task.name));
+      await until(() => ['three', 'four'].every((name) => names()?.includes(name)), 'both tasks in the list of the panel');
+    },
+    async () => {
+      const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).map((tab) => tab.label);
+      const had = tabs();
+      await command('newTask', { name: 'pair', agent: 'both', text: 'say hello' });
+      for (const [agent, name] of [['claude', 'pair-claude'], ['astra', 'pair-astra']]) {
+        await answered(findChat(agent, (await rowFor(name)).task.folder));
+      }
+      assert.deepEqual(tabs(), had);
     },
     async () => {
       await openIn('tab');

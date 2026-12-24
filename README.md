@@ -27,31 +27,33 @@ code --install-extension agent-board-0.3.0.vsix
 
 ## Use
 
-Open your project folder and click the Agent Board icon on the left. Your tasks are listed there. The chat opens on the right; you can drag it to another place, as with any VS Code panel.
+Open your project folder and click the Agent Board icon on the left. The panel opens on the right, and everything happens there: new tasks, your list of tasks, the chats, the changes, and every question Agent Board asks. Nothing opens in an editor tab or a terminal unless you choose that. You can drag the panel to another place, as with any VS Code panel. The icon on the left also shows a short list of your tasks.
 
 ### Start a task
 
-Press **+**, write what should be done, choose **Claude**, **Astra** or **Both**, and press **Start**. "Astra" is Codex.
+Write what should be done at the top of the panel (**+** or the arrow at the top of a chat brings you there), choose **Claude**, **Astra** or **Both**, and press **Start**. "Astra" is Codex.
 
-Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`. With **Both**, each agent gets its own copy of the same task. Compare the results with **Compare Tasks** and keep the one you like.
+Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`. With **Both**, each agent gets its own copy of the same task and both work at the same time. Switch between them with the tabs at the top of the chat. Compare the results with **Compare with...** and keep the one you like.
 
-### The task list
+### Your tasks
 
-Tasks are grouped: **Needs you**, **Working**, **Ready for review**, **Idle** and **Done**. A blue dot means that an agent finished while you were looking elsewhere. A number on the Agent Board icon says how many questions wait for you.
+The list is under the form for a new task. Tasks are grouped: **Needs you**, **Working**, **Ready for review**, **Idle** and **Done**. **New** means that an agent finished while you were looking elsewhere. A number on the Agent Board icon says how many questions wait for you.
 
-Right-click a task for everything you can do with it:
+Click a task to open its chat. Its **...** menu has everything else (as does a right-click in the short list on the left):
 
 | Action | What it does |
 |---|---|
-| **Open Agent** (or click the row), **Open in a Tab** | Shows the chat of that task. |
-| **Review Changes** | Opens everything the task changed as diffs: committed, uncommitted and new files. |
-| **Hand Over for Review** | Asks the other agent to review the work, read-only. |
-| **Compare Tasks** | Shows the differences between two tasks. |
-| **Finish Task** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
-| **Rename**, **Pin**, **Mark as Unread**, **Mark as Done** | Keep the list tidy. Renaming changes only the title you see. |
+| **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
+| **Hand over for review** | Asks the other agent to review the work, read-only. |
+| **Compare with...** | Shows the differences between two tasks. |
+| **Finish task...** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
+| **Rename...**, **Pin**, **Mark as unread**, **Mark as done** | Keep the list tidy. Renaming changes only the title you see. |
 | **Stop** | Stops the agent. |
+| **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
-The status bar shows how much of both plans is used. Click it for details.
+The status bar and the bottom of the panel show how much of both plans is used.
+
+While the panel is hidden, VS Code shows a short message when an agent finishes or needs an answer. You can switch off the first kind with `agentBoard.notifyWhenDone`.
 
 ### The chat
 
@@ -70,7 +72,7 @@ The status bar shows how much of both plans is used. Click it for details.
 
 - **Undo**: point at one of your messages and choose to change the files back to before it. A copy of the present files is saved first, so you can get them back. Commits stay. What Git ignores is not touched.
 - **Send to the other agent** puts an answer into the other agent's message box. You decide whether to send it.
-- The **...** menu has a new task, earlier conversations, continuing in a copy, export, and moving the conversation to a terminal.
+- The **...** menu has a new task, earlier conversations, continuing in a copy, and saving the chat as a file. Under **Elsewhere** it can show chats side by side in the editor, or move the conversation to a terminal.
 - Closing or reloading VS Code stops the agents. The conversations are still there afterwards; send a message to continue.
 - An agent that is idle and not shown for 10 minutes is ended to save memory. Your next message starts it again. Something it had left running, such as a development server, ends too.
 
@@ -78,7 +80,7 @@ Conversations and pictures are kept on your computer, in VS Code's own storage.
 
 ### Finish a task
 
-**Finish Task** merges only when everything is committed, both in the task and in the main folder. If something is missing it says what, and can ask the agent to commit for you. If both sides changed the same lines, nothing is touched. It never pushes.
+**Finish task...** merges only when everything is committed, both in the task and in the main folder. If something is missing it says what, and can ask the agent to commit for you. If both sides changed the same lines, nothing is touched. It never pushes.
 
 After that it offers to remove the task's folder and branch, and lists the files Git ignores, such as `.env`, because those are saved nowhere else. Git itself refuses to remove anything that is not merged.
 
@@ -93,7 +95,7 @@ After that it offers to remove the task's folder and branch, and lists the files
 - Terminal tabs are matched to tasks by name. If you rename one yourself, Agent Board loses track of it after a window reload.
 - During a rebase a task disappears from the list, because it is not on a branch. It comes back when the rebase is finished.
 - If several folders are open in one window, only the first is used.
-- **Review Changes** opens at most 300 files, your edits first, because thousands of diffs can freeze VS Code. If you hit this, a generated folder is probably missing from `.gitignore`.
+- **Changes** lists at most 1,000 files, edits to existing files first. If you hit this, a generated folder is probably missing from `.gitignore`. Its button **Open in the editor** shows the same in VS Code's own diff editor, at most 300 files.
 - Submodules are counted as changes but not shown as diffs. You cannot create tasks inside a submodule.
 
 ### If you use terminals: turn off terminal revival
@@ -112,10 +114,14 @@ These can only be set for your computer, not by a project, so a project cannot c
 
 | Setting | Default |
 |---|---|
-| `agentBoard.openIn`: where agents open, `sideBar`, `tab` or `terminal` | `sideBar` |
+| `agentBoard.openIn`: where agents open: `sideBar` (the panel), `tab` or `terminal` | `sideBar` |
 | `agentBoard.claudePath` | `claude` |
 | `agentBoard.codexPath` | `codex` |
 | `agentBoard.astraModel` | `gpt-6.3-astra` |
+| `agentBoard.groupTasks`: sort the tasks into groups | on |
+| `agentBoard.notifyWhenDone`: say so when an agent finishes | on |
+
+Keys: `Alt+Shift+N` new task, `Alt+Shift+Q` next question, `Alt+Shift+K` add the selected code to the chat.
 
 If Agent Board says it could not find a program, put its full path here (`command -v claude` prints it).
 
@@ -145,6 +151,7 @@ Plain JavaScript, with no dependencies and no build step.
 - `lib/git.js`, with `lib/checkpoints.js` (undo) and `lib/finish.js` (merge and remove), is all Git access. `lib/git-run.js` has the fixed list of allowed Git commands. Push is not on it, and nothing that forces.
 - `lib/agents.js`: prompts, and the exact arguments for each agent.
 - `lib/tabs.js`: starting, finding and placing terminal tabs.
+- `lib/dialogs.js`: every question and message to you, shown in the panel. `lib/changes-view.js`: the changes.
 - `lib/chat.js`, `lib/conversation.js`, `lib/claude-session.js`, `lib/codex-session.js` and `media/`: the chats. `docs/chat-panel.md` explains how they fit together.
 
 Tests:

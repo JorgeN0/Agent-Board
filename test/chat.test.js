@@ -119,6 +119,8 @@ function shown(page) {
   for (const { event } of page.posted.slice(init + 1)) if (event) transcript.apply(state, event);
   return state;
 }
+/** What was sent about the chat: the list of tasks arrives whenever it is ready. */
+const aboutChat = (page) => page.posted.filter((m) => m.type !== 'tasks');
 const said = (page) => shown(page).entries.filter((e) => e.type === 'user').map((e) => e.text);
 
 for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Astra']]) {
@@ -533,7 +535,7 @@ test('a chat view without a chat offers only a new task', async (t) => {
   await board.sideBar.tell({ type: 'action', name: 'handOver' });
   await board.sideBar.tell({ type: 'action', name: 'newTask' });
   assert.deepEqual([board.asked, board.errors], [[], []]);
-  assert.equal(board.sideBar.posted.at(-1).type, 'insert', 'the cursor goes into the box');
+  assert.equal(aboutChat(board.sideBar).at(-1).type, 'insert', 'the cursor goes into the box');
 });
 
 test('a missing program is reported before a chat opens', async (t) => {
@@ -606,6 +608,11 @@ test('a copy of the files is saved before each message, and Undo goes back to it
   fs.writeFileSync(path.join(folder, 'new.txt'), 'new\n');
 
   await page.tell({ type: 'changesSince', id: first.id });
+  const changes = page.posted.findLast((m) => m.type === 'changes');
+  assert.equal(changes.title, 'Since that message: fix');
+  assert.deepEqual(changes.files.map((f) => `${f.status} ${f.path}`).sort(), ['A new.txt', 'M a.txt']);
+  assert.deepEqual(board.diffs, []);
+  await page.tell({ type: 'openDiffs', id: changes.id });
   assert.equal(board.diffs.length, 1);
 
   board.answers = [undefined];
@@ -1311,7 +1318,7 @@ test('the start page takes the cursor and leaves running chats alone; a chat men
   await until(() => page.events('text').length, 'the first word');
   await page.tell({ type: 'action', name: 'newTask' });
   assert.equal(lastInit(page).task, undefined);
-  assert.deepEqual(page.posted.at(-1), { type: 'insert', key: '', text: '' });
+  assert.deepEqual(aboutChat(page).at(-1), { type: 'insert', key: '', text: '' });
   assert.equal(chatOf('claude', folder).status(), 'working');
   assert.equal(isAlive(pids()[0]), true);
   assert.deepEqual(board.asked, []);
@@ -1324,4 +1331,196 @@ test('nothing starts in a reserved folder', async (t) => {
   await page.tell({ type: 'send', text: 'now' });
   assert.match(board.errors.at(-1), /being changed/);
   release();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Everything in the panel: the real lib/dialogs.js, answered through the page in the side bar
+
+const ofType = (page, type) => page.posted.filter((m) => m.type === type);
+const tasksIn = (page) => (ofType(page, 'tasks').at(-1)?.groups || [])
+  .flatMap((group) => group.tasks.map((task) => ({ ...task, group: group.id })));
+const listed = (page, check, what) => until(() => check(tasksIn(page)), what);
+/** The next question the page gets after `seen` of them. */
+const question = (page, seen) => until(() => ofType(page, 'dialog')[seen], `question ${seen + 1}`);
+const reply = (page, to, value) => page.tell({ type: 'dialog', id: to.id, value });
+const agentRuns = (board) => board.executed.map(([id]) => id).filter((id) => id.startsWith('agentBoard.') && id !== 'agentBoard.chat.focus');
+
+/** A task with one finished turn and its chat in the side bar. */
+async function panel(t) {
+  const at = open(t, undefined, { realDialogs: true });
+  const page = await oneTurn(at.board, at.folder);
+  await listed(page, (tasks) => tasks.length, 'the list');
+  return { ...at, page };
+}
+
+function commit(folder, name = 'done.txt') {
+  write(folder, name, 'done\n');
+  run(folder, 'add', '-A');
+  run(folder, 'commit', '-q', '-m', name);
+}
+
+test('Finish Task is asked and answered in the panel, merges, then removes', async (t) => {
+  const { board, main, folder, page } = await panel(t);
+  commit(folder);
+  const before = run(main, 'rev-parse', 'main');
+  const finishing = page.tell({ type: 'board', name: 'finish', id: folder });
+  const merge = await question(page, 0);
+  assert.equal(merge.title, 'Merge "fix" into "main"?');
+  // Neither a guessed id nor the label of the button is an answer.
+  for (const message of [{ id: 'guess', value: '0' }, { id: merge.id, value: 'Merge' }, { id: merge.id, value: '1' }]) {
+    await page.tell({ type: 'dialog', ...message });
+  }
+  await sleep(100);
+  assert.equal(run(main, 'rev-parse', 'main'), before);
+  assert.equal(ofType(page, 'dialog').length, 1);
+
+  await reply(page, merge, merge.buttons[0].id);
+  const remove = await question(page, 1);
+  assert.notEqual(run(main, 'rev-parse', 'main'), before);
+  assert.deepEqual([remove.buttons.map((b) => [b.label, b.danger]), remove.cancel], [[['Remove Folder and Branch', true]], 'Keep Them']);
+  assert.ok(ofType(page, 'toast').some((m) => m.text === '"fix" is now part of "main".'));
+  await reply(page, remove, remove.buttons[0].id);
+  await finishing;
+  assert.equal(fs.existsSync(folder), false);
+  assert.equal(run(main, 'branch', '--list', 'claude/fix'), '');
+  await listed(page, (tasks) => !tasks.length, 'an empty list');
+  assert.deepEqual([board.popups, board.asked, board.errors], [[], [], []]);
+});
+
+test('the list in the panel runs only what it offers, on tasks that are in it', async (t) => {
+  const { board, folder, page } = await panel(t);
+  const before = agentRuns(board).length;
+  for (const name of ['newTask', 'addToChat', 'constructor', 'openInTab', 'toggleGroups', '__proto__']) {
+    await page.tell({ type: 'board', name, id: folder });
+    await page.tell({ type: 'board', name });
+  }
+  await page.tell({ type: 'board', name: 'refresh', id: folder });
+  await page.tell({ type: 'board', name: 'finish', id: '/nowhere' });
+  await page.tell({ type: 'board', name: 'openFolder', id: path.join(folder, '..', 'project') });
+  assert.equal(agentRuns(board).length, before);
+  assert.equal(board.executed.some(([id]) => id === 'vscode.openFolder'), false);
+  assert.deepEqual(ofType(page, 'dialog'), []);
+  assert.deepEqual(ofType(page, 'toast').map((m) => m.text), Array(2).fill('That task is not in the list any more.'));
+});
+
+test('a tab page cannot answer, press, run or read for the panel', async (t) => {
+  const { board, folder, page } = await panel(t);
+  write(folder, 'x.txt', 'x\n');
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await page.tell({ type: 'board', name: 'reviewChanges', id: folder });
+  const { id } = await until(() => ofType(page, 'changes')[0], 'the changes');
+  let presses = 0;
+  require('../lib/dialogs').tell('info', 'hello', { label: 'Go', run: () => { presses += 1; } });
+  const toast = ofType(page, 'toast').at(-1);
+  const renaming = page.tell({ type: 'board', name: 'rename', id: folder });
+  const name = await question(page, 0);
+  const runs = agentRuns(board).length;
+
+  await reply(tab, name, 'from the tab');
+  await tab.tell({ type: 'toast', id: toast.id });
+  await tab.tell({ type: 'board', name: 'pin', id: folder });
+  await tab.tell({ type: 'fileDiff', id, path: 'x.txt' });
+  await tab.tell({ type: 'openDiffs', id });
+  await sleep(100);
+  assert.deepEqual([presses, agentRuns(board).length, board.diffs.length], [0, runs, 0]);
+  assert.deepEqual([...ofType(tab, 'fileDiff'), ...ofType(page, 'fileDiff'), ...ofType(tab, 'dialog')], []);
+  assert.equal(tasksIn(page)[0].name, 'fix');
+
+  await page.tell({ type: 'toast', id: toast.id });
+  assert.equal(presses, 1);
+  await reply(page, name, 'from the panel');
+  await renaming;
+  await listed(page, (tasks) => tasks[0].name === 'from the panel', 'the new title');
+  assert.deepEqual(board.popups, []);
+});
+
+test('the list marks the current task and follows titles, pins and states', async (t) => {
+  const { board, root, folder, page } = await panel(t);
+  const current = () => tasksIn(page).filter((task) => task.current).map((task) => task.name);
+  assert.deepEqual(current(), ['fix']);
+  await newTask(board, 'Claude', 'Say hello', 'two');
+  await listed(page, () => current().join() === 'two', 'the other task marked');
+  await page.tell({ type: 'board', name: 'openAgent', id: folder });
+  await listed(page, () => current().join() === 'fix', 'the first task marked again');
+
+  await page.tell({ type: 'board', name: 'pin', id: path.join(root, 'project-two') });
+  await listed(page, (tasks) => tasks.find((task) => task.name === 'two')?.pinned, 'the pin');
+  const renaming = page.tell({ type: 'board', name: 'rename', id: folder });
+  await reply(page, await question(page, 0), 'Nice name');
+  await renaming;
+  await listed(page, (tasks) => tasks.some((task) => task.name === 'Nice name'), 'the title');
+  await page.tell({ type: 'send', text: 'slow please' });
+  await listed(page, (tasks) => tasks.find((task) => task.id === folder)?.state === 'working', 'the state');
+  await page.tell({ type: 'stop' });
+  await listed(page, (tasks) => tasks.find((task) => task.id === folder)?.state !== 'working', 'the state after Stop');
+  assert.deepEqual(board.popups, []);
+});
+
+test('the changes come back with the page, not after another chat, and only their files are read', async (t) => {
+  const { board, folder, page } = await panel(t);
+  write(folder, 'x.txt', 'x\n');
+  await page.tell({ type: 'board', name: 'reviewChanges', id: folder });
+  const view = await until(() => ofType(page, 'changes')[0], 'the changes');
+  const diffs = () => ofType(page, 'fileDiff');
+  await page.tell({ type: 'fileDiff', id: 'guess', path: 'x.txt' });
+  await page.tell({ type: 'fileDiff', id: view.id, path: 'a.txt' });
+  assert.deepEqual(diffs(), []);
+  await page.tell({ type: 'fileDiff', id: view.id, path: 'x.txt' });
+  assert.match(diffs()[0].diff, /^\+x$/m);
+
+  await page.tell({ type: 'ready' });
+  assert.deepEqual(ofType(page, 'changes').at(-1), view);
+  assert.equal(ofType(page, 'changes').length, 2);
+
+  await newTask(board, 'Claude', 'Say hello', 'two');
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'fileDiff', id: view.id, path: 'x.txt' });
+  assert.deepEqual([ofType(page, 'changes').length, diffs().length], [2, 1]);
+
+  await page.tell({ type: 'board', name: 'reviewChanges', id: folder });
+  const next = ofType(page, 'changes').at(-1);
+  await page.tell({ type: 'changesClosed', id: next.id });
+  await page.tell({ type: 'fileDiff', id: next.id, path: 'x.txt' });
+  await page.tell({ type: 'ready' });
+  assert.deepEqual([ofType(page, 'changes').length, diffs().length], [3, 1]);
+});
+
+test('an open question comes back with the page', async (t) => {
+  const { folder, page } = await panel(t);
+  const renaming = page.tell({ type: 'board', name: 'rename', id: folder });
+  const asked = await question(page, 0);
+  await page.tell({ type: 'ready' });
+  assert.deepEqual(ofType(page, 'dialog'), [asked, asked]);
+  await reply(page, asked, null);
+  await renaming;
+});
+
+test('a whole session of commands shows no VS Code popup', async (t) => {
+  const { board, folder, page } = await panel(t);
+  let seen = 0;
+  /** Runs one from the panel and cancels whatever it asks. */
+  const command = async (name, id) => {
+    let done = false;
+    const running = page.tell({ type: 'board', name, id }).then(() => { done = true; });
+    while (!done) {
+      const asked = ofType(page, 'dialog')[seen];
+      if (asked) {
+        seen += 1;
+        await reply(page, asked, null);
+      }
+      await sleep(10);
+    }
+    await running;
+  };
+  for (const name of ['reviewChanges', 'stop', 'rename', 'markUnread', 'markDone', 'restore', 'pin', 'unpin', 'finish', 'removeTask', 'compare', 'openAgent', 'openFolder', 'handOver']) {
+    await command(name, folder);
+  }
+  write(folder, 'x.txt', 'x\n');
+  for (const name of ['reviewChanges', 'finish', 'handOver']) await command(name, folder);
+  for (const name of ['refresh', 'compare', 'usage', 'nextQuestion']) await command(name);
+  assert.ok(seen >= 3 && ofType(page, 'toast').length, 'it did ask and tell');
+  assert.deepEqual([board.popups, board.errors, board.asked], [[], [], []]);
+  assert.deepEqual(ofType(page, 'toast').filter((m) => m.level === 'error').map((m) => m.text), []);
 });

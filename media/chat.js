@@ -29,6 +29,7 @@
   let pin; // The first open question, shown above the message box: { entry, node }
   const dirty = new Set();
   let frame = 0;
+  let late = 0;
   let follow = true;
   let queueShown; // The list the queue was drawn from.
   let limitsShown = '';
@@ -123,6 +124,7 @@
 
   function flush() {
     cancelAnimationFrame(frame);
+    clearTimeout(late);
     frame = 0;
     for (const entry of dirty) draw(entry);
     const added = dirty.size > 0;
@@ -133,7 +135,11 @@
     else if (added) jump.hidden = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   }
 
-  const schedule = () => { frame ||= requestAnimationFrame(flush); };
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(flush);
+    late = setTimeout(flush, 500); // A window that is covered may get no frames at all.
+  }
 
   function receive(event) {
     for (const entry of transcript.apply(state, event)) dirty.add(entry);

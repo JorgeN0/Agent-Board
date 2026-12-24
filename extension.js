@@ -119,7 +119,12 @@ function activate(context) {
     }, (clicked) => selected(clicked)?.task.folder)),
     ...ASKS.map((name) => command(name, (clicked) => commands[name](taskRow(clicked)), (clicked) => taskRow(clicked)?.task.folder)),
     ...ALONE.map((name) => command(name, () => commands[name]())),
-    view.onDidChangeVisibility(({ visible }) => visible && refresh()),
+    // The icon on the left opens the short list; everything else is in the panel, so that opens too.
+    view.onDidChangeVisibility(({ visible }) => {
+      if (!visible) return;
+      refresh();
+      chat.openPanel();
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
     ...tabs.watch(),
     vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('agentBoard.groupTasks') && redraw()),

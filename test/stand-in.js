@@ -179,8 +179,11 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
       else if (await button(text, [label])) return run?.();
     };
     Object.assign(require('../lib/dialogs.js'), {
-      confirm: async (message, detail, buttons = []) =>
-        answer('warning', { message, detail, buttons: buttons.map((one) => one.label || one) }),
+      confirm: async (message, detail, buttons = [], cancel) => answer('warning', {
+        message, detail, cancel,
+        buttons: buttons.map((one) => one.label || one),
+        danger: buttons.filter((one) => one.danger).map((one) => one.label),
+      }),
       pick: async (items, { title, many }) => {
         const label = answer('pick', { title, labels: items.map((i) => i.label), items });
         return many ? label && items.filter((i) => label.includes(i.label)) : items.find((i) => i.label === label);
@@ -264,6 +267,7 @@ function fakeChats() {
     waiting: () => [...all.values()].filter((c) => c.status() === 'needs you').length,
     showChat: (task, agent) => fake.calls.push(['showChat', agent, task.branch]),
     showStart: () => fake.calls.push(['showStart']),
+    openPanel: () => fake.calls.push(['openPanel']),
     openInTab: (task, agent, isReview) => fake.calls.push(['openInTab', agent, task.branch, isReview]),
     redrawTitles: () => fake.calls.push(['redrawTitles']),
     redrawTasks: () => {},
