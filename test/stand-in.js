@@ -33,7 +33,7 @@ class Uri {
  */
 class Panel {
   constructor(type, title, column) {
-    Object.assign(this, { type, title, column, visible: true, shown: 0, posted: [], closed: false });
+    Object.assign(this, { type, title, column, visible: true, shown: 0, posted: [], closed: false, badge: undefined });
     this.webview = {
       cspSource: 'self-source',
       asWebviewUri: (uri) => uri.path,
@@ -62,10 +62,12 @@ class Panel {
 }
 
 /** Starts the extension on `folder`. `answers` are given, in order, to whatever it asks. */
-function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map(), global = new Map(), chats } = {}) {
+function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map(), global = new Map(), chats, realDialogs } = {}) {
+  // The other agents' programs may be installed on this computer. No test starts a real one.
+  settings.programs ??= Object.fromEntries(['gemini', 'grok', 'copilot', 'cursor', 'qwen', 'kimi', 'vibe'].map((id) => [id, `/nowhere/${id}`]));
   const board = {
-    terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], commands: {},
-    refreshes: 0, executed: [], settings, memory, global,
+    terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], popups: [], commands: {},
+    executed: [], settings, memory, global,
     press: undefined, // The button clicked on the next message that is not modal.
   };
   const closed = [];
@@ -83,7 +85,6 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     return board.answers.shift();
   };
   const listen = () => ({ dispose() {} });
-  board.view = { selection: [], message: undefined, onDidChangeVisibility: listen, dispose() {} };
   vscode = {
     Uri,
     Disposable: { from: (...parts) => ({ dispose: () => parts.forEach((part) => part.dispose()) }) },
@@ -91,18 +92,12 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     FileType: { File: 1 },
     RelativePattern: class { constructor(base, pattern) { Object.assign(this, { base, pattern }); } },
     env: { openExternal: (uri) => board.opened.push(uri.text), clipboard: { writeText: async (text) => { board.clipboard = text; } } },
-    ThemeIcon: class { constructor(id, color) { Object.assign(this, { id, color }); } },
-    ThemeColor: class { constructor(id) { this.id = id; } },
-    TreeItem: class { constructor(label, collapsibleState = 0) { Object.assign(this, { label, collapsibleState }); } },
-    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    ThemeIcon: class { constructor(id) { this.id = id; } },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1 },
-    ProgressLocation: { Notification: 15 },
-    EventEmitter: class { event = listen; fire() { board.refreshes += 1; } dispose() {} },
     window: {
       terminals: board.terminals,
       tabGroups: { all: tabGroups },
-      createTreeView: (id, options) => { board.provider = options.treeDataProvider; return board.view; },
       createStatusBarItem: () => {
         board.status = { visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
         return board.status;
@@ -127,18 +122,11 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
         return file && Uri.file(file);
       },
       showTextDocument: (uri) => board.opened.push(uri.path),
-      showInputBox: async (options) => answer('input', { title: options.title, value: options.value }),
-      showQuickPick: async (items, options) => {
-        const label = answer('pick', { title: options.title, labels: items.map((i) => i.label), items });
-        if (options.canPickMany) return label && items.filter((i) => label.includes(i.label));
-        return items.find((i) => i.label === label);
+      // There is no other way to ask or tell something: the owner wants no popups.
+      showInformationMessage: (message, ...items) => {
+        board.popups.push(message);
+        return button(message, items);
       },
-      showWarningMessage: async (message, options, ...items) => {
-        if (options?.modal) return answer('warning', { message, detail: options.detail, buttons: items });
-        return button(message, [options, ...items]);
-      },
-      showErrorMessage: (message) => board.errors.push(message),
-      showInformationMessage: (message, ...items) => button(message, items),
       withProgress: (options, work) => work(),
       onDidOpenTerminal: listen,
       onDidCloseTerminal: (handler) => {
@@ -173,13 +161,39 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     },
   };
   // Every file that asks for `vscode` is loaded again, so that it gets this stand-in.
-  for (const file of ['extension', 'lib/tabs', 'lib/chat', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
+  for (const file of ['extension', 'lib/dialogs', 'lib/tabs', 'lib/chat', 'lib/team-chats', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
     delete require.cache[require.resolve(`../${file}.js`)];
   }
   if (chats) {
     const file = require.resolve('../lib/chat.js');
     require.cache[file] = { id: file, filename: file, loaded: true, exports: chats };
   }
+  // The questions of the panel are answered from `answers`, unless the test is about the page.
+  if (!realDialogs) {
+    const tell = async (level, text, { label, run } = {}) => {
+      if (level === 'error') board.errors.push(text);
+      else if (await button(text, [label])) return run?.();
+    };
+    Object.assign(require('../lib/dialogs.js'), {
+      confirm: async (message, detail, buttons = [], cancel) => answer('warning', {
+        message, detail, cancel,
+        buttons: buttons.map((one) => one.label || one),
+        danger: buttons.filter((one) => one.danger).map((one) => one.label),
+      }),
+      pick: async (items, { title, many }) => {
+        const label = answer('pick', { title, labels: items.map((i) => i.label), items });
+        return many ? label && items.filter((i) => label.includes(i.label)) : items.find((i) => i.label === label);
+      },
+      input: async ({ title, value }) => answer('input', { title, value }),
+      tell,
+      news: (text, more) => tell('info', text, more),
+    });
+  }
+  // The list, as the page in the side bar is sent it.
+  const boardLib = require('../lib/board.js');
+  const { createBoard } = boardLib;
+  let list;
+  boardLib.createBoard = (...args) => (list = createBoard(...args));
   const extension = require('../extension.js');
   extension.activate({
     subscriptions: [],
@@ -191,28 +205,53 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
   /** Shows the chat view in the side bar, which VS Code makes the first time. */
   board.focusChat = () => {
     if (board.sideBar) return board.sideBar.show();
-    board.sideBar = new Panel('agentBoard.chat', 'Chat');
+    board.sideBar = new Panel('agentBoard.chat', 'Agent Board');
+    // VS Code's own title stays the same, so this is what the header of the page says.
+    Object.defineProperty(board.sideBar, 'title', {
+      get() {
+        const { task } = this.posted.findLast((message) => message.type === 'init') || {};
+        return task ? `${task.agentLabel}${task.isReview ? ' review' : ''} · ${task.name}` : 'Agent Board';
+      },
+      set(title) {
+        if (title !== 'Agent Board') throw new Error('The title of the view repeats what the page says.');
+      },
+    });
     board.viewProvider.resolveWebviewView(board.sideBar);
   };
   board.window = vscode.window;
   board.deactivate = extension.deactivate;
+  // A row of the list: the task's fields, and `task` as the commands name it.
+  const rowsOf = ({ groups }) => groups.flatMap((group) => group.tasks).map((task) => (
+    { ...task, label: task.name, description: task.detail, task: { folder: task.id, branch: task.branch } }
+  ));
   // What the list shows now; `rows` and `items` are as after Refresh.
-  const flat = async () => (await board.provider.getChildren()).flatMap((row) => row.rows || [row]);
-  board.shownItems = async () => (await flat()).map((row) => board.provider.getTreeItem(row));
-  board.rows = async () => {
+  const refreshed = async () => {
     await board.commands['agentBoard.refresh']();
-    return flat();
+    return list.summary();
   };
+  board.shownItems = async () => rowsOf(await list.summary());
+  board.rows = async () => rowsOf(await refreshed());
+  board.items = board.rows;
   /** The headings, each with the titles under it. */
-  board.groups = async () => {
-    await board.commands['agentBoard.refresh']();
-    return (await board.provider.getChildren()).map((group) =>
-      [group.label, group.rows.map((row) => board.provider.getTreeItem(row).label)]);
+  board.groups = async () => (await refreshed()).groups.map((group) => [group.title, group.tasks.map((task) => task.name)]);
+  board.message = async () => (await refreshed()).message;
+  /** What the menu of a row in the page does. */
+  board.onRow = async (name, row) => {
+    const message = { type: 'board', name, id: row.task.folder };
+    if (!chats) {
+      // Not `ready`: a page that is there would count as having seen its chat.
+      if (!board.sideBar) board.focusChat();
+      return board.sideBar.receive(message);
+    }
+    try {
+      await chats.handlers.runOnTask(name, message.id);
+    } catch (error) {
+      board.errors.push(error.message);
+    }
   };
-  board.items = async () => (await board.rows()).map((row) => board.provider.getTreeItem(row));
   board.run = (name, row, ...answers) => {
     board.answers = answers;
-    return board.commands[`agentBoard.${name}`](row);
+    return row?.task ? board.onRow(name, row) : board.commands[`agentBoard.${name}`](row);
   };
   return board;
 }
@@ -227,6 +266,7 @@ function fakeChats() {
   const fake = {
     calls: [],
     handlers: {},
+    redraws: 0, // How often the list was to be drawn again.
     known: { claude: null, astra: null },
     /** A chat of `task` in the state `about`: status, unread, failed, lastText, running. */
     add(task, agent, about = {}, isReview = false) {
@@ -254,8 +294,13 @@ function fakeChats() {
     waiting: () => [...all.values()].filter((c) => c.status() === 'needs you').length,
     showChat: (task, agent) => fake.calls.push(['showChat', agent, task.branch]),
     showStart: () => fake.calls.push(['showStart']),
-    openInTab: (task, agent, isReview) => fake.calls.push(['openInTab', agent, task.branch, isReview]),
+    openConnect: () => fake.calls.push(['openConnect']),
+    setBadge: () => {},
+    available: () => ['claude', 'astra'],
+    PLANS: ['claude', 'astra'],
     redrawTitles: () => fake.calls.push(['redrawTitles']),
+    redrawTasks: () => { fake.redraws += 1; },
+    showChanges: (view) => fake.calls.push(['showChanges', view]),
     startChat: (task, agent, isReview, what) => fake.calls.push(['startChat', agent, task.branch, what]),
     openSideBySide: (list) => fake.calls.push(['sideBySide', list.map((c) => `${c.agent} ${c.task.branch}`)]),
     insert: (text) => fake.calls.push(['insert', text]),
@@ -266,8 +311,17 @@ function fakeChats() {
     limits: () => fake.known,
     refreshLimits: async () => fake.calls.push(['refreshLimits']),
     closeAll: async () => {},
+    teamLabel: () => undefined,
+    isTeamStep: () => false,
+    teamRemoved: () => {},
   };
   return fake;
+}
+
+// No test may reach the Ollama of this computer.
+const ollama = require('../lib/ollama');
+for (const name of ['listModels', 'makeRoom', 'removeCopies']) {
+  ollama[name] = async () => { throw new Error('Ollama is not running on this computer.'); };
 }
 
 module.exports = { start, Panel, fakeChats };

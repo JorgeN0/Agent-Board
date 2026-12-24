@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const script = require('./script');
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const waiting = new Map(); // Our requests to the client.
@@ -227,6 +228,8 @@ function handle({ id, method, params, result, error }) {
     const then = waiting.get(id);
     waiting.delete(id);
     then?.({ result, error });
+  } else if (method === 'initialize' && process.env.CODEX_FAKE_MUTE) {
+    return;
   } else if (method === 'initialize') {
     send({ id, result: { userAgent: 'fake' } });
   } else if (method === 'account/read') {
@@ -237,10 +240,12 @@ function handle({ id, method, params, result, error }) {
     if (process.env.CODEX_FAKE_NO_THREAD) return send({ id, error: { code: -32000, message: 'no such thread' } });
     cwd = params.cwd;
     threadId = method === 'thread/fork' ? 'thread-fork' : params.threadId || 'thread-1';
-    const modelProvider = process.env.CODEX_FAKE_PROVIDER || 'openai';
+    const modelProvider = process.env.CODEX_FAKE_PROVIDER || params.modelProvider || 'openai';
     const kept = method === 'thread/start' ? sticky(threadId, {}) : sticky(params.threadId);
     if (method === 'thread/fork') sticky(threadId, kept);
-    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...kept } });
+    const { approvalPolicy, approvalsReviewer } = params; // It reports what it was started with.
+    const given = { ...(approvalPolicy && { approvalPolicy }), ...(approvalsReviewer && { approvalsReviewer }) };
+    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...given, ...kept } });
   } else if (method === 'model/list') {
     send({ id, result: { data: MODELS, nextCursor: null } });
   } else if (method === 'skills/list') {
@@ -270,8 +275,15 @@ function handle({ id, method, params, result, error }) {
     const { text } = params.input[0];
     send({ id, result: { turn: { id: turnId } } });
     notify('turn/started', { turn: { id: turnId } });
+    const step = script('astra');
     const kind = Object.keys(turnKinds).find((word) => text.includes(word)) || 'answer';
-    turnKinds[kind]();
+    if (!step) turnKinds[kind]();
+    else if (step.ask) turnKinds.run();
+    else if (step.slow) turnKinds.slow();
+    else {
+      for (const one of step.say || []) say([one]);
+      finish(step.fail ? 'failed' : 'completed');
+    }
   } else if (method === 'turn/interrupt') {
     send({ id, result: {} });
     if (params.turnId === turnId) finish('interrupted');

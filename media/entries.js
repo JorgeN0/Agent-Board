@@ -75,7 +75,9 @@
         setText(detail, visible(entry.detail || ''));
         detail.hidden = !entry.detail || entry.detail === entry.title;
         output.hidden = !entry.output;
-        const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
+        // Reading the position lays out the whole page: with many steps, opening a chat took half a
+        // minute. A closed step has no position to keep.
+        const atEnd = !body.hidden && output.scrollHeight - output.scrollTop - output.clientHeight < 8;
         // Only direction marks here: colour codes are common in output, and harmless.
         setText(output, visible(entry.output || '', /\p{Bidi_Control}/gu));
         if (atEnd) output.scrollTop = output.scrollHeight;
@@ -126,7 +128,13 @@
 
   function lineView(entry) {
     const node = h('div', 'note');
-    if (entry.type === 'notice') {
+    if (entry.type === 'agent') {
+      node.classList.add('mark');
+      node.classList.add('handover');
+      node.setAttribute('role', 'heading'); // What follows is the new agent's.
+      node.setAttribute('aria-level', '3');
+      node.textContent = visible(entry.text || '');
+    } else if (entry.type === 'notice') {
       node.classList.add(entry.level);
       const word = { warning: 'Warning: ', error: 'Error: ' }[entry.level] || '';
       node.textContent = word + entry.text;
@@ -142,6 +150,11 @@
     } else {
       node.classList.add(entry.error ? 'error' : 'mark');
       node.textContent = entry.error ? `Conversation ended: ${entry.error}` : 'Conversation ended';
+      // Only the side bar can show the page where one signs in.
+      if (entry.signIn?.length && document.body.classList.contains('sideBar')) {
+        node.classList.add('signin');
+        node.append(button('secondary', 'Connect AI models', () => ui.openConnect()));
+      }
     }
     return { node, update() {} };
   }
@@ -159,7 +172,8 @@
         if (next === made) return;
         made = next;
         node.classList.toggle('has-actions', !!entry.checkpoint && entry.id !== undefined);
-        bubble.replaceChildren(h('span', 'words', entry.text));
+        // Not typed by the user: a team sends its own messages.
+        bubble.replaceChildren(...(entry.team ? [h('span', 'fromteam muted', 'Sent by the team')] : []), h('span', 'words', entry.text));
         const images = (entry.images || []).filter((image) => IMAGE.test(image.src));
         if (images.length) {
           const thumbs = h('div', 'thumbs');

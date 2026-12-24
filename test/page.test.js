@@ -207,23 +207,22 @@ function open(more = {}) {
 const image = (name = 'a.png', type = 'image/png', size = 10) => ({ name, type, size });
 const paste = (page, files, node = page.$('#input')) => node.dispatch('paste', { clipboardData: { files } });
 
-test('the start page makes a new task, with both agents and no model', () => {
-  const page = createPage();
-  const codex = { modes: [{ id: 'ask' }, { id: 'plan' }, { id: 'auto' }], models: [{ id: 'm', label: 'M' }] };
-  page.host({ type: 'init', place: 'sideBar', key: '', events: [], about: { claude: about, astra: codex } });
+test('the home page makes a new task', () => {
+  const page = start();
+  page.event({ type: 'about', agent: 'claude', ...about });
   assert.equal(page.$('#start').hidden, false);
   assert.equal(page.$('#start-go').disabled, true);
+  assert.equal(page.$('#start-go').title, 'Start the task');
+  assert.equal(page.$('#start-name').hidden, true);
   assert.equal(page.$('#start-model').hidden, false);
-  page.$('#who-both').click();
-  assert.equal(page.$('#start-model').hidden, true);
   page.$('#start-mode').click();
-  assert.deepEqual(page.$$('#start-menu .itemlabel').map((n) => n.textContent), ['Ask', 'Plan', 'Auto']);
   page.$$('#start-menu .menuitem')[1].click();
   page.type('Fix the form', page.$('#start-input'));
+  assert.equal(page.$('#start-name').hidden, false);
   paste(page, [image()], page.$('#start-input'));
   page.key('Enter');
   assert.deepEqual(page.last(), {
-    type: 'newTask', key: '', text: 'Fix the form', agent: 'both',
+    type: 'newTask', key: '', text: 'Fix the form', agents: ['claude'],
     options: { model: null, effort: null, mode: 'plan' },
     images: [{ name: 'a.png', mime: 'image/png', data: 'QUJD' }],
   });
@@ -235,6 +234,178 @@ test('the start page makes a new task, with both agents and no model', () => {
   page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
   page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
   assert.equal(page.$('#start-input').value, '');
+  assert.equal(page.$('#start-name').hidden, true);
+});
+
+const AGENTS = ['claude', 'astra', 'gemini', 'grok', 'local'].map((id) => ({ id, label: `The ${id}` }));
+// The model menu. A group is one agent's models, named for a screen reader.
+const entries = (page, name) => page.$$(`${name ? `[role="group"][aria-label="${name}"] ` : ''}.menuitem`);
+const entry = (page, label, name) => entries(page, name).find((n) => n.querySelector('.itemlabel').textContent === label);
+/** Picks a model on the home page or in a chat. */
+function pick(page, name, label = 'Default model', button = '#start-model') {
+  page.$(button).click();
+  entry(page, label, name).click();
+}
+const boxes = (page) => page.$$('#start-who input');
+const ticked = (page) => boxes(page).map((n) => n.checked);
+const sendHome = (page, text = 'Try it') => {
+  page.type(text, page.$('#start-input'));
+  page.key('Enter');
+};
+
+test('who does it: one model menu with a heading for each agent', () => {
+  const page = start({ agents: AGENTS, offers: { astra: { ...about } } });
+  const button = page.$('#start-model');
+  assert.equal(button.textContent, 'The claude');
+  button.click();
+  assert.deepEqual(page.$$('#start-menu [role="group"]').map((n) => n.getAttribute('aria-label')).filter(Boolean),
+    ['The claude', 'The astra', 'The gemini', 'The grok', 'The local']);
+  assert.deepEqual(entries(page, 'The gemini').map((n) => n.textContent), ['Default model']);
+  assert.equal(entry(page, 'Default model', 'The claude').getAttribute('aria-checked'), 'true');
+  assert.equal(entry(page, 'Default', 'The astra').getAttribute('aria-checked'), 'false');
+  page.key('Escape');
+  page.type('half typed', page.$('#start-input'));
+  pick(page, 'The astra', 'Small');
+  assert.equal(button.textContent, 'The astra · Small');
+  assert.equal(page.window.stored().who.one, 'astra');
+  assert.equal(page.$('#start-input').value, 'half typed');
+  page.key('Enter', {}, page.$('#start-input'));
+  assert.deepEqual([page.last().agents, page.last().options.model, page.last().together], [['astra'], 'small', undefined]);
+});
+
+test('the model menu says what is free, and leads to the Connect page', () => {
+  const page = start({ agents: AGENTS.map((a) => ({ ...a, isLocal: a.id === 'local' })) });
+  page.$('#start-model').click();
+  assert.equal(page.$$('#start-menu [role="group"][aria-label="The local, free, on this computer"]').length, 1);
+  entry(page, 'Connect more AIs…').click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'open' });
+  assert.equal(page.$('#connect').hidden, false);
+});
+
+test('above 10 entries the menu has a search box, and works by keyboard alone', () => {
+  const local = Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, label: `model-${i}` }));
+  const page = start({ agents: AGENTS, offers: { local: { models: local } } });
+  page.$('#start-model').click();
+  const box = page.$('.menusearch');
+  assert.equal(page.document.activeElement, box);
+  assert.equal(page.$('#start-menu .menu').getAttribute('role'), 'dialog');
+  assert.equal(box.getAttribute('aria-label'), 'Search models');
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement.textContent, 'Default model');
+  page.key('End');
+  assert.equal(page.document.activeElement.textContent, 'Connect more AIs…');
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement, box);
+  assert.equal(page.key('Home').defaultPrevented, false, 'it moves in the text');
+  page.type('model-4', box);
+  const shown = () => page.$$('#start-menu .menuitem').filter((n) => !n.hidden).map((n) => n.textContent);
+  assert.deepEqual(shown().slice(0, 2), ['model-4', 'model-40']);
+  assert.equal(shown().at(-1), 'Connect more AIs…');
+  assert.deepEqual(page.$$('#start-menu [role="group"]').filter((n) => !n.hidden && n.getAttribute('aria-label')).map((n) => n.getAttribute('aria-label')), ['The local']);
+  page.key('Enter');
+  assert.equal(page.$('.menu'), null);
+  assert.equal(page.$('#start-model').textContent, 'The local · model-4');
+
+  page.$('#start-model').click();
+  page.key('ArrowDown');
+  page.key('g');
+  assert.equal(page.document.activeElement, page.$('.menusearch'), 'typing goes back to the search');
+  page.key('Escape');
+  assert.equal(page.$('.menu'), null);
+  assert.equal(page.document.activeElement, page.$('#start-model'));
+
+  const few = start({ agents: AGENTS.slice(0, 2) });
+  few.$('#start-model').click();
+  assert.equal(few.$('.menusearch'), null);
+});
+
+test('several AIs: check boxes, at least 2 and at most 4, and what it can cost', () => {
+  const page = start({ agents: AGENTS.map((a) => ({ ...a, isLocal: a.id === 'local' })) });
+  assert.equal(page.$('#start-team').hidden, true);
+  page.$('#start-several').click();
+  assert.equal(page.$('#start-team').hidden, false);
+  assert.equal(page.$('#start-several').hidden, true);
+  assert.equal(page.$('#start-model').hidden, true);
+  assert.equal(page.document.activeElement, boxes(page)[0]);
+  assert.deepEqual(ticked(page), [true, true, false, false, false]);
+  assert.equal(page.$('#start-together').checked, true);
+  const cost = () => page.$('#start-cost').textContent;
+  assert.equal(cost(), 'Sends up to 5 messages in all, using the plans of The claude and The astra.');
+  boxes(page)[4].click();
+  assert.equal(cost(), 'Sends up to 7 messages in all, using the plans of The claude and The astra.');
+  page.$('#start-comparing').click();
+  assert.equal(cost(), 'Sends 3 messages, one each, using the plans of The claude and The astra.');
+  assert.equal(page.$('#start-leads').hidden, true);
+  for (const i of [2, 3]) boxes(page)[i].click();
+  assert.deepEqual(ticked(page), [true, true, true, false, true]);
+  assert.equal(cost(), 'At most 4 at once');
+  for (const i of [0, 1, 2]) boxes(page)[i].click();
+  assert.equal(cost(), 'Tick at least 2 AIs.');
+  sendHome(page);
+  assert.equal(page.$('#start-go').disabled, true);
+  assert.equal(page.sent.some((m) => m.type === 'newTask'), false);
+  page.$('#start-one').click();
+  assert.equal(page.$('#start-team').hidden, true);
+  assert.equal(page.$('#start-model').textContent, 'The claude');
+});
+
+test('several AIs that run here cost nothing', () => {
+  const page = start({ agents: AGENTS.slice(0, 2).map((a) => ({ ...a, isLocal: true })) });
+  page.$('#start-several').click();
+  assert.equal(page.$('#start-cost').textContent, 'Sends up to 5 messages in all, free, on this computer.');
+});
+
+test('a team is made with a lead, a comparison without one, and then one AI is chosen again', () => {
+  const page = start({ agents: AGENTS });
+  pick(page, 'The astra');
+  page.$('#start-several').click();
+  assert.deepEqual(ticked(page), [true, true, false, false, false]);
+  boxes(page)[2].click();
+  const leads = () => page.$$('#start-lead input');
+  assert.deepEqual(leads().map((n) => [n.value, n.checked]), [['claude', true], ['astra', false], ['gemini', false]]);
+  leads()[2].click();
+  sendHome(page);
+  assert.deepEqual([page.last().agents, page.last().together, page.last().lead], [['claude', 'astra', 'gemini'], true, 'gemini']);
+  assert.deepEqual([page.last().options.model, page.last().options.effort], [null, null]);
+  page.host({ type: 'notSent', key: '', text: 'Try it' });
+  assert.deepEqual(ticked(page), [true, true, true, false, false], 'as it was when they could not be made');
+  page.$('#start-comparing').click();
+  sendHome(page);
+  assert.deepEqual([page.last().together, page.last().lead], [undefined, undefined]);
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: AGENTS });
+  assert.equal(page.$('#start-team').hidden, true);
+  assert.equal(page.$('#start-model').textContent, 'The astra');
+  page.$('#start-several').click();
+  assert.equal(page.$('#start-comparing').checked, true, 'the way is remembered');
+});
+
+test('with one AI only, several leads to the Connect page and says why', () => {
+  const page = start({ agents: AGENTS.slice(0, 1) });
+  page.$('#start-several').click();
+  assert.equal(page.$('#connect').hidden, false);
+  assert.match(page.$('#connect-why').textContent, /needs a second one/);
+  assert.equal(page.$('#start-team').hidden, true);
+  page.key('Escape');
+  page.$('#start-model').click();
+  entry(page, 'Connect more AIs…').click();
+  assert.equal(page.$('#connect-why').hidden, true);
+});
+
+test('only the modes that all chosen agents offer, and Ask and Plan before they have said', () => {
+  const page = start({ agents: AGENTS });
+  const modes = () => {
+    page.$('#start-mode').click();
+    const labels = page.$$('#start-menu .itemlabel').map((n) => n.textContent);
+    page.key('Escape');
+    return labels;
+  };
+  assert.deepEqual(modes(), ['Ask', 'Plan']);
+  page.event({ type: 'about', agent: 'claude', ...about });
+  page.event({ type: 'about', agent: 'astra', modes: [{ id: 'ask' }, { id: 'auto' }], models: [], commands: [] });
+  assert.deepEqual(modes(), ['Ask', 'Plan', 'Accept edits', 'Auto']);
+  page.$('#start-several').click();
+  assert.deepEqual(modes(), ['Ask', 'Auto']);
 });
 
 test('the mode and model menus work by keyboard, and Shift+Tab changes the mode', () => {
@@ -264,9 +435,9 @@ test('the mode and model menus work by keyboard, and Shift+Tab changes the mode'
   effort.focus();
   page.key('Enter');
   assert.equal(page.last().options.effort, 'low');
-  assert.equal(page.$('#model').textContent, 'Default · Low');
+  assert.equal(page.$('#model').textContent, 'Claude · Low');
   page.event({ type: 'options', model: 'small', effort: null, mode: 'plan' });
-  assert.deepEqual([page.$('#model').textContent, mode.textContent], ['Small', 'Plan']);
+  assert.deepEqual([page.$('#model').textContent, mode.textContent], ['Claude · Small', 'Plan']);
 });
 
 test('the / list has Agent Board first, at most 50, and picks with Tab or Enter', () => {
@@ -445,14 +616,14 @@ test('news of an agent changes only that agent, also on the start page', () => {
   page.event(limits('astra', 40));
   assert.equal(titles()[1], 'Astra: 5 hours 40%');
   page.event({ type: 'about', agent: 'astra', models: [{ id: 'm', label: 'Other' }], modes: [{ id: 'plan' }], commands: [] });
-  assert.equal(page.$('#model').textContent, 'Default');
+  assert.equal(page.$('#model').textContent, 'Claude');
   assert.equal(page.$('#mode').textContent, 'Ask');
 
   page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
-  page.$('#who-astra').click();
+  pick(page, 'Astra', 'Other');
   page.event({ type: 'about', agent: 'astra', models: [{ id: 'n', label: 'New' }], modes: [{ id: 'plan' }], commands: [] });
   page.$('#start-model').click();
-  assert.ok(page.$$('#start-menu .itemlabel').some((n) => n.textContent === 'New'));
+  assert.ok(entry(page, 'New', 'Astra'));
   page.event(limits('claude', 7));
   assert.match(page.$('#start-limits .limit').title, /^Claude: 5 hours 7%/);
 });
@@ -485,12 +656,11 @@ test('a card shows the whole diff, a row in the conversation offers the rest', (
 });
 
 test('one press makes one task, and a failure gives the start page back', () => {
-  const page = createPage();
-  page.host({ type: 'init', place: 'sideBar', key: '', events: [], about: { claude: about, astra: { modes: [{ id: 'ask' }] } } });
+  const page = start({ about: { claude: about, astra: { modes: [{ id: 'ask' }] } } });
   const [input, go] = [page.$('#start-input'), page.$('#start-go')];
   page.$('#start-mode').click();
   page.$$('#start-menu .menuitem')[2].click();
-  page.$('#who-astra').click();
+  pick(page, 'Astra');
   assert.equal(page.$('#start-mode').textContent, 'Ask');
   assert.match(page.$('#start-note').textContent, /Accept edits is not offered/);
   page.type('Fix it', input);
@@ -501,7 +671,7 @@ test('one press makes one task, and a failure gives the start page back', () => 
   const made = page.sent.filter((m) => m.type === 'newTask');
   assert.equal(made.length, 1);
   assert.deepEqual([made[0].name, made[0].options.mode], ['cart', null]);
-  assert.deepEqual([go.disabled, input.disabled, go.textContent], [true, true, 'Starting…']);
+  assert.deepEqual([go.disabled, input.disabled, go.title], [true, true, 'Starting…']);
   page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
   assert.equal(go.disabled, true);
   page.host({ type: 'notSent', key: '', text: 'Fix it' });
@@ -525,8 +695,8 @@ test('nothing chosen is shown as Default, and the model in use gives the efforts
   const offers = { type: 'about', agent: 'claude', models: [{ id: 'opus', label: 'Opus', efforts: ['low', 'max'] }], commands: [{ name: 'compact' }] };
   page.event(offers);
   page.event({ type: 'options', model: null, effort: null, mode: 'ask', modelInUse: 'opus', effortInUse: 'max' });
-  assert.equal(page.$('#model').textContent, 'Default');
-  assert.equal(page.$('#model').title, 'Model: Default (in use: Opus, effort Maximum)');
+  assert.equal(page.$('#model').textContent, 'Claude');
+  assert.equal(page.$('#model').title, 'Claude · Default model (in use: Opus, effort Maximum). Change the AI or the model');
   page.$('#model').click();
   page.$$('.menuitem').find((n) => n.textContent === 'Low').click();
   assert.deepEqual(page.last().options, { model: null, effort: 'low', mode: 'ask' });
@@ -565,4 +735,691 @@ test('only the latest undo can be taken back, and the button stays', () => {
 
 test('the buttons of a message take no room of their own', () => {
   assert.match(read('media/chat.css'), /\.msgactions \{ position: absolute;/);
+});
+
+// ---------------------------------------------------------------- Everything in the panel
+
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const confirm = (more) => ({ type: 'dialog', id: 'd1', kind: 'confirm', title: 'Remove?', detail: 'a\nb', buttons: [{ id: 'yes', label: 'Remove', danger: true }], ...more });
+const pickItems = (n) => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, label: `task ${i}` }));
+const taskOf = (id, more) => ({ id, name: `n${id}`, branch: `b${id}`, agent: 'claude', agentLabel: 'Claude', state: 'idle', detail: '', ...more });
+const listOf = (...tasks) => ({ type: 'tasks', groups: [{ id: 'g', title: 'Idle', tasks }] });
+const start = (more) => {
+  const page = createPage();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], ...more });
+  return page;
+};
+const labelled = (page, selector, label) => page.$$(selector).find((n) => n.textContent === label);
+
+test('a question starts on Cancel, ignores an early Enter, and Escape is null without stopping the agent', () => {
+  const page = open();
+  page.event({ type: 'busy', busy: true });
+  page.$('#input').focus();
+  page.host(confirm({ cancel: 'Keep it' }));
+  const active = () => page.document.activeElement;
+  assert.equal(active().textContent, 'Keep it');
+  assert.equal(page.$('[role="dialog"]').getAttribute('aria-modal'), 'true');
+  assert.equal(page.$('#input').parentNode.parentNode.hasAttribute('inert'), true);
+  page.key('Tab');
+  page.key('Tab'); // From the text to the buttons and round again.
+  const before = page.sent.length;
+  labelled(page, '.dialog button', 'Remove').focus();
+  assert.equal(page.key('Enter').defaultPrevented, true);
+  assert.equal(page.sent.length, before);
+  assert.ok(page.$('.dialog .danger'));
+  page.key('Escape');
+  assert.deepEqual(page.sent.slice(before), [{ type: 'dialog', id: 'd1', value: null }]);
+  assert.equal(active(), page.$('#input'));
+  assert.equal(page.$('.dialog'), null);
+
+  page.host(confirm({ id: 'd2' }));
+  labelled(page, '.dialog button', 'Remove').focus();
+  page.wait(500);
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'd2', value: 'yes' });
+});
+
+test('a question survives another chat, is replaced by a new one, and can be withdrawn', () => {
+  const page = open();
+  page.host(confirm());
+  page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [] });
+  assert.ok(page.$('.dialog'));
+  page.host(confirm({ id: 'd9', title: 'Another' }));
+  assert.equal(page.$$('.dialog').length, 1);
+  assert.equal(page.$('.dialog h2').textContent, 'Another');
+  page.host({ type: 'dialogGone', id: 'd9' });
+  assert.equal(page.$('.dialog'), null);
+});
+
+test('a text box sends with Enter, and keeps what was typed when it is refused', () => {
+  const page = open();
+  const box = { type: 'dialog', id: 'n', kind: 'input', title: 'Name', value: 'old' };
+  page.host(box);
+  assert.equal(page.document.activeElement.value, 'old');
+  page.document.activeElement.value = 'new name';
+  page.wait(500);
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'n', value: 'new name' });
+  page.host({ ...box, error: HOSTILE });
+  assert.equal(page.$('.dialog input').value, 'new name');
+  assert.equal(page.$('.dialogerror').textContent, HOSTILE);
+});
+
+test('the focus is held in a question card until it is answered, never on a danger button', () => {
+  const page = open();
+  const active = () => page.document.activeElement;
+  // The stand-in sends no focusout by itself, so the events are sent here.
+  const leave = (node, type) => {
+    page.document.activeElement = page.document.body;
+    node.dispatch(type);
+    page.tick();
+  };
+  const events = [[page.document.body, 'focusout'], [page.window, 'focus']];
+
+  page.host(confirm());
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), labelled(page, '.dialog button', 'Cancel'), type);
+    assert.notEqual(active(), page.$('.dialog .danger'), type);
+  }
+  labelled(page, '.dialog button', 'Cancel').click();
+  assert.equal(page.$('.dialog'), null);
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), page.document.body, type);
+  }
+
+  page.host({ type: 'dialog', id: 'n', kind: 'input', title: 'Name' });
+  const box = page.$('.dialog input');
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), box, type);
+  }
+  labelled(page, '.dialog button', 'OK').click();
+  assert.equal(page.$('.dialog'), null);
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), page.document.body, type);
+  }
+});
+
+test('picking: arrows and Enter, a filter above 8, and at most so many', () => {
+  const page = open();
+  page.host({ type: 'dialog', id: 'p', kind: 'pick', title: 'Which?', items: pickItems(3) });
+  assert.equal(page.$('.dialog .filter'), null);
+  assert.equal(page.document.activeElement.textContent, 'task 0');
+  page.key('ArrowDown');
+  page.wait(500);
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'p', value: 'i1' });
+
+  page.host({ type: 'dialog', id: 'm', kind: 'pick', title: 'Which?', items: pickItems(10), many: true, most: 2 });
+  assert.equal(page.document.activeElement, page.$('.dialog .filter'));
+  page.type('task 9', page.$('.dialog .filter'));
+  assert.equal(page.$$('.pickrow').filter((r) => !r.hidden).length, 1);
+  page.type('', page.$('.dialog .filter'));
+  const show = labelled(page, '.dialog button', 'Show');
+  assert.equal(show.disabled, true);
+  const boxes = page.$$('.pickrow input');
+  boxes.slice(0, 3).forEach((b) => b.click());
+  assert.equal(show.disabled, true);
+  assert.match(page.$('.limitline').textContent, /at most 2/);
+  boxes[1].click();
+  show.click();
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'm', value: ['i0', 'i2'] });
+});
+
+test('short messages: at most 3, only info leaves by itself, and not while it is held', () => {
+  const page = start();
+  const toast = (id, level, more) => page.host({ type: 'toast', id, level, text: `${level} ${id}`, ...more });
+  toast('1', 'info');
+  toast('2', 'error', { button: 'Show' });
+  page.$$('.toast')[0].dispatch('mouseenter');
+  page.wait(9000);
+  assert.equal(page.$$('.toast').length, 2);
+  page.$$('.toast')[0].dispatch('mouseleave');
+  page.wait(9000);
+  assert.equal(page.$$('.toast').length, 1);
+  toast('3', 'warning');
+  toast('4', 'info', { text: HOSTILE });
+  toast('5', 'error');
+  assert.equal(page.$$('.toast').length, 3);
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('#toasts').getAttribute('aria-live'), 'polite');
+  toast('6', 'warning', { button: 'Show' });
+  page.$$('.toast button').find((b) => b.textContent === 'Show').click();
+  assert.deepEqual(page.last(), { type: 'toast', id: '6' });
+  toast('7', 'info');
+  const before = page.$$('.toast').length;
+  for (const id of ['7', '7', 'guess']) page.host({ type: 'toastGone', id });
+  assert.equal(page.$$('.toast').length, before - 1);
+});
+
+test('the start page lists the tasks, and its menu has what fits each one', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { name: HOSTILE, pinned: true, unread: true }), taskOf('2', { busy: true, merged: true, done: true })));
+  assert.equal(page.$('.taskname').textContent, HOSTILE);
+  assert.equal(page.$$('img').length, 0);
+  assert.ok(page.$('.pinmark'));
+  page.$('.taskmain').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'openAgent', id: '1' });
+  const items = (i) => {
+    page.$$('.taskline .small')[i].click();
+    return page.$$('.taskrow .itemlabel').map((n) => n.textContent);
+  };
+  const first = items(0);
+  assert.ok(first.includes('Unpin') && first.includes('Mark as done'));
+  assert.ok(!first.includes('Stop') && !first.includes('Mark as unread') && !first.includes('Remove folder and branch…'));
+  const second = items(1);
+  assert.ok(second.includes('Stop') && second.includes('Restore') && second.includes('Remove folder and branch…'));
+  labelled(page, '.taskrow .menuitem', 'Open the folder in a new window').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'openFolder', id: '2' });
+  page.$('#tasks-more').click();
+  labelled(page, '.taskshead .menuitem', 'Plan usage').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'usage' });
+  page.host({ type: 'tasks', groups: [], message: 'Open a folder first.' });
+  assert.equal(page.$$('.taskrow').length, 0);
+  assert.equal(page.$('#tasks-message').textContent, 'Open a folder first.');
+});
+
+test('redrawing the list keeps the focus, the open menu and the form', () => {
+  const page = start();
+  page.host(listOf(taskOf('1'), taskOf('2')));
+  page.type('half typed', page.$('#start-input'));
+  page.$$('.taskmain')[0].focus();
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement, page.$$('.taskmain')[1]);
+  page.$$('.taskline .small')[1].click();
+  const item = page.document.activeElement;
+  page.host(listOf(taskOf('2', { detail: 'changed' }), taskOf('1')));
+  assert.equal(page.document.activeElement, item);
+  assert.ok(page.$('.taskrow .menu'));
+  assert.equal(page.$('.taskdetail').textContent, 'changed');
+  assert.equal(page.$('#start-input').value, 'half typed');
+});
+
+test('the arrow goes home, with the list where it was and the focus where the user was', () => {
+  const page = start();
+  page.host(listOf(taskOf('1'), taskOf('2')));
+  assert.equal(page.$('#welcome').hidden, true);
+  const openChat = () => page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  const goHome = () => {
+    page.$('.home').click();
+    assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'newTask' });
+    page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  };
+  assert.equal(page.$('.home').title, 'Back to your tasks');
+  page.$('#tasks').scrollTop = 120;
+  page.$$('.taskmain')[1].click({ detail: 0 }); // By keyboard.
+  openChat();
+  assert.equal(page.$('#start').hidden, true);
+  page.$('#tasks').scrollTop = 0; // As a browser may do with what is hidden.
+  goHome();
+  assert.equal(page.$('#tasks').scrollTop, 120);
+  assert.equal(page.document.activeElement, page.$$('.taskmain')[1]);
+  page.$$('.taskmain')[0].click();
+  openChat();
+  goHome();
+  assert.equal(page.document.activeElement, page.$('#start-input'));
+});
+
+test('without tasks there is a welcome, and no tabs are left', () => {
+  const page = start();
+  assert.equal(page.$('#welcome').hidden, true, 'not before the list has arrived');
+  page.host({ type: 'tasks', groups: [] });
+  assert.equal(page.$('#welcome').hidden, false);
+  assert.match(page.$('#welcome').textContent, /^No tasks yet\. Each task/);
+  assert.equal(page.$('#tabs'), null);
+});
+
+test('a row has its hint as title, and a dot for what is new', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { hint: 'Branch: b1\n2 files\u202E', unread: true }), taskOf('2', { current: true })));
+  const [one, two] = page.$$('.taskmain');
+  assert.deepEqual([one.title, two.title], ['Branch: b1\n2 files\\u202E', 'b2']);
+  assert.deepEqual([page.$('.newmark').title, page.$('.newmark .sr').textContent], ['New', 'New']);
+  assert.deepEqual(page.$$('.taskline').map((n) => n.classList.contains('current')), [false, true]);
+});
+
+test('the menu leaves out what an agent cannot do', () => {
+  const items = (more) => {
+    const page = open({ task: { ...task, ...more } });
+    page.$('#more').click();
+    const labels = page.$$('.menuitem .itemlabel').map((n) => n.textContent);
+    return ['Open in terminal', 'Continue in a copy of this conversation'].filter((label) => labels.includes(label));
+  };
+  assert.equal(items({}).length, 2);
+  assert.deepEqual(items({ canTerminal: false }), ['Continue in a copy of this conversation']);
+  assert.deepEqual(items({ canCopy: false }), ['Open in terminal']);
+});
+
+test('a program that is not signed in offers the Connect page under its error', () => {
+  const end = { type: 'end', error: 'Not signed in.', signIn: [{ id: 'web' }] };
+  const page = open({ events: [end] });
+  page.$('#log .note button').click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'open' });
+  assert.equal(page.$('#connect').hidden, false);
+  assert.equal(open({ events: [{ type: 'end', error: 'Crashed.' }] }).$('#log .note button'), null);
+  assert.equal(open({ place: 'tab', events: [end] }).$('#log .note button'), null);
+});
+
+// ---------------------------------------------------------------- Connecting AI models
+
+const program = (state, more) => ({ id: 'p', label: 'Gemini', tool: 'gemini', state, detail: 'About it.', isOn: false, isFixed: false, ...more });
+const connect = (page, programs, more) => page.host({ type: 'connect', programs, ...more });
+const buttons = (page) => page.$$('#connect-cards button');
+
+test('the Connect page opens at once, and Back, Escape and a chat close it', () => {
+  const page = start();
+  const fromList = () => {
+    page.$('#tasks-more').click();
+    page.$$('.taskshead .menuitem').find((n) => n.textContent === 'Connect AI models').click();
+  };
+  const fromModels = () => {
+    page.$('#start-model').click();
+    entry(page, 'Connect more AIs…').click();
+  };
+  for (const [id, press] of [['#tasks-more', fromList], ['#start-model', fromModels]]) {
+    page.$(id).focus();
+    press();
+    assert.deepEqual(page.last(), { type: 'connect', name: 'open' });
+    assert.equal(page.$('#connect').hidden, false);
+    assert.equal(page.$('#connect-wait').hidden, false);
+    assert.equal(page.$('#start').hasAttribute('inert'), true);
+    page.key('Escape');
+    assert.deepEqual(page.last(), { type: 'connect', name: 'close' });
+    assert.equal(page.$('#connect').hidden, true);
+    assert.equal(page.$('#start').hasAttribute('inert'), false);
+    assert.equal(page.document.activeElement, page.$(id));
+  }
+  connect(page, [program('ready')]);
+  assert.equal(page.$('#connect').hidden, true, 'news alone does not open it');
+  connect(page, [program('ready')], { open: true });
+  page.$('#connect-back').click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'close' });
+  connect(page, [program('ready')], { open: true });
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(page.$('#connect').hidden, true);
+  assert.deepEqual(page.last(), { type: 'connect', name: 'close' });
+});
+
+test('each state of a program has its word, its buttons and its messages', () => {
+  const page = start();
+  const show = (state, more) => {
+    connect(page, [program(state, more)], { open: true });
+    return [page.$('.programstate').textContent, ...buttons(page).map((b) => b.textContent)];
+  };
+  const press = (i) => {
+    buttons(page)[i].click();
+    return page.last();
+  };
+  assert.deepEqual(show('checking'), ['Checking…']);
+  assert.deepEqual(show('signedOut', { signIn: [{ id: 'web', label: 'Web' }] }), ['Not signed in', 'Sign in']);
+  assert.deepEqual(press(0), { type: 'connect', name: 'signIn', id: 'p', method: 'web' });
+  assert.deepEqual(show('signedOut', { signIn: [{ id: 'a', label: 'With A' }, { id: 'b', label: 'With B' }] }), ['Not signed in', 'With A', 'With B']);
+  assert.equal(press(1).method, 'b');
+  assert.deepEqual(show('signingIn'), ['Waiting for your browser…', 'Cancel']);
+  assert.deepEqual(press(0), { type: 'connect', name: 'cancel', id: 'p' });
+  assert.deepEqual(show('missing', { install: { text: 'Get it.', command: 'npm i -g x' } }), ['Not installed', 'Copy', 'How to install']);
+  assert.equal(page.$('.program code').textContent, 'npm i -g x');
+  assert.deepEqual(press(1), { type: 'connect', name: 'help', id: 'p' });
+  assert.deepEqual(show('failed'), ['Problem', 'Try again']);
+  assert.deepEqual(press(0), { type: 'connect', name: 'check', id: 'p' });
+  assert.deepEqual(show('ready', { isFixed: true, isOn: true }), ['Ready']);
+  assert.deepEqual(show('ready'), ['Ready', 'Use in Agent Board']);
+  const toggle = () => page.$('[role="switch"]');
+  assert.equal(toggle().getAttribute('aria-checked'), 'false');
+  assert.deepEqual(press(0), { type: 'connect', name: 'on', id: 'p' });
+  assert.equal(toggle().getAttribute('aria-checked'), 'false', 'only the host changes it');
+  show('ready', { isOn: true });
+  assert.equal(toggle().getAttribute('aria-checked'), 'true');
+  assert.deepEqual(press(0), { type: 'connect', name: 'off', id: 'p' });
+});
+
+test('the second click of a double click on Sign in does not press Cancel', () => {
+  const page = start();
+  connect(page, [program('signingIn')], { open: true });
+  const before = page.last();
+  buttons(page)[0].click({ detail: 2 });
+  assert.deepEqual(page.last(), before);
+});
+
+test('what a program says is only text', () => {
+  const page = start();
+  const hostile = `${HOSTILE}\u202E`;
+  const seen = `${HOSTILE}\\u202E`;
+  const all = { id: 'p', label: hostile, tool: hostile, detail: hostile, isOn: false, isFixed: false };
+  connect(page, [
+    { ...all, state: 'signedOut', signIn: [{ id: 'a', label: hostile }, { id: 'b', label: hostile }] },
+    { ...all, id: 'q', state: 'missing', install: { text: hostile, command: hostile } },
+    { ...all, id: 'r', state: hostile },
+  ], { open: true });
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('.program h3').textContent, seen);
+  assert.equal(page.$('.programhead .muted').textContent, seen);
+  assert.equal(page.$('.program p').textContent, seen);
+  assert.equal(buttons(page)[0].textContent, seen);
+  assert.equal(page.$('.program code').textContent, seen);
+  assert.equal(page.$$('.program')[1].querySelectorAll('p')[1].textContent, seen);
+  assert.equal(page.$$('.programstate')[2].textContent, 'Problem');
+});
+
+test('a redrawn Connect page keeps the focus on the same button', () => {
+  const page = start();
+  const two = (state, more) => [program('failed', { id: 'a' }), program(state, { id: 'b', ...more })];
+  const signIn = [{ id: 'x', label: 'X' }, { id: 'y', label: 'Y' }];
+  connect(page, two('signedOut', { signIn }), { open: true });
+  buttons(page)[2].focus();
+  connect(page, two('signedOut', { signIn, detail: 'changed' }));
+  assert.equal(page.document.activeElement, buttons(page)[2]);
+  assert.equal(page.document.activeElement.textContent, 'Y');
+  connect(page, two('checking'));
+  connect(page, two('ready'));
+  assert.equal(page.document.activeElement, page.$('[role="switch"]'));
+  connect(page, two('ready', { isOn: true }));
+  assert.equal(page.document.activeElement, page.$('[role="switch"]'));
+});
+
+test('changes cover the conversation; a file is asked for once, and Escape goes back', () => {
+  const page = open();
+  page.event({ type: 'busy', busy: true });
+  const changes = { type: 'changes', id: 'c', title: HOSTILE, files: [{ path: HOSTILE, status: 'M' }, { path: 'b', status: 'A' }, { path: 'p.png', status: 'D', note: 'Not a text file.' }] };
+  page.host(changes);
+  assert.equal(page.$('#changes').hidden, false);
+  assert.deepEqual(page.last(), { type: 'fileDiff', id: 'c', path: HOSTILE });
+  const toggles = page.$$('.changed .toggle');
+  toggles[2].click();
+  toggles[0].click();
+  toggles[0].click();
+  assert.equal(page.sent.filter((m) => m.type === 'fileDiff').length, 1);
+  page.host({ type: 'fileDiff', id: 'c', path: HOSTILE, diff: `+${HOSTILE}\n-x\n` });
+  assert.equal(page.$$('.changed .line')[0].textContent, `+${HOSTILE}`);
+  assert.equal(page.$('.counts').textContent, '+1−1');
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('#changes-filter').hidden, true);
+  page.$('#changes-open').click();
+  assert.deepEqual(page.last(), { type: 'openDiffs', id: 'c' });
+  page.key('Escape');
+  assert.deepEqual(page.last(), { type: 'changesClosed', id: 'c' });
+  assert.equal(page.$('#changes').hidden, true);
+  assert.equal(page.sent.some((m) => m.type === 'stop'), false);
+
+  page.host({ ...changes, files: Array.from({ length: 51 }, (_, i) => ({ path: `f${i}`, status: 'M' })) });
+  assert.equal(page.$('#changes-filter').hidden, false);
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(page.$('#changes').hidden, false);
+  page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [] });
+  assert.equal(page.$('#changes').hidden, true);
+});
+
+test('what leaves the panel is in a last group of the menu', () => {
+  const page = open();
+  page.$('#more').click();
+  assert.equal(page.$('#head .menutitle').textContent, 'Elsewhere');
+  assert.deepEqual(page.$$('#head .itemlabel').map((n) => n.textContent).slice(-3),
+    ['Side by side in the editor', 'Open in an editor tab', 'Open in terminal']);
+});
+
+test('a closed step is not measured, which would lay out the whole page for each one', () => {
+  const page = open();
+  const step = { type: 'tool', id: 'slow', kind: 'command', title: 'npm test', status: 'running', output: 'one\n' };
+  page.event(step);
+  const output = page.$('.tool .output');
+  let reads = 0;
+  Object.defineProperty(output, 'scrollHeight', { get: () => { reads += 1; return 0; } });
+  page.event({ ...step, output: 'one\ntwo\n' });
+  assert.equal(reads, 0);
+  page.$('.tool .toggle').click();
+  page.event({ ...step, status: 'done' });
+  assert.ok(reads > 0);
+});
+
+// ---------------------------------------------------------------- Switching the agent of a chat
+
+const two = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }, { id: 'local', label: 'Local', isLocal: true }];
+const offers = { astra: { models: [{ id: 'sol', label: 'Sol' }] } };
+const chat = (more) => open({ agents: two, offers, ...more });
+const astra = { ...task, agent: 'astra', agentLabel: 'Astra' };
+
+test('a model of another agent hands the chat over, and nothing can be sent until the host answers', () => {
+  const page = chat();
+  pick(page, 'Claude', 'Small', '#model');
+  assert.equal(page.last().type, 'setOptions');
+  assert.equal(page.$('#model').textContent, 'Claude · Small');
+  page.type('wait for it');
+  pick(page, 'Astra', 'Sol', '#model');
+  assert.deepEqual(page.last(), { type: 'switchAgent', key: 'k', agent: 'astra', model: 'sol' });
+  assert.equal(page.$('#model').textContent, 'Switching…');
+  assert.equal(page.$('#send').disabled, true);
+  page.type('wait for it, typed on');
+  assert.equal(page.$('#send').disabled, true);
+  const before = page.sent.length;
+  page.key('Enter', {}, page.$('#input'));
+  page.$('#model').click();
+  assert.equal(page.sent.length, before);
+  assert.equal(page.$('.menu'), null);
+  pick(chat(), 'Astra', 'Default', '#model');
+});
+
+test('the default model of another agent is sent as null', () => {
+  const page = chat();
+  pick(page, 'Local, free, on this computer', 'Default model', '#model');
+  assert.deepEqual(page.last(), { type: 'switchAgent', key: 'k', agent: 'local', model: null });
+});
+
+test('the model button comes back when the host does not switch', () => {
+  const answers = [
+    (page) => page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] }),
+    (page) => page.host({ type: 'dialogGone', id: 'd' }),
+    (page) => page.host({ type: 'toast', id: 't', level: 'error', text: 'No.' }),
+    (page) => page.wait(10_000),
+  ];
+  for (const answer of answers) {
+    const page = chat();
+    page.type('keep me');
+    pick(page, 'Astra', 'Sol', '#model');
+    answer(page);
+    assert.equal(page.$('#model').textContent, 'Claude');
+    assert.equal(page.$('#send').disabled, false);
+    assert.equal(page.$('#input').value, 'keep me');
+  }
+});
+
+test('the draft and the pictures move to the new chat, once, and never over its own', () => {
+  const page = chat();
+  paste(page, [image()]);
+  pick(page, 'Astra', 'Sol', '#model');
+  page.type('typed while switching');
+  const next = { type: 'init', place: 'sideBar', key: 'n', task: astra, events: [], cameFrom: 'k' };
+  page.host(next);
+  assert.equal(page.$('#model').textContent, 'Astra');
+  assert.equal(page.$('#input').value, 'typed while switching');
+  assert.equal(page.$$('#thumbs img').length, 1);
+  // Back to the old chat: it has nothing left, and a redraw of the new one takes nothing again.
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(page.$('#input').value, '');
+  assert.equal(page.$$('#thumbs img').length, 0);
+  page.type('later');
+  page.host({ type: 'init', place: 'sideBar', key: 'n', task: astra, events: [] });
+  page.type('');
+  page.host({ type: 'init', place: 'sideBar', key: 'n', task: astra, events: [], cameFrom: 'k' });
+  assert.equal(page.$('#input').value, '');
+
+  const own = chat();
+  own.host({ type: 'init', place: 'sideBar', key: 'n', task: astra, events: [] });
+  own.type('its own');
+  own.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  own.type('the other');
+  own.host(next);
+  assert.equal(own.$('#input').value, 'its own');
+  own.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(own.$('#input').value, 'the other');
+});
+
+test('the draft goes along every time the chat is switched, also back and forth', () => {
+  const page = chat();
+  const to = (key, shown, cameFrom) => page.host({ type: 'init', place: 'sideBar', key, task: shown, events: [], cameFrom });
+  to('n', astra, 'k');
+  to('k', task, 'n');
+  page.type('for the other one');
+  to('n', astra, 'k');
+  assert.equal(page.$('#input').value, 'for the other one');
+});
+
+test('in a review an agent that cannot review is greyed out', () => {
+  const page = chat({ task: { ...task, isReview: true } });
+  page.$('#model').click();
+  const item = entry(page, 'Default model', 'Local, free, on this computer · cannot review');
+  assert.equal(item.getAttribute('aria-disabled'), 'true');
+  item.click();
+  assert.ok(page.$('.menu'));
+  assert.equal(page.sent.some((m) => m.type === 'switchAgent'), false);
+  page.key('End');
+  assert.equal(page.document.activeElement.textContent, 'Connect more AIs…');
+  page.key('ArrowUp');
+  assert.equal(page.document.activeElement.textContent, 'Sol', 'the arrows pass over it');
+});
+
+test('another agent going on is a divider with its words', () => {
+  const event = { type: 'agent', agent: 'astra', label: 'Astra', from: 'claude', fromLabel: 'Claude', text: `Astra goes on ${HOSTILE}` };
+  assert.equal(run(event).entries.length, 1);
+  const page = chat({ task: astra, events: [event] });
+  const line = page.$('#log .handover');
+  assert.equal(line.textContent, `Astra goes on ${HOSTILE}`);
+  assert.equal(line.getAttribute('role'), 'heading');
+  assert.equal(page.$('#log img'), null);
+});
+
+// ---------------------------------------------------------------- Teams
+
+const member = (agent, label, more) => ({ key: agent, agent, label, isLead: false, isReview: false, isOut: false, isActive: true, status: 'idle', ...more });
+const teamOf = (more) => ({
+  id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: 'running', reason: '',
+  members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Astra', { status: 'needs you' }), member('local', 'Local', { isOut: true })],
+  ...more,
+});
+
+test('the team strip says the step in words and shows who is in it', () => {
+  const page = chat({ team: teamOf(), events: [] });
+  assert.equal(page.$('#team').hidden, false);
+  const line = () => page.$('#team .teamline').textContent;
+  assert.equal(line(), 'Team · step 2 of 4 · Astra needs your answer');
+  const members = page.$$('#team .member');
+  assert.deepEqual(members.map((n) => n.textContent), ['Claudeleadworking', 'Astraneeds you', 'Localleft out']);
+  assert.deepEqual(members.map((n) => n.classList.contains('out')), [false, false, true]);
+  assert.equal(page.$('#team .teambuttons'), null);
+  const calm = [member('claude', 'Claude', { isLead: true }), member('astra', 'Astra')];
+  page.event({ type: 'team', team: teamOf({ members: calm }) });
+  assert.equal(line(), 'Team · step 2 of 4 · Claude puts the work together');
+
+  const event = (more) => page.event({ type: 'team', team: teamOf(more) });
+  event({ step: 'work', members: calm });
+  assert.equal(line(), 'Team · step 1 of 4 · Everyone does the task');
+  assert.match(page.$('#team-live').textContent, /step 1 of 4/);
+  event({ step: 'check', members: calm });
+  assert.equal(line(), 'Team · step 3 of 4 · Astra checks the result');
+  event({ step: 'check', members: [member('claude', 'Claude', { isLead: true }), member('astra', 'Astra'), member('gemini', 'Gemini')] });
+  assert.equal(line(), 'Team · step 3 of 4 · Astra and Gemini check the result');
+  event({ step: 'fix', members: calm });
+  assert.equal(line(), 'Team · step 4 of 4 · Claude fixes what they found');
+  event({ kind: 'check', step: 'check', steps: ['check', 'fix'], members: calm });
+  assert.equal(page.$('#team .leadmark'), null, 'nobody leads a check');
+  assert.equal(line(), 'Team · step 1 of 2 · Astra checks the result');
+
+  page.$$('#team .member')[1].focus();
+  event({ step: 'fix', members: calm });
+  assert.equal(page.document.activeElement, page.$$('#team .member')[1], 'the focus stays');
+  page.document.activeElement.click();
+  assert.deepEqual(page.last(), { type: 'team', key: 'k', name: 'show', member: 'astra' });
+
+  event({ status: 'done', reason: 'Nobody found a problem.', members: calm });
+  const over = () => page.$('#team .teamover').textContent;
+  assert.equal(over(), 'The team has finished. Nobody found a problem. Claude has the result.');
+  event({ status: 'ended', reason: 'You ended the teamwork.' });
+  assert.equal(over(), 'The teamwork has ended. Claude and Astra are still working.');
+  event({ status: 'ended', reason: 'You ended the teamwork.', members: calm });
+  assert.equal(page.$('#team p'), null);
+  assert.equal(page.$$('#team .member').length, 2);
+  page.event({ type: 'team', team: null });
+  assert.equal(page.$('#team').hidden, true);
+});
+
+test('a state that the strip shows already is not drawn again', () => {
+  const page = chat({ team: teamOf(), events: [] });
+  const first = page.$('#team .member');
+  page.event({ type: 'team', team: teamOf() });
+  assert.equal(page.$('#team .member'), first);
+  page.event({ type: 'team', team: teamOf({ status: 'paused', reason: 'Stopped.' }) });
+  assert.notEqual(page.$('#team .member'), first);
+});
+
+test('the chat that is shown is marked in the strip, and a paused team has three buttons', () => {
+  const page = chat({ key: 'claude', team: teamOf({ status: 'paused', reason: `Astra was stopped. ${HOSTILE}` }) });
+  assert.deepEqual(page.$$('#team .member').map((n) => n.getAttribute('aria-current')), ['true', null, null]);
+  assert.equal(page.$('#team .teamline').textContent, 'Team · step 2 of 4 · Paused');
+  assert.equal(page.$('#team .teamreason').textContent, `Astra was stopped. ${HOSTILE}`);
+  assert.equal(page.$('#team img'), null);
+  const buttons = page.$$('#team .teambuttons button');
+  assert.deepEqual(buttons.map((n) => n.textContent), ['Try Again', 'Go On Without It', 'End']);
+  for (const [i, name] of ['retry', 'skip', 'end'].entries()) {
+    buttons[i].click();
+    assert.deepEqual(page.last(), { type: 'team', key: 'claude', name });
+  }
+  const before = page.sent.length;
+  buttons[0].click({ detail: 2 });
+  assert.equal(page.sent.length, before);
+});
+
+const menuLabels = (page) => {
+  page.$('#more').click();
+  const labels = page.$$('#head .itemlabel').map((n) => n.textContent);
+  page.$('#more').click();
+  return labels;
+};
+const said = [{ type: 'user', id: 'u', text: 'do it' }];
+
+test('the menu of a chat can have another AI check the work', () => {
+  const page = chat({ events: said });
+  page.$('#more').click();
+  entry(page, 'Have Another AI Check This…').click();
+  assert.deepEqual(entries(page).map((n) => n.querySelector('.itemlabel').textContent), ['Astra']);
+  assert.equal(page.$('#head .itemdetail').textContent,
+    'Astra reads the changes, and what it finds goes back to Claude, who fixes it. Sends up to 2 messages.');
+  entry(page, 'Astra').click();
+  assert.deepEqual(page.last(), { type: 'checkWith', key: 'k', agent: 'astra' });
+
+  const has = (more) => menuLabels(chat({ events: said, ...more })).includes('Have Another AI Check This…');
+  assert.equal(has({}), true);
+  assert.equal(has({ events: [] }), false);
+  assert.equal(has({ task: { ...task, isReview: true } }), false);
+  assert.equal(has({ team: teamOf() }), false);
+  assert.equal(has({ team: teamOf({ status: 'paused' }) }), false);
+  assert.equal(has({ team: teamOf({ status: 'done' }) }), true);
+  assert.ok(menuLabels(chat({ events: said })).includes('Hand over for review'));
+});
+
+test('a running team can be ended from the menu', () => {
+  const page = chat({ team: teamOf() });
+  page.$('#more').click();
+  entry(page, 'End the teamwork').click();
+  assert.deepEqual(page.last(), { type: 'team', key: 'k', name: 'end' });
+  assert.equal(menuLabels(chat({ team: teamOf({ status: 'paused' }) })).includes('End the teamwork'), false);
+});
+
+test('a task of a team says so in its second line', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { team: `team, leads ${HOSTILE}`, detail: '1 file changed' }), taskOf('2', { detail: 'x' })));
+  assert.deepEqual(page.$$('.taskdetail').map((n) => n.textContent), [`team, leads ${HOSTILE} · 1 file changed`, 'x']);
+});
+
+test('agent names that are also names of object parts are no trouble', () => {
+  const odd = [{ id: 'constructor', label: 'C' }, { id: 'toString', label: 'T' }];
+  const page = start({ agents: odd });
+  page.$('#start-model').click();
+  assert.equal(entries(page, 'C').length, 1);
+});
+
+test('a message that a team sent is not shown as typed by the user', () => {
+  const page = chat({ events: [{ type: 'user', id: '1', text: 'mine' }, { type: 'user', id: '2', text: 'Check it.', team: true }] });
+  assert.deepEqual(page.$$('#log .user').map((n) => n.textContent), ['mine', 'Sent by the teamCheck it.']);
 });

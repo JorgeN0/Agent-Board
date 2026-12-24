@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { startCodexSession } = require('../lib/codex-session');
+const ollama = require('../lib/ollama');
 
 const FAKE = path.join(__dirname, 'fakes', 'codex.js');
 
@@ -502,3 +503,195 @@ test('a resumed review stays read-only whatever was saved', async (t) => {
   assert.deepEqual(turnSettings(chat), [{}]);
   assert.equal(chat.records()[0].thread.sandbox, 'read-only');
 });
+
+// ---------------------------------------------------------------- A model on this computer
+
+const HERE = ['qwen', 'gemma'].map((id) => ({ id, label: id, detail: 'On this computer', efforts: [], images: false }));
+
+/** A chat with a model on this computer; `has` and `room` stand in for what Ollama answers. */
+function startLocal(t, { has = async () => HERE, room = async () => {}, ...options } = {}) {
+  t.mock.method(ollama, 'listModels', has);
+  const made = t.mock.method(ollama, 'makeRoom', room);
+  const chat = start(t, { isLocal: true, model: undefined, ...options });
+  return { ...chat, made: () => made.mock.calls.map((call) => call.arguments[0]) };
+}
+
+/** Stands in for a copy that takes until `done` is called. */
+function making() {
+  const held = {};
+  held.room = () => new Promise((resolve, reject) => Object.assign(held, { done: resolve, fail: reject }));
+  return held;
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const started = (chat) => chat.received('turn/start').map((params) => params.input[0].text);
+
+test('a model on this computer: Codex is asked for Ollama, and nothing about an account or limits', async (t) => {
+  const chat = startLocal(t);
+  chat.session.send('hello');
+  chat.session.refresh();
+  await idle(chat);
+  chat.session.send('spend');
+  await chat.next('turn', 2);
+  assert.deepEqual(chat.records()[0].thread, { cwd: chat.folder, model: 'agent-board/qwen', modelProvider: 'ollama', approvalPolicy: 'untrusted', approvalsReviewer: 'user' });
+  assert.deepEqual((await chat.next('about')).models, HERE);
+  assert.deepEqual(chat.received('account/read'), []);
+  assert.deepEqual(chat.received('model/list'), []);
+  assert.deepEqual(chat.received('account/rateLimits/read'), []);
+  assert.deepEqual([...chat.of('limits'), ...chat.of('notice')], []);
+});
+
+test('a model on this computer: another one can be chosen, but only one that is there', async (t) => {
+  const chat = startLocal(t, { options: { model: 'gemma' } });
+  await chat.next('session');
+  assert.equal(chat.records()[0].thread.model, 'agent-board/gemma');
+  assert.throws(() => chat.session.setOptions({ model: 'gpt-oss:120b-cloud' }), /is not on this computer/);
+});
+
+for (const [name, options, message] of [
+  ['Codex answers with another provider', { env: { CODEX_FAKE_PROVIDER: 'openai' } }, /did not say that it uses the models on this computer/],
+  ['Ollama is not running', { has: async () => { throw new Error('Ollama is not running on this computer.'); } }, /Ollama is not running/],
+  ['the chosen model is not there', { options: { model: 'gone' } }, /The model "gone" is not on this computer/],
+]) {
+  test(`a model on this computer: nothing is sent when ${name}`, async (t) => {
+    const chat = startLocal(t, options);
+    chat.session.send('hello');
+    assert.match((await chat.next('end')).error, message);
+    await chat.session.dispose();
+    assert.deepEqual(chat.received('turn/start'), []);
+    assert.deepEqual(chat.of('session'), []);
+  });
+}
+
+test('a model on this computer: opening a chat makes nothing', async (t) => {
+  const chat = startLocal(t);
+  await chat.next('session');
+  await chat.next('about');
+  chat.session.setOptions({ model: 'gemma' });
+  await sleep(50);
+  assert.deepEqual(chat.made(), []);
+});
+
+test('a model on this computer: its copy is made once, before the first turn, and only Codex sees its name', async (t) => {
+  const held = making();
+  const chat = startLocal(t, { room: held.room });
+  await chat.next('session');
+  chat.session.send('hello');
+  await sleep(50);
+  assert.deepEqual([chat.made(), started(chat)], [['qwen'], []]);
+  held.done();
+  await chat.next('turn');
+  chat.session.send('again');
+  await chat.next('turn', 2);
+  chat.session.setOptions({ model: 'gemma' });
+  chat.session.send('third');
+  await sleep(50);
+  assert.equal(started(chat).length, 2);
+  held.done();
+  await chat.next('turn', 3);
+  chat.session.setOptions({});
+  chat.session.send('fourth');
+  await chat.next('turn', 4);
+  assert.deepEqual(chat.made(), ['qwen', 'gemma']);
+  assert.deepEqual(chat.received('turn/start').map((params) => params.model), ['agent-board/qwen', 'agent-board/qwen', 'agent-board/gemma', 'agent-board/qwen']);
+  assert.equal((await chat.next('session')).model, 'qwen');
+  assert.deepEqual(chat.of('options').map((event) => event.model), ['qwen', 'gemma', 'qwen']);
+  assert.doesNotMatch(JSON.stringify(chat.events), /agent-board\//);
+});
+
+test('a model on this computer: a copy that cannot be made fails the turn, and another model works', async (t) => {
+  const room = async (id) => { if (id === 'qwen') throw new Error('Too small. Choose another one.'); };
+  const chat = startLocal(t, { room });
+  chat.session.send('hello');
+  assert.deepEqual(await chat.next('turn'), { type: 'turn', status: 'failed', error: 'Too small. Choose another one.' });
+  assert.equal(chat.of('busy').at(-1).busy, false);
+  assert.deepEqual([started(chat), chat.of('end')], [[], []]);
+  chat.session.setOptions({ model: 'gemma' });
+  chat.session.send('again');
+  assert.equal((await chat.next('turn', 2)).status, 'done');
+  assert.deepEqual(started(chat), ['again']);
+});
+
+test('a model on this computer: messages sent while its copy is made arrive in order', async (t) => {
+  const held = making();
+  const chat = startLocal(t, { room: held.room });
+  await chat.next('session');
+  chat.session.send('one');
+  chat.session.send('two');
+  held.done();
+  await chat.next('turn', 2);
+  assert.deepEqual(started(chat), ['one', 'two']);
+  assert.deepEqual(chat.made(), ['qwen']);
+});
+
+for (const how of ['done', 'fail']) {
+  test(`a model on this computer: stop while the copy is made sends nothing (${how})`, async (t) => {
+    const held = making();
+    const chat = startLocal(t, { room: held.room });
+    await chat.next('session');
+    chat.session.send('hello');
+    chat.session.stop();
+    held[how](new Error('no'));
+    await sleep(50);
+    assert.deepEqual(chat.of('turn'), [{ type: 'turn', status: 'stopped' }]);
+    assert.equal(chat.of('busy').at(-1).busy, false);
+    assert.deepEqual(started(chat), []);
+  });
+}
+
+test('a model on this computer: dispose while the copy is made sends nothing', async (t) => {
+  const held = making();
+  const chat = startLocal(t, { room: held.room });
+  await chat.next('session');
+  chat.session.send('hello');
+  await chat.session.dispose();
+  const count = chat.events.length;
+  held.done();
+  await sleep(50);
+  assert.equal(chat.events.length, count);
+  assert.deepEqual(started(chat), []);
+});
+
+test('a model on this computer: Codex\'s own reviewer cannot be chosen', async (t) => {
+  assert.throws(() => startCodexSession({ program: FAKE, isLocal: true, options: { mode: 'auto' } }), /cannot use the mode/);
+  const chat = startLocal(t);
+  await chat.next('session');
+  assert.throws(() => chat.session.setOptions({ mode: 'auto' }), /cannot use the mode/);
+});
+
+test('a model on this computer: a resumed conversation also asks about everything, and only the user answers', async (t) => {
+  const chat = startLocal(t, { resume: 'earlier' });
+  await chat.next('session');
+  assert.deepEqual(chat.records()[0].thread, {
+    threadId: 'earlier', excludeTurns: true, cwd: chat.folder, model: 'agent-board/qwen', modelProvider: 'ollama',
+    approvalPolicy: 'untrusted', approvalsReviewer: 'user',
+  });
+});
+
+test('a model on this computer: back to "ask" after a plan, it asks about everything again', async (t) => {
+  const chat = startLocal(t);
+  await chat.next('session');
+  chat.session.setOptions({ mode: 'plan' });
+  chat.session.send('one');
+  await chat.next('turn');
+  chat.session.setOptions({ mode: 'ask' });
+  chat.session.send('two');
+  await chat.next('turn', 2);
+  const { approvalPolicy, approvalsReviewer } = chat.received('turn/start')[1];
+  assert.deepEqual([approvalPolicy, approvalsReviewer], ['untrusted', 'user']);
+});
+
+for (const [name, env, error] of [
+  ['a program that never answers is ended, with a message', { CODEX_FAKE_MUTE: '1' }, /did not answer in time, so nothing was sent/],
+  ['a program that has answered is left to take its time', {}, undefined],
+]) {
+  test(name, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const chat = start(t, { env });
+    chat.session.send('slow');
+    if (!error) await chat.next('session');
+    t.mock.timers.tick(60_000);
+    if (error) assert.match(chat.of('end')[0].error, error);
+    else assert.deepEqual(chat.of('end'), []);
+    t.mock.timers.reset();
+  });
+}

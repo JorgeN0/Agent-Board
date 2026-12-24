@@ -1,7 +1,8 @@
 'use strict';
 
 // Runs suite.js inside a real VS Code, on a throwaway repo, profile and fake agent.
-// VSCODE_BINARY picks another VS Code; KEEP=1 keeps the temporary folder.
+// On Linux no window appears, unless SHOW=1. VSCODE_BINARY picks another VS Code; KEEP=1 keeps the
+// temporary folder.
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -10,6 +11,7 @@ const { makeRepo } = require('../helpers');
 const { STEPS } = require('./suite');
 
 const LIMIT = 60_000;
+const HIDDEN = process.platform === 'linux' && process.env.SHOW !== '1';
 const repo = path.resolve(__dirname, '../..');
 
 const fakes = path.join(repo, 'test', 'fakes');
@@ -25,6 +27,10 @@ function setUp(root, group) {
   const agent = path.join(root, 'fake-agent');
   fs.mkdirSync(out);
   fs.mkdirSync(path.join(user, 'User'), { recursive: true });
+  // The fake agents of the team say only that they are done, whatever words its messages hold.
+  fs.mkdirSync(path.join(root, 'script'));
+  fs.writeFileSync(path.join(root, 'script', 'only-listed'), '');
+  for (const name of ['claude', 'astra']) fs.writeFileSync(path.join(root, 'script', `project-crew-${name}.${name}.json`), '[]');
   // Written under another name first, so the suite never reads half a file.
   fs.writeFileSync(agent, `#!${process.execPath}
 const fs = require('fs');
@@ -54,6 +60,7 @@ function launch({ root, main, group, out, user }, report) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(VSCODE|ELECTRON)_/.test(name)));
   Object.assign(env, {
     AGENT_BOARD_TEST_OUT: out,
+    AGENT_BOARD_TEST_SCRIPT: path.join(root, 'script'),
     AGENT_BOARD_TEST_REPORT: report,
     AGENT_BOARD_TEST_GROUP: group,
     ANTHROPIC_API_KEY: 'must-not-arrive',
@@ -64,6 +71,7 @@ function launch({ root, main, group, out, user }, report) {
     `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`,
     `--user-data-dir=${user}`,
     `--extensions-dir=${path.join(root, 'ext')}`,
+    ...(HIDDEN ? ['--ozone-platform=headless'] : []),
     '--disable-workspace-trust',
     '--skip-welcome',
     '--skip-release-notes',

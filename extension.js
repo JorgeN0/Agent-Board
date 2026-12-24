@@ -5,24 +5,28 @@
 const path = require('node:path');
 const vscode = require('vscode');
 const chat = require('./lib/chat');
+const dialogs = require('./lib/dialogs');
 const tabs = require('./lib/tabs');
 const { createBoard, createStatus, notifier, loadProject } = require('./lib/board');
 const { createCommands, originals, ORIGINAL_SCHEME } = require('./lib/commands');
 const { openNotes } = require('./lib/task-notes');
 
-// Run on a row. Without one, the row that is selected in the list is meant.
+// Run on a row, and do nothing without one.
 const ON_ROW = [
-  'openAgent', 'openInTab', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
+  'openAgent', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
   'restore', 'openFolder',
 ];
 // These ask which task when they are not run on a row, so they also work from the command palette.
 const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
 const ALONE = ['sideBySide', 'nextQuestion', 'usage'];
+// What the list in the panel may run: on a task, and without one.
+const FROM_PANEL = [...ON_ROW, ...ASKS];
+const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect'];
 
 function activate(context) {
   const notes = openNotes(context.globalState);
   const board = createBoard(notes);
-  const { view, titleOf, redraw, refresh } = board;
+  const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
   const commands = createCommands({ notes, titleOf, storage });
@@ -37,20 +41,19 @@ function activate(context) {
   const command = (name, run, subject = () => '') =>
     vscode.commands.registerCommand(`agentBoard.${name}`, async (...args) => {
       const key = `${name} ${subject(...args)}`;
-      if (running.has(key)) return;
+      if (running.has(key)) return void dialogs.showOpen(); // It may be waiting for an answer.
       running.add(key);
       try {
         return await run(...args);
       } catch (error) {
-        vscode.window.showErrorMessage(`Agent Board: ${error.message}`);
+        dialogs.tell('error', error.message);
       } finally {
         running.delete(key);
         refresh();
       }
     });
-  // A group's heading is not a task.
+  // A menu may hand over something that is not a row.
   const taskRow = (row) => (row?.task ? row : undefined);
-  const selected = (row) => taskRow(row) || taskRow(view.selection[0]);
   const refreshIfOurs = (terminal) => {
     if (tabs.isOurTerminal(terminal)) refresh();
   };
@@ -65,14 +68,20 @@ function activate(context) {
 
   // Only the end of a turn can have changed files, so otherwise the rows are not read again.
   const chatChanged = (changedChat) => {
-    const count = chat.waiting();
-    view.badge = count ? { value: count, tooltip: `${count} ${count === 1 ? 'question' : 'questions'} for you` } : undefined;
+    chat.setBadge(chat.waiting());
     notify(changedChat);
     if (changedChat.status() === 'idle') return refresh();
     redraw();
     // Without a project there is nothing to bring back.
     if (!changedChat.isReview) bringBack(changedChat.task).catch(() => {});
   };
+
+  async function runOnTask(name, id) {
+    if (!(id === undefined ? FROM_PANEL_ALONE : FROM_PANEL).includes(name)) return undefined;
+    const row = id === undefined ? undefined : await board.rowOf(id);
+    if (id !== undefined && !row) throw new Error('That task is not in the list any more.');
+    return vscode.commands.executeCommand(`agentBoard.${name}`, row);
+  }
 
   // What the buttons in a chat's page may run.
   const onAction = (name, task, data) => {
@@ -92,23 +101,23 @@ function activate(context) {
   context.subscriptions.push(
     board,
     status,
-    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf }),
+    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, runOnTask, onShown: refresh }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
-    // A click in the list may hand over a row, which also names an agent.
-    command('newTask', (data) => commands.newTask(data?.agent && !data.task ? data : undefined)),
+    // Only what names an agent says which task to make.
+    command('newTask', (data) => commands.newTask(data?.agents ? data : undefined)),
     command('refresh', () => {}),
     command('toggleGroups', () => {
       const config = vscode.workspace.getConfiguration('agentBoard');
       return config.update('groupTasks', config.get('groupTasks') === false, vscode.ConfigurationTarget.Global);
     }),
+    command('connect', () => chat.openConnect()),
     command('addToChat', commands.addToChat),
     ...ON_ROW.map((name) => command(name, async (clicked) => {
-      const row = selected(clicked);
+      const row = taskRow(clicked);
       if (row) await commands[name](row);
-    }, (clicked) => selected(clicked)?.task.folder)),
+    }, (clicked) => taskRow(clicked)?.task.folder)),
     ...ASKS.map((name) => command(name, (clicked) => commands[name](taskRow(clicked)), (clicked) => taskRow(clicked)?.task.folder)),
     ...ALONE.map((name) => command(name, () => commands[name]())),
-    view.onDidChangeVisibility(({ visible }) => visible && refresh()),
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
     ...tabs.watch(),
     vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('agentBoard.groupTasks') && redraw()),

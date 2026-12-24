@@ -1,16 +1,16 @@
 # Agent Board
 
-A small VS Code extension for running two coding agents on the same Git project at the same time, without them overwriting each other. Each task gets its own folder and branch, with one agent working in it.
+A small VS Code extension for running several coding agents on the same Git project at the same time, without them overwriting each other. Each task gets its own folder and branch, with one agent working in it.
 
-You talk to both agents in a chat inside VS Code. Behind it run the normal `claude` and `codex` programs, with your own sign-in. Agent Board never sees your logins and never pushes. It merges, removes or undoes something only when you press the button for it and confirm.
+You talk to the agents in a chat inside VS Code. Behind it run their normal programs, such as `claude` and `codex`, with your own sign-in. Agent Board never sees your logins and never pushes. It merges, removes or undoes something only when you press the button for it and confirm.
 
-For personal use. It is not made or endorsed by Anthropic or OpenAI.
+For personal use. It is not made or endorsed by Anthropic, OpenAI, Google, xAI or any other maker of these programs.
 
 ## What you need
 
 - VS Code 1.151 or newer
 - Git
-- `claude` and `codex`, installed and already signed in
+- At least one agent's program, such as `claude` or `codex`. You can sign in from Agent Board.
 
 Only Linux has been tried.
 
@@ -20,38 +20,92 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.3.0.vsix
+code --install-extension agent-board-0.5.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
 
 ## Use
 
-Open your project folder and click the Agent Board icon on the left. Your tasks are listed there. The chat opens on the right; you can drag it to another place, as with any VS Code panel.
+Open your project folder and click the Agent Board icon on the left. Everything happens in that one panel: your tasks are at the top, with a box to write a new one at the bottom. Click a task to open its chat, and the arrow at the top left to go back. The agent keeps working meanwhile. The changes and every question Agent Board asks appear there too. Nothing opens in an editor tab or a terminal unless you choose that.
+
+If you would rather have the panel on the right, drag its icon to the bar on that side.
 
 ### Start a task
 
-Press **+**, write what should be done, choose **Claude**, **Astra** or **Both**, and press **Start**. "Astra" is Codex.
+Write what should be done and press Enter. The button in the box, such as **Claude**, shows which AI gets it. Click it to choose another AI or model. "Astra" is Codex.
 
-Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`. With **Both**, each agent gets its own copy of the same task. Compare the results with **Compare Tasks** and keep the one you like.
+Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
 
-### The task list
+### Switch to another AI in a chat
+
+The same button is in every chat, with every model you have connected. If you pick one of another AI, that AI takes over the chat:
+
+- The first one stops, and you are asked before that if it is still working. Two AIs never work in one folder at the same time.
+- Nothing is sent when you switch. Your next message takes along what was said so far, shortened if it is very long. So you can plan with one AI and build with another.
+- If you go back, the first AI still knows its own part and gets only what it missed.
+- The chat goes back to the mode that asks, unless it was in Plan.
+
+The new AI's maker gets that conversation. This also counts for a chat that ran on a local model before.
+
+### Use several AIs at once
+
+**Use several AIs** above the box gives one task to two, three or four of them. Each works in a folder of its own, all at the same time. There are two ways:
+
+- **Compare**: each does it alone. Look at the results with **Compare with...** and keep the one you like.
+- **Work together**: they are a team, and one of them leads.
+  1. Everyone does the task.
+  2. The lead gets what the others wrote and changed, and puts the best of it together in its own folder.
+  3. The others check the result.
+  4. The lead fixes what they found. If they found nothing, this step is left out.
+
+The result is in the lead's task. The other tasks stay in the list until you remove them. A team uses your plans more than one agent does: at most 5 messages for two AIs, 7 for three and 9 for four. You see the number before you start. A bar at the top of the chat shows the step and who is at work. If one of them fails or you stop it, the team waits until you choose **Try Again**, **Go On Without It** or **End**. After **End** nothing more is sent, but an AI that is in the middle of something finishes it, unless you stop it in its chat. It also waits after you reload VS Code.
+
+To have work checked that is already there, choose **Have Another AI Check This...** in the **...** menu of its chat. Claude or Astra reads the changes, and what it finds goes back to the first AI, which fixes it. That takes at most 2 messages.
+
+### Connect AI models
+
+**Connect more AIs...** at the end of the model menu shows which AI programs are on your computer and whether they are signed in. It is in the **...** menu above your tasks too.
+
+| Name | Program | What it uses |
+|---|---|---|
+| **Claude** | Claude Code | Your Claude plan |
+| **Astra** | Codex | Your ChatGPT plan |
+| **Gemini** | Antigravity, `agy` | Your Google account. Google ended personal sign-in for the older Gemini CLI on 18 June 2026. |
+| **Grok** | Grok Build, `grok` | Your Grok account. Not tried yet. |
+| **Local** | Ollama, through Codex | Models on this computer. Free. |
+
+GitHub Copilot, Cursor, Qwen, Kimi and Mistral Vibe appear too if their programs are installed. They have not been tried yet.
+
+- **Sign in** starts the program's own sign-in, in your browser. Agent Board does not see your password or keys.
+- Claude and Astra are always on. The others stay off until you turn them on, and you can turn them off again. An agent that you turn off finishes what it is doing first.
+- Agent Board can check that Claude, Astra and Gemini use a plan. For the others it cannot see what they charge, so look at your account there first. Environment variables that look like keys are not passed on to any agent but Claude and Astra.
+- Every agent sends your code to its maker, except Local.
+- Agents other than Claude and Astra have no terminal, cannot continue in a copy of a chat, and cannot review, because nothing holds them to reading only. In a team they check the result from a folder of their own.
+
+**Local** needs [Ollama](https://ollama.com/download) and a model that can use tools, for example `ollama pull qwen3.5`. Ollama gives a model too little room for this work, so Agent Board adds a copy with more room of each model you use. The copies start with `agent-board/`, take almost no space, and go away when you turn Local off. It asks before every command, also one that only reads. The parts of Codex that go online, such as your ChatGPT apps, plugins and web search, are switched off.
+
+Expect weaker work than from the others, and answers that take a minute or more on a laptop. In a small test `qwen3.5:9b` found and fixed a bug in two minutes, and the older `qwen2.5:7b` looked at the same file and said that it was fine.
+
+### Your tasks
 
 Tasks are grouped: **Needs you**, **Working**, **Ready for review**, **Idle** and **Done**. A blue dot means that an agent finished while you were looking elsewhere. A number on the Agent Board icon says how many questions wait for you.
 
-Right-click a task for everything you can do with it:
+Click a task to open its chat. Its **...** menu has everything else:
 
 | Action | What it does |
 |---|---|
-| **Open Agent** (or click the row), **Open in a Tab** | Shows the chat of that task. |
-| **Review Changes** | Opens everything the task changed as diffs: committed, uncommitted and new files. |
-| **Hand Over for Review** | Asks the other agent to review the work, read-only. |
-| **Compare Tasks** | Shows the differences between two tasks. |
-| **Finish Task** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
-| **Rename**, **Pin**, **Mark as Unread**, **Mark as Done** | Keep the list tidy. Renaming changes only the title you see. |
+| **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
+| **Hand over for review** | Asks the other agent to review the work, read-only. |
+| **Compare with...** | Shows the differences between two tasks. |
+| **Finish task...** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
+| **Rename...**, **Pin**, **Mark as unread**, **Mark as done** | Keep the list tidy. Renaming changes only the title you see. |
 | **Stop** | Stops the agent. |
+| **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
-The status bar shows how much of both plans is used. Click it for details.
+The status bar and the bottom of the panel show how much of your Claude and ChatGPT plans is used. The other programs do not say.
+
+While the panel is hidden, VS Code shows a short message when an agent finishes or needs an answer. You can switch off the first kind with `agentBoard.notifyWhenDone`.
 
 ### The chat
 
@@ -59,7 +113,7 @@ The status bar shows how much of both plans is used. Click it for details.
 - **Questions**: before an agent does something that needs permission, you see exactly what it wants, with buttons to allow or deny it. "Allow for this conversation" lasts until its program ends, so it may ask again later.
 - **Enter** sends, **Shift+Enter** makes a new line, **Esc** stops the agent. A message you send while it works waits above the box until it is done; you can change it, remove it or send it right away.
 - Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
-- **Model and mode** are below the box. Every new chat starts in the mode that asks:
+- **Mode and model** are below the box. Every new chat starts in the mode that asks:
 
 | Mode | Claude | Astra |
 |---|---|---|
@@ -68,9 +122,11 @@ The status bar shows how much of both plans is used. Click it for details.
 | **Accept edits** | Edits files in the task without asking; most commands still ask | Not offered: it already edits inside the task's folder |
 | **Auto** | Claude decides what is safe to do without asking | Codex's own reviewer decides |
 
+Gemini and the others have the modes that their own programs offer. If one changes by itself to a mode that asks you less, Agent Board changes it back, and ends the chat if that does not work.
+
 - **Undo**: point at one of your messages and choose to change the files back to before it. A copy of the present files is saved first, so you can get them back. Commits stay. What Git ignores is not touched.
-- **Send to the other agent** puts an answer into the other agent's message box. You decide whether to send it.
-- The **...** menu has a new task, earlier conversations, continuing in a copy, export, and moving the conversation to a terminal.
+- **Send to the other agent** puts an answer into the message box of the agent that works on or reviews the same task. You decide whether to send it.
+- The **...** menu has a new task, a check by another AI, earlier conversations, continuing in a copy, and saving the chat as a file. Under **Elsewhere** it can show chats side by side in the editor, or move the conversation to a terminal.
 - Closing or reloading VS Code stops the agents. The conversations are still there afterwards; send a message to continue.
 - An agent that is idle and not shown for 10 minutes is ended to save memory. Your next message starts it again. Something it had left running, such as a development server, ends too.
 
@@ -78,7 +134,7 @@ Conversations and pictures are kept on your computer, in VS Code's own storage.
 
 ### Finish a task
 
-**Finish Task** merges only when everything is committed, both in the task and in the main folder. If something is missing it says what, and can ask the agent to commit for you. If both sides changed the same lines, nothing is touched. It never pushes.
+**Finish task...** merges only when everything is committed, both in the task and in the main folder. If something is missing it says what, and can ask the agent to commit for you. If both sides changed the same lines, nothing is touched. It never pushes.
 
 After that it offers to remove the task's folder and branch, and lists the files Git ignores, such as `.env`, because those are saved nowhere else. Git itself refuses to remove anything that is not merged.
 
@@ -93,7 +149,7 @@ After that it offers to remove the task's folder and branch, and lists the files
 - Terminal tabs are matched to tasks by name. If you rename one yourself, Agent Board loses track of it after a window reload.
 - During a rebase a task disappears from the list, because it is not on a branch. It comes back when the rebase is finished.
 - If several folders are open in one window, only the first is used.
-- **Review Changes** opens at most 300 files, your edits first, because thousands of diffs can freeze VS Code. If you hit this, a generated folder is probably missing from `.gitignore`.
+- **Changes** lists at most 1,000 files, edits to existing files first. If you hit this, a generated folder is probably missing from `.gitignore`. Its button **Open in the editor** shows the same in VS Code's own diff editor, at most 300 files.
 - Submodules are counted as changes but not shown as diffs. You cannot create tasks inside a submodule.
 
 ### If you use terminals: turn off terminal revival
@@ -112,14 +168,21 @@ These can only be set for your computer, not by a project, so a project cannot c
 
 | Setting | Default |
 |---|---|
-| `agentBoard.openIn`: where agents open, `sideBar`, `tab` or `terminal` | `sideBar` |
+| `agentBoard.openIn`: where agents open: `sideBar` (the panel), `tab` or `terminal` | `sideBar` |
 | `agentBoard.claudePath` | `claude` |
 | `agentBoard.codexPath` | `codex` |
 | `agentBoard.astraModel` | `gpt-6.3-astra` |
+| `agentBoard.programs`: where the other agents' programs are, such as `{ "gemini": "/home/you/bin/agy" }` | empty |
+| `agentBoard.groupTasks`: sort the tasks into groups | on |
+| `agentBoard.notifyWhenDone`: say so when an agent finishes | on |
+
+Keys: `Alt+Shift+N` new task, `Alt+Shift+Q` next question, `Alt+Shift+K` add the selected code to the chat.
 
 If Agent Board says it could not find a program, put its full path here (`command -v claude` prints it).
 
 ## Billing
+
+This is about Claude and Astra. For the others, see [Connect AI models](#connect-ai-models).
 
 Claude starts without `ANTHROPIC_API_KEY` and the other environment variables that make Claude Code bill something other than your plan.
 
@@ -145,9 +208,12 @@ Plain JavaScript, with no dependencies and no build step.
 - `lib/git.js`, with `lib/checkpoints.js` (undo) and `lib/finish.js` (merge and remove), is all Git access. `lib/git-run.js` has the fixed list of allowed Git commands. Push is not on it, and nothing that forces.
 - `lib/agents.js`: prompts, and the exact arguments for each agent.
 - `lib/tabs.js`: starting, finding and placing terminal tabs.
-- `lib/chat.js`, `lib/conversation.js`, `lib/claude-session.js`, `lib/codex-session.js` and `media/`: the chats. `docs/chat-panel.md` explains how they fit together.
+- `lib/connect.js`: which agents are installed, signed in and turned on. `lib/ollama.js`: the local models.
+- `lib/dialogs.js`: every question and message to you, shown in the panel. `lib/changes-view.js`: the changes.
+- `lib/chat.js`, `lib/conversation.js`, `lib/claude-session.js`, `lib/codex-session.js`, `lib/acp-session.js` (Gemini, Grok and others) and `media/`: the chats. `docs/chat-panel.md` explains how they fit together.
+- `lib/handover.js`: what the next AI is told when you switch. `lib/team.js`: the steps of a team, connected to the chats by `lib/team-chats.js`. `lib/changes-text.js`: the changes of a task as text for another AI.
 
 Tests:
 
 - `npm test`: quick tests on throwaway repos, with a stand-in for VS Code.
-- `npm run test:vscode`: opens two real VS Code windows for about 15 seconds, with temporary profiles, throwaway repos and fake agents. Your own settings and logins are not used.
+- `npm run test:vscode`: runs two real VS Codes for about 15 seconds, with temporary profiles, throwaway repos and fake agents. On Linux you see no windows, unless you set `SHOW=1`. Your own settings and logins are not used.

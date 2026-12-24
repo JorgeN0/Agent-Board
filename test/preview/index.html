@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat panel preview</title>
-<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none ?open=model|slash|more|hover and ?place=sideBar. The body is a copy of media/chat-body.html. -->
+<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none|home (none: home without tasks), ?open=model|slash|more|hover|task|connect|compare, ?team=running|paused|done, ?dialog=confirm|pick|input, ?toasts=1, ?changes=1 and ?place=sideBar. The body is a copy of media/chat-body.html. -->
 <style>
 :root {
   --vscode-foreground: #cccccc;
@@ -35,6 +35,8 @@
   --vscode-editorWarning-foreground: #cca700;
   --vscode-editorWidget-background: #252526;
   --vscode-toolbar-hoverBackground: #5a5d5e50;
+  --vscode-list-hoverBackground: #2a2d2e;
+  --vscode-list-inactiveSelectionBackground: #37373d;
   --vscode-font-family: system-ui, sans-serif;
   --vscode-font-size: 13px;
   --vscode-editor-font-family: monospace;
@@ -68,12 +70,15 @@
   --vscode-editorWarning-foreground: #895503;
   --vscode-editorWidget-background: #f8f8f8;
   --vscode-toolbar-hoverBackground: #b8b8b850;
+  --vscode-list-hoverBackground: #f0f0f0;
+  --vscode-list-inactiveSelectionBackground: #e4e6f1;
 }
 </style>
 <link rel="stylesheet" href="../../media/chat.css">
 </head>
 <body>
 <header class="head" id="head">
+  <button type="button" class="quiet home" data-action="newTask" data-icon="back" title="Back to your tasks" aria-label="Back to your tasks"></button>
   <span class="state" id="state" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="state-word">Idle</span></span>
   <div class="who">
     <span class="title" id="title"></span>
@@ -83,11 +88,13 @@
   <nav class="actions" aria-label="Task actions">
     <button type="button" class="quiet" data-action="reviewChanges" data-icon="changes" title="Changes" aria-label="Changes"><span class="label">Changes</span></button>
     <button type="button" class="quiet" data-action="handOver" data-icon="handover" title="Hand over for review" aria-label="Hand over"><span class="label">Hand over</span></button>
-    <button type="button" class="quiet" data-action="workChat" data-icon="back" title="Back to the chat that does the work" aria-label="Back to the chat that does the work"><span class="label">Back to work</span></button>
+    <button type="button" class="quiet" data-action="workChat" data-icon="edit" title="Back to the chat that does the work" aria-label="Back to the chat that does the work"><span class="label">Back to work</span></button>
     <button type="button" class="quiet" data-action="newChat" data-icon="plus" title="New conversation" aria-label="New conversation"><span class="label">New conversation</span></button>
     <button type="button" class="quiet" id="more" data-icon="more" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"></button>
   </nav>
 </header>
+<section class="team" id="team" aria-label="Teamwork" hidden></section>
+<div class="sr" id="team-live" aria-live="polite"></div>
 <div class="find" id="find" role="search" hidden>
   <input type="text" id="find-input" aria-label="Find in this chat" placeholder="Find in this chat">
   <span class="muted" id="find-count" aria-live="polite"></span>
@@ -100,33 +107,78 @@
     <div class="empty" id="empty" hidden>
       <p id="empty-text"></p>
     </div>
-    <div class="start" id="start" hidden>
-      <label class="startlabel" for="start-input">What should be done?</label>
-      <textarea id="start-input" rows="4" placeholder="Fix the total in the shopping cart"></textarea>
-      <label for="start-name">Short name (optional)</label>
-      <input type="text" id="start-name" maxlength="40">
-      <div class="thumbs" id="start-thumbs" hidden></div>
-      <p class="refused" id="start-refused" role="status" hidden></p>
-      <fieldset class="whom">
-        <legend>Who should do it?</legend>
-        <label><input type="radio" name="whom" id="who-claude" value="claude" checked> Claude</label>
-        <label><input type="radio" name="whom" id="who-astra" value="astra"> Astra</label>
-        <label><input type="radio" name="whom" id="who-both" value="both"> Both</label>
-      </fieldset>
-      <div class="tools">
-        <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
-        <button type="button" class="quiet pick" id="start-model" aria-haspopup="menu" aria-expanded="false"></button>
-        <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
-      </div>
-      <p class="refused" id="start-note" role="status" hidden></p>
-      <div id="start-menu"></div>
-      <button type="button" class="primary" id="start-go">Start</button>
-      <div class="limits" id="start-limits"></div>
-      <input type="file" id="start-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-    </div>
     <div class="log" id="log"></div>
   </main>
   <button type="button" class="jump" id="jump" data-icon="down" hidden>Jump to latest</button>
+  <section class="start" id="start" aria-labelledby="tasks-title" hidden>
+    <div class="taskshead">
+      <h2 id="tasks-title">Your tasks</h2>
+      <button type="button" class="quiet small" id="tasks-more" data-icon="more" title="Refresh, plan usage, connect" aria-label="More for the list" aria-haspopup="menu" aria-expanded="false"></button>
+    </div>
+    <div class="tasks" id="tasks">
+      <p class="muted welcome" id="welcome" hidden>No tasks yet. Each task gets its own folder and branch, so agents never get in each other's way.</p>
+      <p class="muted" id="tasks-message" hidden></p>
+      <div id="tasklist"></div>
+    </div>
+    <div class="newtask">
+      <button type="button" class="quiet textbtn" id="start-several" aria-expanded="false" aria-controls="start-team">Use several AIs</button>
+      <div class="teamsetup" id="start-team" role="group" aria-label="Use several AIs" hidden>
+        <button type="button" class="quiet textbtn" id="start-one">Use one AI</button>
+        <fieldset>
+          <legend>Who?</legend>
+          <div id="start-who"></div>
+        </fieldset>
+        <fieldset>
+          <legend>How?</legend>
+          <label class="option"><input type="radio" id="start-together" name="start-how"><span class="words">Work together<span class="itemdetail muted">They all do it, then the first one puts the best together and the others check it.</span></span></label>
+          <label class="option"><input type="radio" id="start-comparing" name="start-how"><span class="words">Compare<span class="itemdetail muted">Each does it alone, and you pick.</span></span></label>
+        </fieldset>
+        <fieldset id="start-leads">
+          <legend>Who leads?</legend>
+          <div id="start-lead"></div>
+        </fieldset>
+        <p class="muted" id="start-cost" role="status"></p>
+      </div>
+      <p class="refused" id="start-note" role="status" hidden></p>
+      <p class="refused" id="start-refused" role="status" hidden></p>
+      <div class="popup" id="start-menu"></div>
+      <div class="composer" id="start-composer">
+        <div class="thumbs" id="start-thumbs" hidden></div>
+        <textarea id="start-input" rows="2" aria-label="What should be done?" placeholder="What should be done?"></textarea>
+        <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Short name (optional)" hidden>
+        <div class="tools">
+          <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+          <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
+          <button type="button" class="quiet pick" id="start-model" aria-haspopup="true" aria-expanded="false"></button>
+          <button type="button" class="primary send" id="start-go" data-icon="send" title="Start the task" aria-label="Start the task"></button>
+        </div>
+      </div>
+      <div class="limits" id="start-limits"></div>
+      <input type="file" id="start-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    </div>
+  </section>
+  <section class="changes" id="changes" aria-labelledby="changes-title" hidden>
+    <div class="changeshead">
+      <button type="button" class="quiet" id="changes-back" data-icon="back">Back</button>
+      <h2 id="changes-title"></h2>
+      <button type="button" class="quiet" id="changes-open">Open in the editor</button>
+    </div>
+    <p class="muted" id="changes-detail" hidden></p>
+    <input type="text" id="changes-filter" placeholder="Type to filter the files" aria-label="Filter the files" hidden>
+    <ul id="changes-files"></ul>
+  </section>
+  <section class="connect" id="connect" aria-labelledby="connect-title" hidden>
+    <div class="changeshead">
+      <button type="button" class="quiet" id="connect-back" data-icon="back">Back</button>
+      <h2 id="connect-title">Connect AI models</h2>
+    </div>
+    <p id="connect-why" role="status" hidden></p>
+    <p class="muted" id="connect-wait">Checking…</p>
+    <ul id="connect-cards"></ul>
+    <p class="muted">Each program signs in by itself, in your browser. Agent Board never sees your password or keys.</p>
+    <div class="sr" id="connect-live" aria-live="polite"></div>
+  </section>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 </div>
 <footer class="bottom">
   <div class="queue" id="queue" role="region" aria-label="Messages waiting to be sent" hidden></div>
@@ -138,8 +190,8 @@
     <div class="tools">
       <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
       <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
-      <button type="button" class="quiet pick" id="model" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
+      <button type="button" class="quiet pick" id="model" aria-haspopup="true" aria-expanded="false"></button>
       <button type="button" class="primary send" id="send"></button>
     </div>
   </div>
@@ -159,6 +211,11 @@
 <script src="../../media/composer.js"></script>
 <script src="../../media/start.js"></script>
 <script src="../../media/find.js"></script>
+<script src="../../media/dialogs.js"></script>
+<script src="../../media/tasks.js"></script>
+<script src="../../media/connect.js"></script>
+<script src="../../media/changes.js"></script>
+<script src="../../media/team.js"></script>
 <script src="../../media/chat.js"></script>
 </body>
 </html>

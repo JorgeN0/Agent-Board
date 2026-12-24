@@ -8,6 +8,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const script = require('./script');
 
 const args = process.argv.slice(2);
 const resume = args.indexOf('--resume');
@@ -127,7 +128,15 @@ const status = () => send({ type: 'system', subtype: 'status', status: null, per
 function reply(content) {
   const text = Array.isArray(content) ? content.find((part) => part.type === 'text')?.text ?? '' : content;
   send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', permissionMode });
-  if (text.startsWith('ask ')) { // Exactly the question the test describes.
+  const step = script('claude');
+  if (step) {
+    if (step.ask) runEcho();
+    else if (step.slow) slow();
+    else {
+      for (const one of step.say || []) say([['text', one]]);
+      finish(step.fail ? 'error_during_execution' : 'success');
+    }
+  } else if (text.startsWith('ask ')) { // Exactly the question the test describes.
     const { name, input, suggestions } = JSON.parse(text.slice(4));
     useTool(name, input, () => 'ok', suggestions);
   } else if (text.includes('question')) {
@@ -183,6 +192,7 @@ function receive(message) {
   }
   if (message.type !== 'control_request') return;
   const answer = { subtype: 'success', request_id: message.request_id, response: {} };
+  if (message.request.subtype === 'initialize' && process.env.FAKE_CLAUDE_MUTE) return;
   if (message.request.subtype === 'initialize') {
     const account = process.env.ANTHROPIC_API_KEY
       ? { apiKeySource: 'ANTHROPIC_API_KEY', apiProvider: 'firstParty' }

@@ -51,7 +51,7 @@
     chat: [...chat, { type: 'text', id: 'a2', text: 'The test failed because there is no DOM in Node. I will write it against a small fake form instead.' }, { type: 'busy', busy: false }, { type: 'turn', status: 'done' }],
     ask: [...chat, ...ask],
     empty: [],
-    ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.' }],
+    ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.', signIn: [{ id: 'web', label: 'Sign in' }] }],
   }[wanted] || (extra ? [...chat, extra] : chat);
 
   let saved;
@@ -63,12 +63,59 @@
       console.log('to host', JSON.stringify(message));
       if (message.type === 'ready') {
         const place = query.get('place') || 'tab';
+        const isHome = wanted === 'none' || wanted === 'home';
+        const agents = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'Local', isLocal: true }];
+        const offers = { claude: about };
+        const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
+        const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Astra was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Astra')] } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(wanted === 'none' ? { type: 'init', place, key: '', events: [], limits, about: { claude: about } } : { type: 'init', place, key: 'sample', task, events, limits, about });
+        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, limits, about, offers, agents, team });
+        const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Astra', state, detail: '', ...more });
+        send({ type: 'tasks', groups: wanted === 'none' ? [] : [
+          { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
+          { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed' })] },
+          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit' })] },
+          { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
+        ] });
+        // ?open=connect shows one program in each state.
+        const programs = [
+          { id: 'claude', label: 'Claude', tool: 'Claude Code', state: 'ready', detail: 'Signed in with your plan.', isOn: true, isFixed: true },
+          { id: 'astra', label: 'Astra', tool: 'Codex', state: 'signedOut', detail: 'Sign in with your ChatGPT account.', isOn: true, isFixed: true, signIn: [{ id: 'chatgpt', label: 'Sign in with ChatGPT' }] },
+          { id: 'gemini', label: 'Gemini', tool: 'Antigravity', state: 'ready', detail: 'What it bills cannot be seen from here.', isOn: false, isFixed: false },
+          { id: 'grok', label: 'Grok', tool: 'Grok Build', state: 'signingIn', detail: 'Finish signing in on the page that opened.', isOn: false, isFixed: false },
+          { id: 'local', label: 'Local', tool: 'Ollama, through Codex', state: 'missing', detail: 'Ollama is needed for this.', isOn: false, isFixed: false, install: { text: 'Install Ollama, then download a model:', command: 'ollama pull qwen3-coder:30b' } },
+          { id: 'copilot', label: 'Copilot', tool: 'GitHub Copilot CLI', state: 'failed', detail: 'The program ended before it answered.', isOn: false, isFixed: false },
+          { id: 'other', label: 'Another', tool: 'another', state: 'checking', detail: '', isOn: false, isFixed: false },
+        ];
+        if (query.get('open') === 'connect') send({ type: 'connect', programs, open: true });
+        const diff = "@@ -1,3 +1,3 @@\n one\n-two <img src=x onerror=alert(1)>\n+three\n";
+        const dialogs = {
+          confirm: { kind: 'confirm', title: 'Remove the folder and branch of "typo"?', detail: 'These files are not in Git and will be lost:\n\n' + Array.from({ length: 30 }, (_, i) => `cache/file-${i}.tmp`).join('\n'), buttons: [{ id: 'remove', label: 'Remove Folder and Branch', danger: true }] },
+          pick: { kind: 'pick', title: 'Which tasks should be side by side?', many: true, most: 4, items: Array.from({ length: 10 }, (_, i) => ({ id: String(i), label: `task-${i}`, detail: 'claude' })) },
+          input: { kind: 'input', title: 'New name for the task', value: 'fix-login', error: 'A task with this name is already there.' },
+        };
+        if (dialogs[query.get('dialog')]) send({ type: 'dialog', id: 'd', ...dialogs[query.get('dialog')] });
+        if (query.get('toasts')) {
+          send({ type: 'toast', id: 'i', level: 'info', text: 'Claude finished "fix-login".', button: 'Open' });
+          send({ type: 'toast', id: 'w', level: 'warning', text: 'The terminal of "dark-mode" is still open.' });
+          send({ type: 'toast', id: 'e', level: 'error', text: 'The task could not be merged: both sides changed src/login.js.' });
+        }
+        if (query.get('changes')) {
+          send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', files: [
+            { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }] });
+          send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff });
+        }
         // ?open=model or ?open=slash shows that menu.
         setTimeout(() => {
+          if (query.get('open') === 'task') document.querySelector('.taskline button.small').click();
+          if (query.get('open') === 'compare') {
+            document.getElementById('start-several').click();
+            const box = document.getElementById('start-input');
+            box.value = 'Fix the total in the shopping cart';
+            box.dispatchEvent(new Event('input'));
+          }
           const input = document.getElementById('input');
-          if (query.get('open') === 'model') document.getElementById(wanted === 'none' ? 'start-model' : 'model').click();
+          if (query.get('open') === 'model') document.getElementById(wanted === 'none' || wanted === 'home' ? 'start-model' : 'model').click();
           if (query.get('open') === 'more') document.getElementById('more').click();
           // ?open=hover shows the buttons of the messages.
           if (query.get('open') === 'hover') document.getElementById('scroll').scrollTop = 0;

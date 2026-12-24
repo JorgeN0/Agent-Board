@@ -20,6 +20,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/chat-content.js` | Pictures, `@` file search, export as Markdown |
 | `lib/chat-pages.js` | The side bar page and the tabs, side by side, the content security policy |
 | `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
+| `lib/handover.js` | A conversation as text for the next agent |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
 | `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
 
@@ -79,6 +80,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'asked', id, choice, answers?, text?}` | Answered, or withdrawn (`'none'`). `answers` of a question, `text`: the reason for `deny` |
 | `{type:'usage', used, size?}` | Tokens in the conversation, and how many fit |
 | `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
+| `{type:'agent', agent, label, from, fromLabel, text, unseen?}` | Added by the host: another agent goes on. `unseen`: the one before had not got the conversation |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
 | `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |
@@ -130,6 +132,41 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
 
+## Everything happens in the panel
+
+The owner wants no popups, editor tabs, diff editors or terminals unless they choose one on purpose. So the page in the side bar also shows the list of tasks, every question of the extension itself, its messages and the changes. `lib/dialogs.js` is the only file that asks or tells the user something; no other file calls `showQuickPick`, `showInputBox` or `show...Message`. The save dialog of the export stays, and a VS Code message is used only for news while the panel is hidden.
+
+These messages belong to the page, not to a chat, so they carry no `key` that must match.
+
+Host to page:
+
+| Message | Meaning |
+| --- | --- |
+| `{type:'dialog', id, kind:'confirm', title, detail?, buttons:[{id, label, danger?}], cancel?}` | A question over the page. The page adds Cancel (`cancel` is its label). `detail` may have several lines |
+| `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?}` | Choose one, or with `many` up to `most`. More than 8 items get a filter box |
+| `{type:'dialog', id, kind:'input', title, detail?, value?, placeholder?, error?}` | A line of text. The same `id` again, with `error`: the text was refused, and what was typed stays |
+| `{type:'dialogGone', id}` | The question is withdrawn |
+| `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
+| `{type:'toastGone', id}` | The chat it was about is on the page now |
+| `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `message` says why there is no list |
+| `{type:'changes', id, title, detail?, files:[{path, status, note?}]}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff |
+| `{type:'fileDiff', id, path, diff?, note?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
+
+Page to host:
+
+| Message | Meaning |
+| --- | --- |
+| `{type:'dialog', id, value}` | The `id` of a button or item, a list of them with `many`, the text, or `null` for Cancel and Escape |
+| `{type:'toast', id}` | Its button was pressed |
+| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion` |
+| `{type:'fileDiff', id, path}` | A file was unfolded |
+| `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
+| `{type:'changesClosed', id}` | Back to the conversation |
+
+- An answer only counts if it names something that was offered. The host never acts on a label.
+- A question must not be answered by accident: no button that does something has the focus when a question appears, and Enter is ignored for its first 400 ms.
+- One question at a time; the next waits. After the page was hidden, the host sends the open question, the list and the changes again.
+
 ## Rules in the conversation
 
 - **One agent per folder** (`mayStart`): no other work chat with a running program, even an idle one, no terminal tab, and the folder not reserved (`reserve` and `isReserved` in `folder-lock.js`: the files are being changed). `folder-lock.js` also covers other windows. Reviews are read-only and counted apart.
@@ -158,3 +195,124 @@ All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no sh
 - Groups, the first that fits: Needs you; Working; Done (marked by the user); Working, for a task with an open terminal; Ready for review (changed files or unread); Idle. Pinned tasks come first.
 - `lib/task-notes.js` keeps `{title, pinned, done, repo}` per task folder in global state. Which tasks exist comes only from Git. `done` is cleared when the work chat starts again or a terminal is opened.
 - A chat is **unread** when a turn ends, or the program ends with an error, while no page shows it, or when the user marks it. Showing it reads it.
+
+## One view, and more agents (version 0.4.0)
+
+What the owner asked for on 2026-12-23: one screen that holds the tasks and the prompt, with a way back out of a chat, and a way to connect more AI models. They allowed other agents than Claude and Codex. The rules about logins, billing and safety prompts did not change, and hold for every agent.
+
+### One view
+
+- There is one container, `agentBoard`, in the activity bar, with one view, the webview `agentBoard.chat`. The native list (`agentBoard.tasks`) is gone. The user can drag the view to the other side; VS Code remembers that.
+- Without a chat the page is the home page: the tasks, and under them the box for a new one. A task opens its chat in the same place, and the arrow in the head goes back. Escape does not go back, because it stops the agent.
+- `lib/board.js` keeps the rows and what `summary()` says about them. It has no VS Code view of its own. The badge, the progress line and the title belong to the webview view.
+- The view's title bar has New Task (`+`). Its `...` menu has what is not about one task: group the list, next question, compare, side by side, plan usage, connect.
+
+### Agents
+
+`AGENTS` in `lib/agents.js` is the only list. Each entry:
+
+| Field | Meaning |
+|---|---|
+| `label`, `tool` | What the user reads: the agent, and the program behind it |
+| `kind` | `claude`, `codex` or `acp`: which session file talks to it |
+| `prefixes`, `pathSetting`, `program` | Branch names, the setting with its path, and its usual name |
+| `args` | For `acp`: the arguments that start it as a server |
+| `isLocal` | The model runs on this computer, through Codex and Ollama |
+| `canReview` | It can be held to reading only. Otherwise it is never asked for a review |
+| `hasTerminal` | It can also run in a terminal tab |
+| `asksFirst` | It has to be connected by the user before it can be picked |
+
+- `claude` and `astra` are always there. The others are off until the user connects them on the Connect page, which is remembered in `agentBoard.connected` (global state).
+- A task keeps its agent in the repo's config as before, so a task of an agent that is not connected any more is still shown, and can be opened.
+- Whoever did the work, the review goes to `astra` for Claude's work and to `claude` for all others.
+
+### Messages for it
+
+Host to page:
+
+| Message | When |
+|---|---|
+| `init.agents` | `[{id, label, isLocal?}]`: those that can be picked now, in this order |
+| `{type:'connect', programs, open?}` | Something on the Connect page changed. With `open` the page also shows it, for when it was asked for from elsewhere |
+
+A program: `{id, label, tool, state, detail, isOn, isFixed, signIn?: [{id, label}], install?: {text, command?}, models?: number}`.
+`state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Astra, which cannot be switched off.
+
+Page to host, only accepted from the page in the side bar:
+
+| Message | Meaning |
+|---|---|
+| `{type:'connect', name:'open'}` | The Connect page is shown: check every program |
+| `{type:'connect', name:'close'}` | It is not shown any more |
+| `{type:'connect', name, id, method?}` | `name` is `check`, `signIn` (`method` is one of the offered ones), `cancel`, `on`, `off` or `help` (opens the program's own page about installing it) |
+| `{type:'newTask', agents: [id, ...], ...}` | One task for each of these agents, at most 4. It replaces `agent` |
+
+### Rules for connecting
+
+- **Agent Board never sees a login.** Signing in is done by the program itself, in the browser. Its output is not read, kept or shown. Only ways to sign in with an account are offered: never one that takes a key.
+- **No API charges.** An agent other than Claude and Astra is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
+- **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
+- **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
+- **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.
+
+Local models, found by trying them with Codex and Ollama for real:
+
+- Codex has to be started for the provider (`-c model_provider="ollama"`). Asking for it with the thread alone is accepted, but every message is then refused.
+- Ollama gives a conversation about 4,000 tokens and Codex cannot ask for more. So a model gets a copy with `num_ctx` before its first turn (`makeRoom`). Only Codex sees the name of the copy.
+- With the apps and plugins of the ChatGPT account Codex sends about 68,000 tokens before the user has said anything, without them about 4,000. `NOT_LOCAL` in `lib/agents.js` switches off everything that goes online.
+- `approvalPolicy` is `untrusted`. With `on-request` a small model finds that it may not write and gives up, because it does not know that it can ask.
+
+A program gets 60 seconds to be ready (`START_LIMIT`), and one that closes its stdout is ended.
+
+## Switching agents, and teams (version 0.5.0)
+
+The owner, 2026-12-23: "easier to switch between the models for example if your in a chat already make sure you can switch between whatever ai model you want", and "make sure it does have the capability to run models simoltanuisly to make them work with each other".
+
+### Switching the agent of a chat
+
+One menu under the message box lists the models of every agent that is turned on. A model of the same agent is an option, as before. A model of another agent hands the chat over:
+
+- The program of the first agent ends before anything else happens, so there are never two in one folder. If it is at work, the user is asked first. A question that was open is closed without an answer.
+- The new agent has a conversation of its own (`agent` is part of the key), which begins with everything said so far and a line `{ type: 'agent', agent, label, from, fromLabel, text }`. The page draws that line as a divider. Undo keeps working for the messages above it.
+- Nothing is sent by switching. The next message of the user carries what the new agent has not seen, as text: who said what, which files were changed and which commands ran. It is marked as information, not instructions, and cut to what fits. The page shows only the message of the user, and the divider says what goes along with it.
+- An agent that was in this chat before goes on in its own session and gets only what was said since.
+- The mode goes back to `ask`, except that `plan` stays. The task's agent in Git's config is changed, so that every window shows the right one. A review can only go to an agent with `canReview`.
+- The conversation that was left is not lost: it stays in the history of its agent. Going back replaces it if nothing was added to it.
+
+### Teams
+
+`lib/team.js` holds the steps: everyone does the task at the same time, each in a folder of their own; the lead puts the best of it together; the others check that; the lead fixes what they found. A team of the kind `check` has only the last two, for a chat that is already there: another agent reviews its work, and the findings go back by themselves.
+
+- The user starts a team and sees before that how many messages it can take (`messagesFor`). It never sends more than that by itself.
+- After a failure, a stop or a reload it waits for the user. A message that the user sends in between is just another message.
+- It uses the same chats as everything else, so every permission question is asked as always. It never merges, commits or copies files itself.
+
+`lib/team-chats.js` connects the steps with the chats:
+
+- A conversation saves how the turn of its last message ended (`lastTurn`, read with `outcome()`). A member that is idle, has its message and has no outcome was interrupted: the team waits. If its conversation is another one than the step's message went to, Try Again sends the whole step, not "Go on".
+- "Nothing found" is what the checker wrote last, and only if it wrote nothing else in that text.
+- A step that has not left yet is dropped by End, a switch of its agent and a reload, and never waits in line. A waiting message of the user that does not go by itself pauses the team. Try Again sends the whole step if nothing has come back for it.
+- A team sends only to an idle chat, never into the queue. A review gets a new conversation, without being shown; asked to go on, it goes on in the same one. A team never changes what the panel shows, except that a new team shows its lead first (all of them side by side if chats open as tabs).
+- Teams are kept per workspace (`agentBoard.teams`); what has not the right shape is dropped. Pictures of a first message that has to be tried again after a reload are not sent again.
+- A switched member goes on under its new agent and gets the step with Try Again. Removing a task's folder ends its team.
+- `newTask` with `together` needs 2 to 4 different agents and a `lead` among them, and is refused while `openIn` is `terminal`. If not every folder can be made, those made form the team, provided the lead is one and there are two; otherwise they start as with Compare.
+- While a team runs, a member that finishes its step does not lead to "has finished". Questions, failures and the end of the team do.
+
+### Messages for both
+
+Host to page: `init` gets `offers` (`{ [agent]: about }` for every agent that is turned on), `cameFrom` (the key of the chat that was handed over, whose draft the page moves here) and `team` (or null). `init.agents` also has `canReview`. An `about` event names its `agent`. `{ type: 'event', event: { type: 'team', team } }` replaces the team that a page shows.
+
+A `team` is `{ id, kind, step, steps, status, reason, members }`. `status` is `running`, `paused`, `done` or `ended`; `reason` is one line for the user. A member is `{ key, agent, label, isLead, isReview, isOut, isActive, status }`, with the `status` of its chat (`idle`, `working`, `needs you`).
+
+Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `retry`, `skip`, `end` or `show`; `member`: a key, for `show`), `checkWith` (`agent`: starts a `check` team on this chat). The page without a chat sends `newTask` with `together: true` and the `lead` (one of `agents`) to start a team.
+
+### On the page
+
+- One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), `How hard it thinks` under the present agent, and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent, model, effort; the agent's name is never cut.
+- After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
+- With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
+- Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.
+- The team strip is `media/team.js`. `step` is a name and `steps` the list of them. A click on a member posts `team` with `name: 'show'` and `member`, its `key`.
+- A task of the list may have `team`, a short string that begins its second line.
+- A `user` event with `team: true` is marked `Sent by the team` (the host does not set it yet).
+

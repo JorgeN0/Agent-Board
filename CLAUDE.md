@@ -2,47 +2,52 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Agent Board is a personal-use VS Code extension that runs Claude Code and Codex on the same Git project. Each task is a Git worktree (its own folder and branch) with one agent working in it.
+Agent Board is a personal-use VS Code extension that runs Claude Code, Codex and other agents the user connects on the same Git project. Each task is a Git worktree (its own folder and branch) with one agent working in it.
 
 ## Commands
 
 ```sh
 npm test                 # quick tests: throwaway repos and a stand-in for `vscode`
-npm run test:vscode      # opens two real VS Code windows for ~15 s, with temporary profiles and fake agents
+npm run test:vscode      # two real VS Codes with temporary profiles and fake agents; invisible on Linux unless SHOW=1
 npm run package          # builds agent-board-<version>.vsix (downloads vsce through npx)
 
 node --test test/git.test.js                                         # one file
 node --test --test-name-pattern="double click" test/extension.test.js  # one test
 ```
 
-There is no build step, no linter and there are no dependencies. Run `npm run test:vscode` after any change to `media/`, `package.json` or a file that imports `vscode`: the stand-in accepts things real VS Code refuses. Tell the user before opening windows; ones that open and close by themselves look like crashes.
+There is no build step, no linter and there are no dependencies. Run `npm run test:vscode` after any change to `media/`, `package.json` or a file that imports `vscode`: the stand-in accepts things real VS Code refuses. Where that opens windows (not on Linux), tell the user first; ones that open and close by themselves look like crashes.
 
 ## Rules that must not be broken
 
 These come from the owner's brief. Ask before changing anything that touches them.
 
-- **Never handle logins.** Do not read, store or ask for tokens, keys or credential files, and do not use the Claude Agent SDK. Only start the unmodified `claude` and `codex` programs.
-- **No API charges.** Claude is started without the variables in `BILLING_VARIABLES` (`lib/agents.js`), because they outrank the subscription login.
+- **Never handle logins.** Do not read, store or ask for tokens, keys or credential files, and do not use the Claude Agent SDK. Only start the agents' own, unmodified programs, listed in `AGENTS` (`lib/agents.js`). The owner allowed others than `claude` and `codex` on 2026-12-23. A Sign in button starts the program's own sign-in, and nothing it prints is read.
+- **No API charges.** Claude is started without the variables in `BILLING_VARIABLES` (`lib/agents.js`), because they outrank the subscription login. Other agents are started without any variable that looks like a key (`withoutKeys`). If a program does not say what it bills, say so to the user before they turn it on.
 - **Never push.** The owner pushes. While developing, never merge or delete the owner's work either.
 - **Merge, remove and undo only as the owner allowed on 2026-12-22**: always after a confirmation, never with force. A merge or removal needs everything committed and no agent at work. A removal also needs the branch to be merged, and names the ignored files that go with it. An undo first saves a copy of the present files.
-- **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`) or loosens the sandbox.
+- **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`, `yolo`) or loosens the sandbox.
 - **Text is never a command.** Programs get an argument list, never a shell string. Prompts start with a fixed word (`Task:`, `Review:`) so that a leading `-` is not read as an option.
+- **Everything happens in the panel** (the owner, 2026-12-23: "i want everything done in the extension window"). Ask and tell through `lib/dialogs.js`, show things in the page. There is one view: the tasks and the prompt are one page, and a chat has a way back to it. No quick picks, input boxes, message popups, editor tabs or terminals, unless the owner picks one on purpose.
 - **Personal use only.** The package stays `private`, and its name and logo must not use "Claude Code" or "Anthropic".
 - Do not install the extension or test on the owner's real projects. Use a throwaway repo.
 
 ## Architecture
 
-`extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat*.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
+`extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat.js`, `chat-actions.js`, `chat-pages.js`), the questions and messages to the user (`lib/dialogs.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
 
 `lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments.
 
-A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js` and `lib/codex-session.js` each turn one program's protocol into the same events. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
+A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js`, `lib/codex-session.js` and `lib/acp-session.js` each turn one protocol into the same events. The last one speaks the Agent Client Protocol, which Gemini (through Antigravity), Grok and others share. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
 
+- **Connecting an agent** is `lib/connect.js`: what is installed and signed in, the sign-in, and which agents the user turned on. Only `connect.available()` may be offered for a task; `AGENTS` also has agents that are not installed. Local models run through Codex with Ollama as its provider (`lib/ollama.js`), and nothing is sent until Codex confirms that provider.
+- **Switching the agent of a chat** is `switchAgent` in `lib/chat.js`: the first program ends, and only then does the other agent's conversation take over (`leave` and `takeOver` in `lib/conversation.js`). Nothing is sent by switching. The next message carries the conversation as text (`lib/handover.js`), in which only a line without spaces in front begins a new speaker, so that no agent can pass for the user.
+- **Teams** are steps in `lib/team.js`, connected to the chats by `lib/team-chats.js`. A team never sends more messages by itself than `messagesFor` told the user, and waits for the user after a failure, a stop or a reload. It never merges, commits or copies files.
 - **A conversation is not its page.** Hiding a page, closing a tab or picking another task stops nothing. A program starts with the first message, not when a chat is shown.
 - **Nothing is sent before the plan check** in the session files has passed. An unknown request from a program is refused, never allowed.
 - **A question must show everything it allows.** Anything the user cannot see from the title and detail goes in `notes`.
-- **A mode belongs to one chat.** It never becomes the default for new ones, unlike model and effort.
-- **What an agent writes is untrusted**, and so is what a page sends. The page never uses `innerHTML` and has a strict content security policy.
+- **A mode belongs to one chat.** It never becomes the default for new ones, unlike model and effort. Another agent in the same chat starts with `ask` again, or `plan` if that was on.
+- **An answer only counts if it was offered.** `lib/dialogs.js` compares ids, never labels. What is dangerous never has the focus when a question appears.
+- **What an agent writes is untrusted**, also for the next agent, and so is what a page sends. The page never uses `innerHTML` and has a strict content security policy.
 
 - **Git is the only storage of tasks.** They come from `git worktree list`. The agent and base branch are in the repo's local config, as `branch.<name>.agentBoardAgent` and `agentBoardBase`, so every window sees them and Git removes them with the branch.
 - **Every Git command goes through `git()`** in `lib/git-run.js`, which refuses anything not in `ALLOWED` and runs at most four at a time. A new command needs an entry there, as narrow as possible.
@@ -51,12 +56,15 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - **A checkpoint** is a commit on no branch, kept by a ref under `refs/agent-board/`. Making or restoring one never touches the agent's index, HEAD or an ignored file.
 - **A task is identified by its folder, not its branch**, because an agent may switch branches while it works. Losing track of an agent could start a second agent in the same folder, which is the one thing this extension exists to prevent.
 - **Rows can be out of date.** Commands read the task from Git again (`reload`) before acting on it.
-- **Changes** are the work tree compared with `git merge-base <base> HEAD`, plus untracked files. The left side of each diff comes from a read-only file system (`agent-board-original:`) that serves raw bytes, so files that are not UTF-8 compare correctly.
+- **Changes** are the work tree compared with `git merge-base <base> HEAD`, plus untracked files. The panel shows them through `lib/changes-view.js` and `lib/line-diff.js`, one file at a time. **Open in the editor** uses a read-only file system (`agent-board-original:`) that serves raw bytes, so files that are not UTF-8 compare correctly.
 
 ## Traps
 
 - The Claude `stream-json` control messages (`initialize`, `can_use_tool`, `interrupt` and others) are not documented by Anthropic, and the Codex app-server is marked experimental. An update of either program can break a chat. `codex app-server generate-json-schema --out <dir>` writes the current Codex messages.
 - Never send a real message to test something: it uses the owner's plan. The fakes in `test/fakes` react to words such as `run`, `edit`, `question`, `slow` and `crash`.
+- Test a sign-in only with an empty `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and a fake `BROWSER`. Never with the owner's own.
+- Google ended personal sign-in for the Gemini CLI on 2026-06-18. Its replacement is Antigravity (`agy acp`). With an API key the Gemini CLI would cost money per use.
+- An agent that speaks ACP names its own modes. `acp-session.js` ends one that has modes but none it knows to ask. One that says nothing about modes starts with a warning to the user.
 - VS Code throws a hidden page away. It says `ready` again when it is shown, and gets the whole conversation again.
 - `git read-tree -m -u` and `git merge` overwrite ignored files without a word (seen in Git 2.56.1). `ignoredInTheWay` looks for them first.
 - `git status` says nothing about files marked "assume unchanged" or "skip worktree", and `git worktree remove` deletes them. `unwatchedFile` refuses.
@@ -66,4 +74,4 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - After a full restart VS Code starts saved terminals again with their original arguments, so an agent can receive its prompt twice. The task prompt tells it to stop and ask.
 - In a submodule, Git reports its own data folder as the main worktree. `startingBranch` refuses this.
 - `vscode.changes` loads every file at once; thousands use gigabytes of memory. Hence `MAX_DIFFS`.
-- `test/stand-in.js` replaces `vscode` for each test. A new file that imports `vscode` must also be cleared from `require.cache` in its `start()`.
+- `test/stand-in.js` replaces `vscode` for each test. A new file that imports `vscode` must also be cleared from `require.cache` in its `start()`. It also answers the questions of `lib/dialogs.js` from `board.answers`, unless `realDialogs` is set.

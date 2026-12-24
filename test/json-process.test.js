@@ -70,3 +70,42 @@ test('a message that the caller cannot handle does not stop the ones after it', 
   assert.deepEqual(messages, [{ a: 1 }, { b: 2 }]);
   assert.equal(console.error.mock.callCount(), 1);
 });
+
+// A program that closes what it talks through, and lives on.
+const SILENT = (more = '') => `${more} console.log(JSON.stringify({ pid: process.pid })); require('fs').closeSync(1); setInterval(() => {}, 1000);`;
+const isAlive = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+for (const [name, code] of [['', SILENT()], [', also when it ignores SIGTERM', SILENT("process.on('SIGTERM', () => {});")]]) {
+  test(`a program that stops talking is ended${name}`, { timeout: 10_000 }, async () => {
+    let ends = 0;
+    const messages = [];
+    await new Promise((resolve) => {
+      startJsonProcess({
+        program: process.execPath, args: ['-e', code], cwd: '/',
+        onMessage: (message) => messages.push(message),
+        onExit: () => { ends += 1; setTimeout(resolve, 100); },
+      });
+    });
+    assert.equal(ends, 1);
+    assert.equal(isAlive(messages[0].pid), false);
+  });
+}
+
+test('stopping at once a program that has stopped talking kills after one wait, not two', { timeout: 10_000 }, async () => {
+  let child;
+  let started;
+  await new Promise((resolve) => {
+    child = startJsonProcess({
+      program: process.execPath, args: ['-e', SILENT("process.on('SIGTERM', () => {});")], cwd: '/',
+      onMessage: () => setTimeout(() => { started = Date.now(); child.stop(true); }, 200),
+      onExit: resolve,
+    });
+  });
+  assert.ok(Date.now() - started < 4500, `took ${Date.now() - started} ms`);
+});

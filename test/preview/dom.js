@@ -13,7 +13,8 @@ const camel = (name) => name.replace(/-(\w)/g, (all, c) => c.toUpperCase());
 
 function createPage() {
   const sent = [];
-  const timers = [];
+  const timers = []; // { run, at }; those of a second or more wait for wait().
+  let clock = 0;
   let document;
 
   class Node {
@@ -40,6 +41,11 @@ function createPage() {
     replaceChildren(...nodes) {
       for (const child of [...this.childNodes]) child.remove();
       this.append(...nodes);
+    }
+
+    insertBefore(node, next) {
+      node.remove();
+      this.insert(next ? this.childNodes.indexOf(next) : this.childNodes.length, [node]);
     }
 
     replaceWith(node) {
@@ -241,9 +247,10 @@ function createPage() {
     getSelection: () => ({ isCollapsed: true, containsNode: () => false }),
     getComputedStyle: () => ({ paddingTop: '4px', paddingBottom: '4px', lineHeight: '20px' }),
     ResizeObserver: class { observe() {} },
-    requestAnimationFrame: (run) => timers.push(run),
+    requestAnimationFrame: (run) => timers.push({ run, at: 0 }),
+    performance: { now: () => clock },
     cancelAnimationFrame: () => {},
-    setTimeout: (run) => timers.push(run),
+    setTimeout: (run, ms = 0) => timers.push({ run, at: ms < 1000 ? 0 : clock + ms }),
     clearTimeout: (n) => { if (n) timers[n - 1] = null; },
     FileReader: class {
       readAsDataURL(file) {
@@ -257,6 +264,7 @@ function createPage() {
       postMessage: (message) => sent.push(JSON.parse(JSON.stringify(message))),
     }),
   });
+  window.stored = () => state;
   vm.createContext(window);
   for (const file of JSON.parse(fs.readFileSync(path.join(media, 'scripts.json'), 'utf8'))) {
     vm.runInContext(fs.readFileSync(path.join(media, file), 'utf8'), window, { filename: file });
@@ -265,10 +273,16 @@ function createPage() {
   /** Runs everything that was put off: drawing and timers. */
   const tick = () => {
     for (let i = 0; i < timers.length; i++) {
-      const run = timers[i];
+      const timer = timers[i];
+      if (!timer || timer.at > clock) continue;
       timers[i] = null;
-      run?.();
+      timer.run();
     }
+  };
+  /** Lets time pass. */
+  const wait = (ms) => {
+    clock += ms;
+    tick();
   };
   const $ = (selector) => document.querySelector(selector);
   return {
@@ -276,6 +290,7 @@ function createPage() {
     document,
     sent,
     tick,
+    wait,
     $,
     $$: (selector) => document.querySelectorAll(selector),
     last: () => sent.at(-1),

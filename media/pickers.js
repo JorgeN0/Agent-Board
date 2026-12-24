@@ -4,9 +4,8 @@
 
 (() => {
   const ui = window.AgentBoardUI;
-  const { h, iconButton, menu } = ui;
+  const { h, iconButton, menu, visible } = ui;
 
-  const MODES = ['ask', 'plan', 'edits', 'auto'];
   const MODE_LABEL = { ask: 'Ask', plan: 'Plan', edits: 'Accept edits', auto: 'Auto' };
   const MODE_DETAIL = {
     ask: 'Asks you before it changes files or runs commands.',
@@ -16,10 +15,9 @@
   };
   const EFFORT = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Very high', max: 'Maximum' };
 
-  /** The modes an agent offers. Before it has said so, those it is known to have. */
-  function modesOf(agent, about) {
-    const modes = about?.modes?.length ? about.modes
-      : MODES.filter((id) => agent !== 'astra' || id !== 'edits').map((id) => ({ id }));
+  /** The modes an agent offers. Before it has said so, those that every agent has. */
+  function modesOf(about) {
+    const modes = about?.modes?.length ? about.modes : [{ id: 'ask' }, { id: 'plan' }];
     return modes.map(({ id, label, detail }) => ({
       id, label: label || MODE_LABEL[id] || id, detail: detail || MODE_DETAIL[id] || '',
     }));
@@ -31,20 +29,30 @@
     return find(options.model) || find(options.modelInUse) || (options.model ? undefined : find('default'));
   }
 
+  const SEARCH_ABOVE = 10;
+  const offerOf = (about, id) => (Object.hasOwn(about, id) ? about[id] : undefined);
+
   /**
-   * `get()` returns { agent, about: {claude, astra}, options, noModel, noMode }. `agent` may be
-   * `both`. `set(options)` gets the whole new set.
+   * `get()` returns { agent, agents, label, about: {agent -> offers}, options, noModel, noMode,
+   * isReview, isSwitching, canConnect }. `agent` may be a list, for one task each. `agents` are those
+   * that can be picked. `set(options)` gets the whole new set, and `other(agent, model)` is called
+   * for a model of another agent.
    */
-  function pickers({ model, mode, container, get, set }) {
+  function pickers({ model, mode, container, get, set, other }) {
     const list = () => {
       const { agent, about } = get();
-      if (agent !== 'both') return modesOf(agent, about[agent]);
-      const other = modesOf('astra', about.astra).map((m) => m.id);
-      return modesOf('claude', about.claude).filter((m) => other.includes(m.id));
+      const [first, ...others] = [].concat(agent).map((id) => modesOf(offerOf(about, id)));
+      return first.filter((m) => others.every((all) => all.some((one) => one.id === m.id)));
     };
     const models = () => {
       const { agent, about } = get();
-      return agent === 'both' ? [] : about[agent]?.models || [];
+      const ids = [].concat(agent);
+      return ids.length > 1 ? [] : offerOf(about, ids[0])?.models || [];
+    };
+    const agentLabel = () => {
+      const { agent, agents, label } = get();
+      const id = [].concat(agent)[0];
+      return visible(agents.find((a) => a.id === id)?.label || label || id || '');
     };
     const change = (more) => {
       const next = { model: null, effort: null, mode: null, ...get().options, ...more };
@@ -57,17 +65,27 @@
     const effortName = (id) => EFFORT[id] || id;
 
     function draw() {
-      const { options, noModel, noMode } = get();
+      const { options, noModel, noMode, isSwitching } = get();
       const all = models();
-      const labelOf = (id) => all.find((m) => m.id === id)?.label || id;
-      model.hidden = !!noModel || !all.length;
-      const name = options.model ? labelOf(options.model) : 'Default';
-      model.textContent = options.effort ? `${name} · ${effortName(options.effort)}` : name;
+      const labelOf = (id) => visible(all.find((m) => m.id === id)?.label || id);
+      model.hidden = !!noModel;
+      const name = agentLabel();
+      const chosen = [options.model && labelOf(options.model), options.effort && effortName(options.effort)].filter(Boolean);
+      const rest = chosen.map((part) => ` · ${part}`).join('');
+      const made = JSON.stringify([isSwitching, name, rest]);
+      // Only when it changed: this runs with every word an agent writes.
+      if (made !== model.dataset.made) {
+        model.dataset.made = made;
+        model.replaceChildren(h('span', 'agentname', isSwitching ? 'Switching…' : name),
+          ...(rest && !isSwitching ? [h('span', 'modelname', rest)] : []));
+      }
+      model.setAttribute('aria-disabled', String(!!isSwitching));
       const inUse = [
         !options.model && options.modelInUse && labelOf(options.modelInUse),
         !options.effort && options.effortInUse && `effort ${effortName(options.effortInUse)}`,
       ].filter(Boolean).join(', ');
-      model.title = `Model: ${model.textContent}${inUse ? ` (in use: ${inUse})` : ''}`;
+      model.title = isSwitching ? 'Switching…'
+        : `${name}${rest || ' · Default model'}${inUse ? ` (in use: ${inUse})` : ''}. Change the AI or the model`;
       model.setAttribute('aria-label', model.title);
       const modes = list();
       const now = modes.find((m) => m.id === (options.mode || 'ask'));
@@ -78,26 +96,39 @@
       mode.setAttribute('aria-label', `Mode: ${mode.textContent}`);
     }
 
+    /** The models of one agent. "Default" means that nothing is chosen, so that the program decides. */
+    function itemsOf(id, isPresent, refused) {
+      const { about, options } = get();
+      const known = offerOf(about, id)?.models || [];
+      const all = known.some((m) => m.id === 'default') ? known
+        : [{ id: 'default', label: known.length ? 'Default' : 'Default model' }, ...known];
+      return all.map((m) => {
+        const chosen = m.id === 'default' ? null : m.id;
+        return {
+          label: visible(m.label || m.id),
+          detail: m.detail && visible(m.detail),
+          checked: isPresent && m.id === (options.model ?? 'default'),
+          disabled: refused,
+          run: () => (isPresent
+            ? change({ model: chosen, effort: m.efforts?.includes(options.effort) ? options.effort : null })
+            : other(id, chosen)),
+        };
+      });
+    }
+
     function openModels() {
-      const all = models();
-      if (model.hidden) return;
-      const { options } = get();
-      const current = modelFor(all, options);
-      // "Default" means that nothing is chosen, so that the program decides.
-      const items = all.map((m) => ({
-        label: m.label || m.id,
-        detail: m.detail,
-        checked: m.id === (options.model ?? 'default'),
-        run: () => change({
-          model: m.id === 'default' ? null : m.id,
-          effort: m.efforts?.includes(options.effort) ? options.effort : null,
-        }),
-      }));
-      if (!all.some((m) => m.id === 'default')) {
-        items.unshift({ label: 'Default', checked: !options.model, run: () => change({ model: null, effort: null }) });
-      }
-      const groups = [{ title: 'Model', items }];
-      if (current?.efforts?.length) {
+      const { agent, agents, options, isReview, isSwitching, canConnect } = get();
+      if (model.hidden || isSwitching) return;
+      const here = [].concat(agent)[0];
+      const current = modelFor(models(), options);
+      const offered = agents.some((a) => a.id === here) ? agents : [{ id: here, label: agentLabel(), canReview: true }, ...agents];
+      const groups = [];
+      for (const one of offered) {
+        const refused = !!isReview && !one.canReview && one.id !== here;
+        const title = visible(one.label || one.id);
+        const note = [one.isLocal && 'free, on this computer', refused && 'cannot review'].filter(Boolean).join(' · ');
+        groups.push({ title, note, name: note ? `${title}, ${note}` : title, items: itemsOf(one.id, one.id === here, refused) });
+        if (one.id !== here || !current?.efforts?.length) continue;
         const used = options.effort || options.effortInUse || current.defaultEffort;
         groups.push({
           title: 'How hard it thinks',
@@ -108,7 +139,9 @@
           })),
         });
       }
-      menu(model, container, 'Model', groups);
+      const count = groups.reduce((sum, group) => sum + group.items.length, 0);
+      if (canConnect) groups.push({ always: true, items: [{ label: 'Connect more AIs…', run: () => ui.openConnect() }] });
+      menu(model, container, 'AI and model', groups, { search: count > SEARCH_ABOVE && 'Search models' });
     }
 
     model.addEventListener('click', openModels);
@@ -245,7 +278,7 @@
         refused.hidden = true;
         draw();
       },
-      count: () => items().length,
+      count: (of = key) => (store.get(of) || []).length,
       /** What goes to the host, or null while an image is still being read. */
       message: () => (items().some((image) => !image.src) ? null
         : items().map(({ name, mime, src }) => ({ name, mime, data: src.slice(src.indexOf(',') + 1) }))),

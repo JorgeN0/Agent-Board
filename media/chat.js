@@ -15,8 +15,10 @@
   const jump = byId('jump');
   const bottom = byId('popup');
 
+  const SWITCH_LIMIT = 10_000;
   const NO_TASK = { name: '', agentLabel: 'the agent', isReview: false };
-  const AGENTS = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }];
+  const AGENTS = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }];
+  const PLANS = AGENTS.map((a) => a.id); // Their use of the plan is always shown.
   let task = NO_TASK;
   let agents = AGENTS;
   let about = {}; // agent -> what its program offers
@@ -29,12 +31,20 @@
   let pin; // The first open question, shown above the message box: { entry, node }
   const dirty = new Set();
   let frame = 0;
+  let late = 0;
   let follow = true;
   let queueShown; // The list the queue was drawn from.
+  let switching = 0; // The timer of a change of agent that the host has not answered yet.
+  const moved = new Map(); // key -> who took its draft over, so that it happens once per switch.
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
-  ui.otherLabel = () => agents.find((a) => a.id !== task.agent)?.label || 'the other agent';
+  // Claude's work is reviewed by Astra, all other work by Claude. A review does not say whose work it is.
+  ui.otherLabel = () => {
+    if (task.isReview) return 'the agent that did the work';
+    const other = task.agent === 'claude' ? 'astra' : 'claude';
+    return (agents.find((a) => a.id === other) || AGENTS.find((a) => a.id === other)).label;
+  };
 
   // ---------------------------------------------------------------- The page around them
 
@@ -93,7 +103,7 @@
       send.setAttribute('aria-label', action);
       send.title = stop ? 'Stop (Esc)' : 'Send (Enter)';
     }
-    send.disabled = !stop && !text;
+    send.disabled = !stop && (!text || !!switching);
 
     byId('hint').textContent = state.ended ? `${task.agentLabel}'s program has stopped. A message starts it again.`
       : !text && images.count() ? 'Write a few words to go with the images.'
@@ -113,15 +123,19 @@
     const next = JSON.stringify([agents, limits]);
     if (next !== limitsShown) {
       limitsShown = next;
-      ui.drawLimits(byId('limits'), agents, limits);
-      ui.drawLimits(byId('start-limits'), agents, limits);
+      // Not every program says how much of its plan is used.
+      const shown = agents.filter(({ id }) => PLANS.includes(id) || limits[id]?.windows?.length);
+      ui.drawLimits(byId('limits'), shown, limits);
+      ui.drawLimits(byId('start-limits'), shown, limits);
     }
   }
 
-  const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
+  // The start page is read from the top.
+  const toBottom = () => { if (task !== NO_TASK) scroller.scrollTop = scroller.scrollHeight; };
 
   function flush() {
     cancelAnimationFrame(frame);
+    clearTimeout(late);
     frame = 0;
     for (const entry of dirty) draw(entry);
     const added = dirty.size > 0;
@@ -132,9 +146,14 @@
     else if (added) jump.hidden = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
   }
 
-  const schedule = () => { frame ||= requestAnimationFrame(flush); };
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(flush);
+    late = setTimeout(flush, 500); // A window that is covered may get no frames at all.
+  }
 
   function receive(event) {
+    if (event.type === 'team') return strip.show(event.team);
     for (const entry of transcript.apply(state, event)) dirty.add(entry);
     // News of either agent can reach any page, also the start page.
     const of = event.agent || task.agent;
@@ -147,10 +166,14 @@
 
   function init(message) {
     inited = true;
+    const isBack = !message.task && task !== NO_TASK; // From a chat to the home page.
     if (message.key !== ui.key) ui.closeMenu(); // The same page is also drawn again, as news arrives.
+    clearTimeout(switching);
+    switching = 0;
+    takeOver(message.cameFrom, message.key);
     task = message.task || NO_TASK;
     ui.key = message.key;
-    vscode.setState({ chat: message.chat, drafts });
+    vscode.setState({ ...vscode.getState(), chat: message.chat, drafts });
     state = transcript.create();
     views.clear();
     ui.forgetHeld();
@@ -165,6 +188,7 @@
     if (message.agents?.length) agents = message.agents;
     // For a chat, what its program offers; without one, that of each agent.
     const offers = message.about;
+    Object.assign(about, message.offers);
     if (offers?.models || offers?.modes || offers?.commands) about[task.agent] = offers;
     else Object.assign(about, offers);
     Object.assign(limits, message.limits);
@@ -183,31 +207,38 @@
     action('newChat').title = again;
     action('newChat').setAttribute('aria-label', again);
     action('newChat').querySelector('.label').textContent = again;
+    strip.show(message.team, true);
     for (const event of message.events || []) receive(event);
     if (message.options) receive({ type: 'options', ...message.options });
     images.show(ui.key);
-    input.value = drafts[ui.key] || '';
+    // Not when it is the same: that would move the cursor.
+    if (input.value !== (drafts[ui.key] || '')) input.value = drafts[ui.key] || '';
     if (message.task) start.hide();
-    else start.show();
+    else start.show(isBack);
     fit();
     follow = true;
     jump.hidden = true;
     flush();
   }
 
+  /** A chat went to another agent: what was in its box goes along, unless the new one has its own. */
+  function takeOver(from, to) {
+    if (!from || from === to || moved.get(from) === to) return;
+    moved.set(from, to);
+    moved.delete(to); // It has the chat again, and can be left again.
+    if (drafts[to] || images.count(to)) return;
+    if (drafts[from]) {
+      keepDraft(to, drafts[from]);
+      keepDraft(from, '');
+    }
+    images.restore(to, images.take(from));
+  }
+
   // ---------------------------------------------------------------- What the user does
 
   function fit() {
-    input.style.height = 'auto';
-    const style = getComputedStyle(input);
-    const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const line = parseFloat(style.lineHeight);
-    // Ten lines, or 30% of the height if that is less, but always one. A question in a low view
-    // needs the room more than a long draft does.
-    const most = pin && innerHeight <= 420 ? line + extra
-      : Math.max(line + extra, Math.min(line * 10 + extra, innerHeight * 0.3));
-    input.style.height = `${Math.min(input.scrollHeight, most)}px`;
-    input.style.overflowY = input.scrollHeight > most ? 'auto' : 'hidden';
+    // A question in a low view needs the room more than a long draft does.
+    ui.grow(input, !!pin && innerHeight <= 420);
   }
 
   function keepDraft(of, text) {
@@ -225,7 +256,7 @@
   function submit() {
     const text = input.value.trim();
     const attached = images.message();
-    if (!text || !attached) return;
+    if (!text || !attached || switching) return;
     suggest.close();
     post('send', { text, images: attached });
     sentImages.set(ui.key, images.take());
@@ -243,9 +274,26 @@
     allowed: () => ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false,
     changed: () => drawChrome(),
   });
+  function endSwitching() {
+    if (!switching) return;
+    clearTimeout(switching);
+    switching = 0;
+    drawChrome();
+  }
+
   const picks = ui.pickers({
     model: byId('model'), mode: byId('mode'), container: bottom,
-    get: () => ({ agent: task.agent || 'claude', about, options: state.options || {}, noMode: task.isReview }),
+    get: () => ({
+      agent: task.agent || 'claude', agents, label: task.agentLabel, about, options: state.options || {},
+      noMode: task.isReview, isReview: task.isReview, isSwitching: !!switching,
+      canConnect: document.body.classList.contains('sideBar'),
+    }),
+    other(agent, model) {
+      post('switchAgent', { agent, model });
+      // The host answers with the new chat. When it refuses, the button must come back anyway.
+      switching = setTimeout(endSwitching, SWITCH_LIMIT);
+      drawChrome();
+    },
     set(options) {
       state.options = options;
       post('setOptions', { options: { model: options.model, effort: options.effort, mode: options.mode } });
@@ -265,24 +313,46 @@
   });
   const start = ui.startPage({
     about: () => about,
+    agents: () => agents,
+    memory: { get: () => vscode.getState()?.who, set: (who) => vscode.setState({ ...vscode.getState(), who }) },
     draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
   });
+  const strip = ui.teamStrip({ node: byId('team'), live: byId('team-live') });
   const find = ui.findBar({ log, onShow: () => { follow = false; } });
 
   function moreMenu() {
     const item = (label, name) => ({ label, run: () => action(name) });
+    const sideBar = document.body.classList.contains('sideBar');
+    const checkers = agents.filter((a) => a.canReview && a.id !== task.agent);
+    const mayCheck = !task.isReview && !strip.isOn() && checkers.length && state.entries.some((e) => e.type === 'user');
+    const check = () => menu(byId('more'), byId('head'), 'Have another AI check this', [{
+      title: 'Who should check?',
+      items: checkers.map(({ id, label }) => ({
+        label: visible(label || id),
+        detail: `${visible(label || id)} reads the changes, and what it finds goes back to ${visible(task.agentLabel)}, who fixes it. Sends up to 2 messages.`,
+        run: () => post('checkWith', { agent: id }),
+      })),
+    }]);
     menu(byId('more'), byId('head'), 'More actions', [{
       items: [
+        // The side bar has no room for this button in its head.
+        ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
+        ...(mayCheck ? [{ label: 'Have Another AI Check This…', run: check }] : []),
+        ...(strip.isRunning() ? [{ label: 'End the teamwork', run: () => post('team', { name: 'end' }) }] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
         item('Past conversations', 'history'),
-        item('Continue in a copy of this conversation', 'fork'),
+        ...(task.canCopy === false ? [] : [item('Continue in a copy of this conversation', 'fork')]),
         item('Summarize to free up memory', 'compact'),
         item('Save as a file', 'export'),
         { label: 'Find in this chat', run: () => find.open() },
-        item('Agents side by side', 'sideBySide'),
-        ...(document.body.classList.contains('sideBar') ? [item('Open in an editor tab', 'openInTab')] : []),
-        item('Open in terminal', 'openInTerminal'),
+      ],
+    }, {
+      title: 'Elsewhere',
+      items: [
+        item('Side by side in the editor', 'sideBySide'),
+        ...(sideBar ? [item('Open in an editor tab', 'openInTab')] : []),
+        ...(task.canTerminal === false ? [] : [item('Open in terminal', 'openInTerminal')]),
       ],
     }]);
   }
@@ -303,7 +373,9 @@
     submit();
   });
   document.addEventListener('keydown', (event) => {
+    if (ui.dialogOpen()) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && task !== NO_TASK) {
+      if (ui.changesOpen()) return;
       event.preventDefault();
       find.open();
     } else if (event.key === 'Escape' && !event.defaultPrevented && state.busy && !event.isComposing && !event.repeat) {
@@ -345,9 +417,17 @@
   const resized = new ResizeObserver(() => { if (follow) toBottom(); });
   resized.observe(scroller);
   resized.observe(log);
-  window.addEventListener('resize', fit);
+  // On the home page short messages stay above the box for a new task, clear of the top of the list.
+  const newTask = document.querySelector('.newtask');
+  new ResizeObserver(() => { byId('toasts').style.bottom = newTask.offsetHeight ? `${newTask.offsetHeight}px` : ''; }).observe(newTask);
+  window.addEventListener('resize', () => {
+    fit();
+    start.fit();
+  });
 
   window.addEventListener('message', ({ data }) => {
+    // The host said no, or asked and was told no: there may be no new chat.
+    if (data.type === 'toast' || data.type === 'dialogGone') endSwitching();
     if (data.type === 'init') init(data);
     else if (data.type === 'event') {
       receive(data.event);
