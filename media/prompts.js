@@ -72,9 +72,9 @@
       to.focus();
     });
     drawRow = () => {
-      // The "+" stays where it is: it may have the focus.
+      // The "+" is first, where it is seen without scrolling. It stays: it may have the focus.
       for (const old of [...node.children]) if (old !== plus) old.remove();
-      node.prepend(...prompts.map((prompt) => {
+      node.append(...prompts.map((prompt) => {
         const one = button('quiet small chip', visible(prompt.name), () => { if (insert(input, prompt)) used(); });
         one.title = visible(prompt.text);
         return one;
@@ -85,7 +85,10 @@
   }
 
   function setPrompts(list) {
-    prompts = list || [];
+    const next = list || [];
+    // The home page is drawn again with all kinds of news, and a button must keep the focus then.
+    if (JSON.stringify(next) === JSON.stringify(prompts)) return;
+    prompts = next;
     drawRow();
   }
 

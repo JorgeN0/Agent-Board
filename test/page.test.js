@@ -1868,11 +1868,11 @@ const items = (page, menu) => page.$$(`${menu} .menuitem .itemlabel`).map((n) =>
 
 test('the home page has a button for each saved prompt, and a click writes into the box without sending', () => {
   const page = start({ prompts: saved });
-  assert.deepEqual(chips(page).map((n) => n.textContent), ['Write tests', '<b>\\u202E__proto__', '']);
-  assert.equal(chips(page)[2].getAttribute('aria-label'), 'Save or remove a button');
+  assert.deepEqual(chips(page).map((n) => n.textContent), ['', 'Write tests', '<b>\\u202E__proto__']);
+  assert.equal(chips(page)[0].getAttribute('aria-label'), 'Save or remove a button');
   const box = page.$('#start-input');
   const sent = page.sent.length;
-  chips(page)[0].click();
+  chips(page)[1].click();
   assert.equal(box.value, 'Write tests for: . Run them.');
   assert.equal(box.selectionStart, 'Write tests for: '.length, 'the cursor is where the user adds something');
   assert.equal(page.document.activeElement, box);
@@ -1916,13 +1916,26 @@ test('a menu saves what is in the box or removes a button, on both pages', () =>
 
 test('the row is drawn again when the list changes, and the arrow keys move along it', () => {
   const page = start({ prompts: saved });
-  const plus = chips(page).at(-1);
+  const plus = chips(page)[0];
   plus.focus();
   page.host({ type: 'prompts', prompts: [{ name: 'New', text: 't' }] });
-  assert.deepEqual(chips(page).map((n) => n.textContent), ['New', '']);
+  assert.deepEqual(chips(page).map((n) => n.textContent), ['', 'New']);
   assert.equal(page.document.activeElement, plus, 'the "+" keeps the focus');
   page.key('ArrowRight');
   assert.equal(page.document.activeElement.textContent, 'New');
   page.key('ArrowLeft');
   assert.equal(page.document.activeElement, plus);
+});
+
+test('a saved prompt keeps the focus when the home page gets other news', () => {
+  const prompts = [{ name: 'One', text: 'First' }, { name: 'Two', text: 'Second' }];
+  const page = start({ agents: offered, prompts });
+  const button = page.$$('#start-prompts button')[2];
+  button.focus();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: offered, prompts });
+  page.host({ type: 'prompts', prompts });
+  assert.equal(page.$$('#start-prompts button')[2], button);
+  assert.equal(page.document.activeElement, button);
+  page.host({ type: 'prompts', prompts: prompts.slice(1) });
+  assert.deepEqual(page.$$('#start-prompts button').map((b) => b.textContent), ['', 'Two']);
 });
