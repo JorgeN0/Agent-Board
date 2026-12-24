@@ -291,6 +291,7 @@ One menu under the message box lists the models of every agent that is turned on
 
 - A conversation saves how the turn of its last message ended (`lastTurn`, read with `outcome()`). A member that is idle, has its message and has no outcome was interrupted: the team waits. If its conversation is another one than the step's message went to, Try Again sends the whole step, not "Go on".
 - "Nothing found" is what the checker wrote last, and only if it wrote nothing else in that text.
+- A step that has not left yet is dropped by End, a switch of its agent and a reload, and never waits in line. A waiting message of the user that does not go by itself pauses the team. Try Again sends the whole step if nothing has come back for it.
 - A team sends only to an idle chat, never into the queue. A review gets a new conversation, without being shown; asked to go on, it goes on in the same one. A team never changes what the panel shows, except that a new team shows its lead first (all of them side by side if chats open as tabs).
 - Teams are kept per workspace (`agentBoard.teams`); what has not the right shape is dropped. Pictures of a first message that has to be tried again after a reload are not sent again.
 - A switched member goes on under its new agent and gets the step with Try Again. Removing a task's folder ends its team.
