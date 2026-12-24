@@ -41,6 +41,12 @@ function program(root, fake) {
   fs.writeFileSync(file, `#!${process.execPath}
 const fs = require('fs');
 const asked = process.cwd() === ${at('storage')};
+// One that goes on although it was told to end: only SIGKILL helps.
+if (!asked && fs.existsSync(${at('stubborn')})) {
+  process.exit = () => {};
+  process.on('SIGTERM', () => {});
+  setInterval(() => {}, 1000);
+}
 if (asked) delete process.env.AGENT_BOARD_TEST_OUT;
 else fs.appendFileSync(${at('pids')}, process.pid + '\\n');
 (function begin() {
@@ -2118,4 +2124,41 @@ test('a tab that shows the chat an agent had here before is drawn again when tha
   await send(page, 'two for claude');
   await switchTo(page, 'astra');
   assert.deepEqual(said(tab), said(page));
+});
+
+/** From here on a program takes seconds to go. */
+const stubborn = (root) => fs.writeFileSync(path.join(root, 'stubborn'), '');
+
+test('a task cannot be removed while the program of its old agent has not ended yet', async (t) => {
+  const { board, folder, root, main, pids } = open(t);
+  stubborn(root);
+  const page = await oneTurn(board, folder);
+  run(folder, 'commit', '-q', '--allow-empty', '-m', 'done');
+  run(main, 'merge', '-q', 'claude/fix');
+  const switching = switchTo(page, 'astra');
+  await sleep(200);
+  assert.ok(isAlive(pids()[0]));
+  await board.run('removeTask', await rowOf(board), 'Remove Folder and Branch');
+  assert.ok(fs.existsSync(folder));
+  await switching;
+});
+
+test('files are not changed back while a program in the folder has not ended yet', async (t) => {
+  const { board, folder, root, pids } = open(t);
+  stubborn(root);
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  await send(page, 'one for astra');
+  // The chat Claude had, opened next to it: it has the copy made before the first message.
+  await require('../lib/chat').openSideBySide([{ task: chatOf('astra', folder).task, agent: 'claude' }]);
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  write(folder, 'new.txt', 'x');
+  const switching = switchTo(page, 'claude');
+  await sleep(200);
+  assert.ok(isAlive(pids().at(-1)));
+  board.answers = ['Change Files Back'];
+  await tab.tell({ type: 'undo', id: shown(tab).entries.find((e) => e.type === 'user').id });
+  assert.ok(fs.existsSync(path.join(folder, 'new.txt')));
+  await switching;
 });
