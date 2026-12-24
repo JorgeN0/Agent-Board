@@ -153,7 +153,7 @@ Host to page:
 | `{type:'dialogGone', id}` | The question is withdrawn |
 | `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
 | `{type:'toastGone', id}` | The chat it was about is on the page now |
-| `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `message` says why there is no list |
+| `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?, team?, also?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `also` says which other tasks changed the same files (`also in "dark-mode"`); the files are named in `hint`. `message` says why there is no list |
 | `{type:'changes', id, title, detail?, files:[{path, status, note?}]}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff |
 | `{type:'fileDiff', id, path, diff?, note?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
 

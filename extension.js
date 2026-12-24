@@ -29,7 +29,7 @@ function activate(context) {
   const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
-  const commands = createCommands({ notes, titleOf, storage });
+  const commands = createCommands({ notes, titleOf, storage, alsoChanged: board.alsoChanged });
   const status = createStatus();
   const notify = notifier(titleOf);
 

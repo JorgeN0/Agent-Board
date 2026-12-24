@@ -83,7 +83,7 @@
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Codex', state, detail: '', ...more });
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
-          { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed' })] },
+          { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed', also: 'also in "dark-mode"', hint: 'Branch: codex/shopping-cart-total-is-wrong-again\nAlso changed in "dark-mode": src/cart.js' })] },
           { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit' })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });

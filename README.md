@@ -139,6 +139,10 @@ Gemini and the others have the modes that their own programs offer. If one chang
 
 Conversations and pictures are kept on your computer, in VS Code's own storage.
 
+### Two tasks that change the same files
+
+A task whose files are changed in another task too says so in the list, such as `also in "dark-mode"`. Point at it to see which files. **Finish task...** says it again before the merge: the second of the two merges may then need more care. It is only a remark, and tasks of one team, or made together to compare, are left out. It only compares file names, so it cannot see that changes in two different files do not fit together.
+
 ### Finish a task
 
 **Finish task...** merges only when everything is committed, both in the task and in the main folder. If something is missing it says what, and can ask the agent to commit for you. If both sides changed the same lines, nothing is touched. It never pushes.

@@ -96,8 +96,16 @@
       top.append(mark);
     }
     top.append(h('span', 'taskagent muted', visible(task.agentLabel || '')));
-    // Its place in a team comes first: the end of the line is what gets cut off.
-    view.main.replaceChildren(top, h('span', 'taskdetail muted', visible([task.team, task.detail].filter(Boolean).join(' · '))));
+    // Its place in a team and the files it shares come first: the end of the line is what gets cut off.
+    let also;
+    if (task.also) {
+      also = h('span', 'alsomark');
+      also.append(icon('warning'), visible(task.also));
+    }
+    const parts = [task.team && visible(task.team), also, task.detail && visible(task.detail)].filter(Boolean);
+    const detail = h('span', 'taskdetail muted');
+    detail.append(...parts.flatMap((part, i) => (i ? [' · ', part] : [part])));
+    view.main.replaceChildren(top, detail);
     view.main.title = visible([].concat(task.hint || task.branch || '').join('\n'));
     view.line.classList.toggle('current', !!task.current);
     view.more.setAttribute('aria-label', `More for ${visible(task.name || '')}`);

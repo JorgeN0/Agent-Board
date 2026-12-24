@@ -391,6 +391,7 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .tasktop .taskname, .taskdetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tasktop .taskagent { margin-left: auto; flex: none; font-size: var(--text-s); }
 .taskdetail { font-size: var(--text-s); padding-left: 14px; min-height: 1.3em; }
+.alsomark .icon { width: 1em; height: 1em; margin-right: 3px; vertical-align: -0.125em; }
 .pinmark { flex: none; display: inline-flex; color: var(--muted); }
 .newmark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-textLink-foreground, var(--vscode-focusBorder)); border: 1px solid var(--vscode-contrastBorder, transparent); }
 .taskrow .menu { margin: 2px 0 6px; max-height: none; }

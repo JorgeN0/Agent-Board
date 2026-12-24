@@ -134,6 +134,10 @@ test('a team of two goes from the start page to the end, and the panel stays whe
     'only the task is what the user wrote');
   const rows = await at.board.rows();
   assert.ok(rows.every((row) => !row.team));
+  // Also when the team is over, its tasks are copies for one result and do not warn of each other.
+  const [one, two] = at.team().members.map((member) => member.task);
+  assert.equal(require('../lib/chat').sameTeam(one, two), true);
+  assert.equal(require('../lib/chat').sameTeam(one, { ...two, branch: 'codex/later' }), false);
   assert.equal(at.clashes(), '');
   assert.equal(at.chat('claude').isRunning(), true);
   assert.equal(at.chat('astra').isRunning(), false, 'the program of a helper does not stay in memory');

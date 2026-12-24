@@ -1497,6 +1497,14 @@ test('a task of a team says so in its second line', () => {
   assert.deepEqual(page.$$('.taskdetail').map((n) => n.textContent), [`team, leads ${HOSTILE} · 1 file changed`, 'x']);
 });
 
+test('a task that changes files of another says so, with a sign and not only a colour', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { also: `also in "${HOSTILE}"`, detail: '1 file changed' }), taskOf('2', { detail: 'x' })));
+  assert.deepEqual(page.$$('.taskdetail').map((n) => n.textContent), [`also in "${HOSTILE}" · 1 file changed`, 'x']);
+  assert.equal(page.$$('.alsomark .icon').length, 1);
+  assert.equal(page.$$('img').length, 0);
+});
+
 test('agent names that are also names of object parts are no trouble', () => {
   const odd = [{ id: 'constructor', label: 'C' }, { id: 'toString', label: 'T' }];
   const page = start({ agents: odd });

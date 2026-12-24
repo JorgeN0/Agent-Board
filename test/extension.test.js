@@ -472,6 +472,75 @@ test('the hint of a row has the branch, the last answer and how it stands next t
   assert.deepEqual(board.errors, []);
 });
 
+/** Writes these files in a task, without committing them. */
+const touch = (folder, ...files) => files.forEach((file) => write(folder, file, `${folder}\n`));
+const bySharing = async (board) => Object.fromEntries((await board.rows()).map((row) => [row.task.branch, row.also]));
+
+test('a row says which other task changes the same files, and Finish Task says it before the merge', async (t) => {
+  const { main, board, rowFor, folderOf } = await withTasks(t, ['x', 'dark-mode', 'third', 'empty']);
+  const many = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => `src/${name}.js`);
+  work(folderOf('x'), 'shared.txt');
+  touch(folderOf('x'), ...many, 'only-x.txt');
+  run(folderOf('x'), 'add', '-A');
+  run(folderOf('x'), 'commit', '-qm', 'more');
+  touch(folderOf('dark-mode'), ...many, 'only-dark.txt');
+  const first = await rowFor('x');
+  assert.equal(first.also, 'also in "dark-mode"');
+  assert.equal(first.hint.at(-1), 'Also changed in "dark-mode": src/a.js, src/b.js, src/c.js, src/d.js, src/e.js and 2 more');
+  assert.equal((await rowFor('third')).also, undefined);
+
+  touch(folderOf('third'), 'shared.txt');
+  assert.equal((await board.run('refresh'), await rowFor('x')).also, 'also in 2 other tasks');
+  assert.equal((await rowFor('third')).also, 'also in "x"');
+  assert.equal((await rowFor('empty')).also, undefined);
+
+  await board.run('finish', await rowFor('x'), undefined);
+  const { detail } = board.asked.at(-1);
+  assert.match(detail, /^2 commits with 9 changed files go into the branch "main".*Nothing is sent anywhere\.\n\n/);
+  assert.deepEqual(detail.split('\n\n').slice(1), [
+    'Also changed in "dark-mode": src/a.js, src/b.js, src/c.js, src/d.js, src/e.js and 2 more.',
+    'Also changed in "third": shared.txt.',
+    'If you merge them all, the later ones may need more care.',
+  ]);
+  assert.equal(run(main, 'log', '--format=%s', '-1', 'main'), run(main, 'log', '--format=%s', '-1'));
+  assert.deepEqual(board.errors, []);
+});
+
+test('a file deleted in both tasks is no overlap, one deleted in only one is', async (t) => {
+  const { main, board, folderOf } = await withTasks(t, []);
+  write(main, 'old.txt', 'old\n');
+  commitAll(main, 'old');
+  for (const name of ['x', 'y']) await board.run('newTask', { name, agents: ['claude'] });
+  fs.rmSync(path.join(folderOf('x'), 'old.txt'));
+  fs.rmSync(path.join(folderOf('y'), 'old.txt'));
+  assert.deepEqual(await bySharing(board), { 'claude/x': undefined, 'claude/y': undefined });
+  write(folderOf('y'), 'old.txt', 'changed\n');
+  await board.run('refresh');
+  assert.deepEqual(await bySharing(board), { 'claude/x': 'also in "y"', 'claude/y': 'also in "x"' });
+});
+
+test('tasks made to compare, or members of one team, do not warn of each other', async (t) => {
+  const { board, chats } = await withTasks(t, []);
+  const long = 'a-very-long-name-of-a-task-that-is-cut-before-the-ending';
+  for (const name of ['login', long]) await board.run('newTask', { name, agents: ['claude', 'astra'] });
+  await board.run('newTask', { name: 'try-codex', agents: ['claude'] });
+  await board.run('newTask', { name: 'try', agents: ['astra'] });
+  const rows = await board.rows();
+  assert.equal(rows.length, 6);
+  for (const { task } of rows) {
+    const compared = /\/(login|a-very)/.test(task.branch) && (task.branch.includes('login') ? 'login.txt' : 'long.txt');
+    touch(task.folder, compared || 'mine.txt');
+  }
+  await board.run('refresh');
+  const also = await bySharing(board);
+  // Only the two that are not one task twice: the user's own "try-codex" for Claude keeps its ending.
+  assert.deepEqual(Object.entries(also).filter(([, value]) => value).sort(),
+    [['claude/try-codex', 'also in "try"'], ['codex/try', 'also in "try-codex"']]);
+  chats.sameTeam = () => true;
+  await board.run('refresh');
+  assert.ok(Object.values(await bySharing(board)).every((value) => !value));
+});
+
 test('Mark as Unread marks the chat of the task', async (t) => {
   const { board, chats, rowFor } = await withTasks(t, ['x']);
   await board.run('markUnread', await rowFor('x'));
@@ -734,7 +803,7 @@ test('the real chats fit the list', async (t) => {
   await board.run('newTask', undefined, 'x', 'Claude', '');
   assert.equal((await board.items())[0].label, 'x');
   const chat = require('../lib/chat');
-  for (const name of ['showStart', 'openSideBySide', 'insert', 'endTask', 'limits', 'refreshLimits', 'startChat']) {
+  for (const name of ['showStart', 'openSideBySide', 'insert', 'endTask', 'limits', 'refreshLimits', 'startChat', 'sameTeam']) {
     assert.equal(typeof chat[name], 'function', name);
   }
   assert.deepEqual(board.errors, []);
