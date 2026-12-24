@@ -2178,3 +2178,18 @@ test('a waiting message survives a window that closes while the agent is being s
   const waiting = ['claude', 'astra'].flatMap((agent) => getChat({ folder, branch: 'claude/fix', agent }, agent).queue());
   assert.deepEqual(waiting.map((item) => item.text), ['keep me']);
 });
+
+test('two messages sent now, one right after the other, are both kept by a switch', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => shown(page).entries.some((e) => e.type === 'text'), 'words');
+  await page.tell({ type: 'send', text: 'first' });
+  await page.tell({ type: 'send', text: 'second' });
+  const [first, second] = chatOf('claude', folder).queue();
+  board.answers = ['Stop and Switch'];
+  const sent = [first, second].map(({ id }) => page.tell({ type: 'queue', name: 'sendNow', id }));
+  await switchTo(page, 'astra');
+  await Promise.all(sent);
+  const kept = [...said(page), ...chatOf('astra', folder).queue().map((item) => item.text)];
+  assert.ok(kept.includes('first') && kept.includes('second'), JSON.stringify(kept));
+});
