@@ -108,6 +108,17 @@ async function atCheck() {
   return at;
 }
 
+test('the changes of the lead are read once for all who check them', async () => {
+  const at = await begin();
+  for (const one of [ann, bob, cy]) await end(at, one);
+  const read = [];
+  at.host.changes = async (one) => { read.push(one.agent); return 'x'; };
+  to(at.host);
+  await end(at, ann);
+  assert.deepEqual(to(at.host), ['bob', 'cy']);
+  assert.deepEqual(read, ['ann']);
+});
+
 test('when nobody found a problem there is no fix', async () => {
   for (const words of [NOTHING_FOUND, '**No problems found.**', '- No problems found', '`No problems found.`\n']) {
     const at = await atCheck();
