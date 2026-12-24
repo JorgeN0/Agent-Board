@@ -4,7 +4,9 @@ A small VS Code extension for running several coding agents on the same Git proj
 
 You talk to the agents in a chat inside VS Code. Behind it run their normal programs, such as `claude` and `codex`, with your own sign-in. Agent Board never sees your logins and never pushes. It merges, removes or undoes something only when you press the button for it and confirm.
 
-For personal use. It is not made or endorsed by Anthropic, OpenAI, Google, xAI or any other maker of these programs.
+Free for everyone under the [MIT license](LICENSE): use it however you want, and keep the copyright and license notice. A link back to this repository is appreciated.
+
+You use your own accounts and plans, under the terms of their makers. Agent Board is not made or endorsed by Anthropic, OpenAI, Google, xAI or any other maker of these programs.
 
 ## What you need
 
@@ -16,7 +18,9 @@ Only Linux has been tried.
 
 ## Install
 
-Build the package, then install it:
+Download the `.vsix` file from the [latest release](https://github.com/JorgeN0/Agent-Board/releases/latest). In VS Code open the Extensions view, click `...` and choose **Install from VSIX...**
+
+Or build the package yourself, then install it:
 
 ```sh
 npm run package
