@@ -99,6 +99,8 @@
       const known = type === 'user' && event.id !== undefined && find('user', event.id);
       if (known) changed.push(Object.assign(known, event));
       else add({ ...event }, type === 'user' && event.id !== undefined ? `user ${event.id}` : undefined);
+    } else if (type === 'agent') {
+      add({ ...event }); // Another agent goes on from here.
     } else if (type === 'turn') {
       closeThinking();
       closePlan(); // The next turn's plan appears where the user is looking.
