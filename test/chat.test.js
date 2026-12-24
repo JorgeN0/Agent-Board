@@ -1705,3 +1705,25 @@ test('a whole session of commands shows no VS Code popup', async (t) => {
   assert.deepEqual([board.popups, board.errors, board.asked], [[], [], []]);
   assert.deepEqual(ofType(page, 'toast').filter((m) => m.level === 'error').map((m) => m.text), []);
 });
+
+test('Local switched off and on again: the deleted copy of the model is made again', async (t) => {
+  const ollama = require('../lib/ollama');
+  const { board, main } = open(t, undefined, { global: new Map([['agentBoard.connected', ['local']]]) });
+  t.mock.method(ollama, 'listModels', async () => [{ id: 'qwen', label: 'qwen', detail: '', efforts: [], images: false }]);
+  const made = t.mock.method(ollama, 'makeRoom', async () => {});
+  t.mock.method(ollama, 'removeCopies', async () => {});
+  const page = await newTask(board, 'Local', 'hi');
+  await turnEnds(page);
+  const chat = chatOf('local', path.join(main, '..', 'project-fix'));
+  await chatLib().showStart();
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'connect', name: 'open' });
+  const local = () => ofType(page, 'connect').at(-1)?.programs.find((p) => p.id === 'local');
+  await until(() => local()?.state === 'ready', 'Local to be checked');
+  await page.tell({ type: 'connect', name: 'off', id: 'local' });
+  board.answers = ['Use Local'];
+  await page.tell({ type: 'connect', name: 'on', id: 'local' });
+  await chat.send('again');
+  await until(() => chat.status() === 'idle', 'the end of the turn');
+  assert.equal(made.mock.callCount(), 2);
+});
