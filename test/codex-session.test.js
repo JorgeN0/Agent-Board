@@ -679,3 +679,19 @@ test('a model on this computer: back to "ask" after a plan, it asks about everyt
   const { approvalPolicy, approvalsReviewer } = chat.received('turn/start')[1];
   assert.deepEqual([approvalPolicy, approvalsReviewer], ['untrusted', 'user']);
 });
+
+for (const [name, env, error] of [
+  ['a program that never answers is ended, with a message', { CODEX_FAKE_MUTE: '1' }, /did not answer in time, so nothing was sent/],
+  ['a program that has answered is left to take its time', {}, undefined],
+]) {
+  test(name, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const chat = start(t, { env });
+    chat.session.send('slow');
+    if (!error) await chat.next('session');
+    t.mock.timers.tick(60_000);
+    if (error) assert.match(chat.of('end')[0].error, error);
+    else assert.deepEqual(chat.of('end'), []);
+    t.mock.timers.reset();
+  });
+}

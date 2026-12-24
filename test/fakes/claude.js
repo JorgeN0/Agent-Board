@@ -183,6 +183,7 @@ function receive(message) {
   }
   if (message.type !== 'control_request') return;
   const answer = { subtype: 'success', request_id: message.request_id, response: {} };
+  if (message.request.subtype === 'initialize' && process.env.FAKE_CLAUDE_MUTE) return;
   if (message.request.subtype === 'initialize') {
     const account = process.env.ANTHROPIC_API_KEY
       ? { apiKeySource: 'ANTHROPIC_API_KEY', apiProvider: 'firstParty' }

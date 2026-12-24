@@ -227,6 +227,8 @@ function handle({ id, method, params, result, error }) {
     const then = waiting.get(id);
     waiting.delete(id);
     then?.({ result, error });
+  } else if (method === 'initialize' && process.env.CODEX_FAKE_MUTE) {
+    return;
   } else if (method === 'initialize') {
     send({ id, result: { userAgent: 'fake' } });
   } else if (method === 'account/read') {

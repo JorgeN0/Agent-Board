@@ -506,3 +506,19 @@ test('a plan and a question are cards, not rows too, and say what was answered',
   assert.deepEqual(s.of('asked')[1], { type: 'asked', id: question.id, choice: 'submit', answers: { 0: ['Red'] } });
   assert.deepEqual(s.of('tool'), []);
 });
+
+for (const [name, env, error] of [
+  ['a program that never answers is ended, with a message', { FAKE_CLAUDE_MUTE: '1' }, /did not answer in time, so nothing was sent/],
+  ['a program that has answered is left to take its time', {}, undefined],
+]) {
+  test(name, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const s = start(t, env);
+    s.session.send('slow');
+    if (!error) await s.next('about');
+    t.mock.timers.tick(60_000);
+    if (error) assert.match(s.of('end')[0].error, error);
+    else assert.deepEqual(s.of('end'), []);
+    t.mock.timers.reset();
+  });
+}
