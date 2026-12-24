@@ -141,7 +141,6 @@
     show();
     send('open');
   };
-  byId('tasks-connect').addEventListener('click', ui.openConnect);
   byId('connect-back').addEventListener('click', close);
   // Loaded before the changes and the chat: Escape leaves this page only.
   document.addEventListener('keydown', (event) => {

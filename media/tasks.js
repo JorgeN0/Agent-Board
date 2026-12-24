@@ -131,7 +131,7 @@
     });
     for (const [id, view] of rows) {
       if (shown.has(id)) continue;
-      if (view.node.contains(had)) byId('tasks-refresh').focus();
+      if (view.node.contains(had)) byId('tasks-more').focus();
       if (view.more.getAttribute('aria-expanded') === 'true') ui.closeMenu();
       rows.delete(id);
     }
@@ -164,8 +164,12 @@
     event.preventDefault();
     to.focus();
   });
-  byId('tasks-refresh').addEventListener('click', () => board('refresh'));
-  byId('tasks-usage').addEventListener('click', () => board('usage'));
+  const listMenu = byId('tasks-more');
+  listMenu.addEventListener('click', () => menu(listMenu, listMenu.parentNode, 'For the list', [{ items: [
+    { label: 'Refresh the list', run: () => board('refresh') },
+    { label: 'Plan usage', run: () => board('usage') },
+    { label: 'Connect AI models', run: () => ui.openConnect() },
+  ] }]));
 
   window.addEventListener('message', ({ data }) => {
     if (data.type !== 'tasks') return;

@@ -826,7 +826,8 @@ test('the start page lists the tasks, and its menu has what fits each one', () =
   assert.ok(second.includes('Stop') && second.includes('Restore') && second.includes('Remove folder and branch…'));
   labelled(page, '.taskrow .menuitem', 'Open the folder in a new window').click();
   assert.deepEqual(page.last(), { type: 'board', name: 'openFolder', id: '2' });
-  page.$('#tasks-usage').click();
+  page.$('#tasks-more').click();
+  labelled(page, '.taskshead .menuitem', 'Plan usage').click();
   assert.deepEqual(page.last(), { type: 'board', name: 'usage' });
   page.host({ type: 'tasks', groups: [], message: 'Open a folder first.' });
   assert.equal(page.$$('.taskrow').length, 0);
@@ -922,9 +923,13 @@ const buttons = (page) => page.$$('#connect-cards button');
 
 test('the Connect page opens at once, and Back, Escape and a chat close it', () => {
   const page = start();
-  for (const id of ['#tasks-connect', '#start-connect']) {
+  const fromList = () => {
+    page.$('#tasks-more').click();
+    page.$$('.taskshead .menuitem').find((n) => n.textContent === 'Connect AI models').click();
+  };
+  for (const [id, press] of [['#tasks-more', fromList], ['#start-connect', () => page.$('#start-connect').click()]]) {
     page.$(id).focus();
-    page.$(id).click();
+    press();
     assert.deepEqual(page.last(), { type: 'connect', name: 'open' });
     assert.equal(page.$('#connect').hidden, false);
     assert.equal(page.$('#connect-wait').hidden, false);

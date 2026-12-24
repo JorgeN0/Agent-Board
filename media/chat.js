@@ -281,8 +281,11 @@
 
   function moreMenu() {
     const item = (label, name) => ({ label, run: () => action(name) });
+    const sideBar = document.body.classList.contains('sideBar');
     menu(byId('more'), byId('head'), 'More actions', [{
       items: [
+        // The side bar has no room for this button in its head.
+        ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
         item('Past conversations', 'history'),
@@ -295,7 +298,7 @@
       title: 'Elsewhere',
       items: [
         item('Side by side in the editor', 'sideBySide'),
-        ...(document.body.classList.contains('sideBar') ? [item('Open in an editor tab', 'openInTab')] : []),
+        ...(sideBar ? [item('Open in an editor tab', 'openInTab')] : []),
         ...(task.canTerminal === false ? [] : [item('Open in terminal', 'openInTerminal')]),
       ],
     }]);

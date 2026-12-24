@@ -247,8 +247,8 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 /* Menus open above the message box, or in place, so they never stick out to the side. */
 .popup { position: relative; flex: none; }
 .popup .menu { position: absolute; bottom: 4px; left: 0; right: 0; }
-.head { position: relative; }
-.head .menu { position: absolute; top: 100%; right: 6px; max-width: calc(100% - 12px); max-height: calc(100vh - 48px); }
+.head, .taskshead { position: relative; }
+.head .menu, .taskshead .menu { position: absolute; top: 100%; right: 6px; max-width: calc(100% - 12px); max-height: calc(100vh - 48px); }
 .menu { z-index: 5; max-height: min(320px, 50vh); overflow-y: auto; padding: 4px; white-space: normal; border-radius: var(--radius); color: var(--vscode-menu-foreground, var(--vscode-foreground)); background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); border: 1px solid var(--vscode-menu-border, var(--vscode-contrastBorder, var(--line))); }
 .menutitle { padding: 2px 8px; font-size: var(--text-s); }
 .menusep { margin: var(--s1) var(--s2); border-top: 1px solid var(--line); }
@@ -301,6 +301,8 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .sideBar .branch, .sideBar .badge, .sideBar .actions .label, body.none .head, body.none .bottom, body.none .find, body.none .scroll { display: none; }
 .sideBar .head { gap: 6px; padding: 3px 6px 3px 10px; }
 .sideBar .actions .quiet { justify-content: center; min-width: 24px; height: 24px; padding: 0 4px; }
+/* In the side bar this is in the "..." menu, to leave the title room. */
+.sideBar .actions [data-action="handOver"] { display: none; }
 .sideBar .bottom { padding-inline: 8px; }
 .sideBar .scroll { padding: 0 8px; }
 

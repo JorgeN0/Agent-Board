@@ -105,6 +105,11 @@
     };
     for (const group of groups) {
       if (group.title) node.append(h('div', 'menutitle muted', group.title));
+      else if (items.length) {
+        const line = h('div', 'menusep');
+        line.setAttribute('role', 'separator');
+        node.append(line);
+      }
       for (const item of group.items) {
         const entry = button('menuitem', undefined, () => {
           close();
