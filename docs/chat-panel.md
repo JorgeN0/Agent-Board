@@ -311,7 +311,8 @@ Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `ret
 
 ### On the page
 
-- One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), `How hard it thinks` under the present agent, and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent, model, effort; the agent's name is never cut.
+- One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent and model; the agent's name is never cut.
+- The effort is a slider above the buttons of both boxes (`effortSlider` in `media/pickers.js`), with a stop for each of the model's `efforts`. It is hidden if there are fewer than two. It sends the choice when the user lets go, not while it moves, because Claude has to start again for it. Without a choice it shows `effortInUse` or `defaultEffort`, or `Default` if the program tells neither. A click on the name leaves it to the model again (`effort: null`).
 - After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
 - With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
 - Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.

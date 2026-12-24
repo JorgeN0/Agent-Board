@@ -47,7 +47,7 @@
       file: byId('start-file'), target: node, allowed: () => true, changed: () => {},
     });
     const picks = ui.pickers({
-      model: byId('start-model'), mode: byId('start-mode'), container: byId('start-menu'),
+      model: byId('start-model'), mode: byId('start-mode'), effort: byId('start-effort'), container: byId('start-menu'),
       get: () => {
         const ids = chosen();
         return {

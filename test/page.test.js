@@ -430,14 +430,87 @@ test('the mode and model menus work by keyboard, and Shift+Tab changes the mode'
   assert.equal(page.key('Tab', { shiftKey: true }, page.$('#input')).defaultPrevented, true);
   assert.equal(page.last().options.mode, 'ask');
 
-  page.$('#model').click();
-  const effort = page.$$('.menuitem').find((n) => n.textContent === 'Low');
-  effort.focus();
-  page.key('Enter');
-  assert.equal(page.last().options.effort, 'low');
-  assert.equal(page.$('#model').textContent, 'Claude · Low');
   page.event({ type: 'options', model: 'small', effort: null, mode: 'plan' });
   assert.deepEqual([page.$('#model').textContent, mode.textContent], ['Claude · Small', 'Plan']);
+});
+
+/** Moves the effort slider and lets go. */
+function slide(page, to, where = '#effort') {
+  const range = page.$(`${where} input`);
+  range.value = String(to);
+  range.dispatch('input');
+  range.dispatch('change');
+  range.dispatch('click');
+}
+const effortOf = (page, where = '#effort') => [
+  page.$(`${where} input`).value, page.$(`${where} .effortname`).textContent, page.$(`${where} .filled`).style.width,
+];
+
+test('the effort is a slider with a stop for each level of the model', () => {
+  const levels = ['max', 'low', 'medium', 'xhigh', 'high'];
+  const page = open({ about: { ...about, models: [{ id: 'default', label: 'Default', efforts: levels }, { id: 'small', label: 'Small', efforts: [] }] } });
+  assert.equal(page.$('#effort').hidden, false);
+  assert.equal(page.$$('#effort .stop').length, 5);
+  // Claude does not say what it uses by itself, so nothing is claimed.
+  assert.deepEqual(effortOf(page), ['2', 'Default', '0%']);
+
+  const before = page.sent.length;
+  const range = page.$('#effort input');
+  range.value = '3';
+  range.dispatch('input');
+  assert.deepEqual(effortOf(page), ['3', 'Very high', '75%']);
+  page.event({ type: 'text', id: 'x', text: 'The agent goes on.' });
+  assert.deepEqual(effortOf(page), ['3', 'Very high', '75%']);
+  assert.equal(page.sent.length, before, 'nothing is sent while it moves');
+  range.dispatch('change');
+  range.dispatch('click');
+  assert.deepEqual(page.sent.slice(before), [{ type: 'setOptions', key: 'k', options: { model: null, effort: 'xhigh', mode: null } }]);
+  assert.equal(range.getAttribute('aria-valuetext'), 'Very high');
+
+  // The host refuses.
+  page.event({ type: 'options', model: null, effort: null, mode: 'ask' });
+  assert.deepEqual(effortOf(page), ['2', 'Default', '0%']);
+  // The middle can be chosen although the slider is there already.
+  range.dispatch('click');
+  assert.equal(page.last().options.effort, 'high');
+  assert.deepEqual(effortOf(page), ['2', 'High', '50%']);
+  page.$('#effort .effortname').click();
+  assert.equal(page.last().options.effort, null);
+  assert.deepEqual(effortOf(page), ['2', 'Default', '0%']);
+  const sent = page.sent.length;
+  page.$('#effort .effortname').click();
+  assert.equal(page.sent.length, sent);
+
+  // A move that is broken off counts for nothing.
+  range.value = '4';
+  range.dispatch('input');
+  range.dispatch('blur');
+  page.event({ type: 'options', model: null, effort: null, mode: 'ask' });
+  assert.deepEqual(effortOf(page), ['2', 'Default', '0%']);
+
+  page.event({ type: 'options', model: 'small', effort: null, mode: 'ask' });
+  assert.equal(page.$('#effort').hidden, true, 'this model has no levels');
+  page.$('#model').click();
+  assert.equal(page.$$('.menuitem').some((n) => n.textContent === 'Low'), false);
+});
+
+test('the slider of a new task: the level goes with it, and shows what the model uses by itself', () => {
+  const page = start({ agents: AGENTS });
+  assert.equal(page.$('#start-effort').hidden, true, 'nothing is known yet');
+  page.event({ type: 'about', agent: 'claude', ...about });
+  assert.deepEqual(effortOf(page, '#start-effort'), ['1', 'High', '100%']);
+  assert.match(page.$('#start-effort input').title, /the model's own choice/);
+  slide(page, 0, '#start-effort');
+  assert.deepEqual(effortOf(page, '#start-effort'), ['0', 'Low', '0%']);
+  page.type('Fix it', page.$('#start-input'));
+  page.key('Enter');
+  assert.equal(page.last().options.effort, 'low');
+
+  const other = start({ agents: AGENTS });
+  other.event({ type: 'about', agent: 'claude', ...about });
+  assert.equal(other.$('#start-effort').hidden, false);
+  other.$('#start-several').click();
+  assert.equal(other.$('#start-effort').hidden, true, 'several AIs have no level in common');
 });
 
 test('the / list has Agent Board first, at most 50, and picks with Tab or Enter', () => {
@@ -697,9 +770,9 @@ test('nothing chosen is shown as Default, and the model in use gives the efforts
   page.event(offers);
   page.event({ type: 'options', model: null, effort: null, mode: 'ask', modelInUse: 'opus', effortInUse: 'max' });
   assert.equal(page.$('#model').textContent, 'Claude');
-  assert.equal(page.$('#model').title, 'Claude · Default model (in use: Opus, effort Maximum). Change the AI or the model');
-  page.$('#model').click();
-  page.$$('.menuitem').find((n) => n.textContent === 'Low').click();
+  assert.equal(page.$('#model').title, 'Claude · Default model (in use: Opus). Change the AI or the model');
+  assert.equal(page.$('#effort .effortname').textContent, 'Maximum');
+  slide(page, 0);
   assert.deepEqual(page.last().options, { model: null, effort: 'low', mode: 'ask' });
   page.type('/compact');
   assert.equal(page.$$('#suggestions .menuitem').length, 1);

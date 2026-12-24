@@ -103,6 +103,8 @@ Click a task to open its chat. Its **...** menu has everything else:
 | **Stop** | Stops the agent. |
 | **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
+The **Effort** slider in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, and is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level with your next message, for which it starts again by itself.
+
 The status bar and the bottom of the panel show how much of your Claude and ChatGPT plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. The numbers come from Claude Code and Codex themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
 
 While the panel is hidden, VS Code shows a short message when an agent finishes or needs an answer. You can switch off the first kind with `agentBoard.notifyWhenDone`.
