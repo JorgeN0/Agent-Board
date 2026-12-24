@@ -428,3 +428,26 @@ test('Try Again sends the whole step to an agent whose program did not start', a
   assert.equal(prompts.filter((text) => text.startsWith('Task:')).length, 2, 'both got the task');
   assert.ok(!prompts.includes('Go on where you stopped.'));
 });
+
+test('a message that stayed in line does not leave a team running with nobody at work', async (t) => {
+  const at = open(t);
+  const folder = path.join(at.root, 'project-fix');
+  const mine = () => require('../lib/chat').findChat('claude', folder);
+  await require('../lib/chat').showStart();
+  const page = await at.page();
+  await page.tell({ type: 'newTask', text: 'Add a button', name: 'fix', agents: ['claude'] });
+  await until(() => mine()?.outcome() === 'done' && mine().status() === 'idle', 'the first turn');
+  await mine().show();
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x');
+  fs.writeFileSync(path.join(at.root, 'script', 'project-fix.claude.json'), JSON.stringify([{ slow: true }]));
+  await page.tell({ type: 'send', text: 'more' });
+  await page.tell({ type: 'send', text: 'waiting' });
+  await until(() => mine().log().events().filter((e) => e.type === 'text').length > 1, 'the slow answer');
+  await page.tell({ type: 'stop' });
+  await until(() => mine().status() === 'idle', 'the stop');
+  await page.tell({ type: 'checkWith', agent: 'astra' });
+  await until(() => at.team()?.status === 'paused', 'the team to say that it waits');
+  assert.equal(at.team().reason, 'A message is waiting in the chat of Claude. Send it or remove it.');
+  await page.tell({ type: 'queue', name: 'remove', id: mine().queue()[0].id });
+  await until(() => at.team().status === 'done', 'the team to go on');
+});
