@@ -2433,3 +2433,215 @@ require(${JSON.stringify(path.join(__dirname, 'fakes', 'acp.js'))});
   assert.deepEqual(compactionsShown(page), []);
   assert.equal(shown(page).busy, false);
 });
+
+// ---------------------------------------------------------------- Checks, and the setup of new tasks
+
+const COMMANDS = 'agentBoard.commands';
+/** Sets a command of the user that runs this script of node. It lies beside the project, out of the tasks. */
+function command(context, kind, source) {
+  const file = path.join(context.root, `${kind}.js`);
+  fs.writeFileSync(file, source);
+  context.global.set(COMMANDS, { [context.main]: { ...context.global.get(COMMANDS)?.[context.main], [kind]: `'${process.execPath}' '${file}'` } });
+}
+function openWithGlobal(t, settings) {
+  const global = new Map();
+  return { ...open(t, settings, { global }), global };
+}
+const cards = (page) => shown(page).entries.filter((e) => e.type === 'check');
+const cardEnds = (page) => until(() => cards(page)[0] && cards(page)[0].status !== 'running' && cards(page)[0], 'the end of the run');
+/** A script that goes on until the file `go` is there. */
+const waits = (root, then = '') => `const fs = require('fs'); (function on() {
+  if (!fs.existsSync(${JSON.stringify(path.join(root, 'go'))})) return setTimeout(on, 10);
+  ${then}
+})();`;
+const go = (root) => fs.writeFileSync(path.join(root, 'go'), '');
+
+test('Run checks asks for the command once, and its card stays over a reload', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, main, board, global, reload } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'fail.js', "console.log('one is not two'); process.exit(1)");
+  await board.run('runChecks', await rowOf(board), `'${process.execPath}' ../fail.js`);
+  assert.deepEqual(board.errors, []);
+  assert.deepEqual(board.asked.map((a) => a.title), ['Checks: the command']);
+  assert.equal(global.get(COMMANDS)[main].checks, `'${process.execPath}' ../fail.js`);
+  const card = await cardEnds(page);
+  assert.deepEqual([card.kind, card.status, card.output], ['checks', 'failed', 'one is not two\n']);
+
+  // A second time nothing is asked, also from the chat.
+  await page.tell({ type: 'action', name: 'runChecks' });
+  await until(() => cards(page).length === 2 && cards(page)[1].status === 'failed', 'the second run');
+  assert.equal(board.asked.length, 1);
+
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.deepEqual(cards(after.sideBar).map((e) => e.status), ['failed', 'failed']);
+});
+
+test('while the checks run no agent starts, and no merge, removal or second run', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, folder, board, told } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  command(context, 'checks', waits(root));
+  await board.run('runChecks', await rowOf(board));
+  await until(() => cards(page)[0]?.status === 'running', 'the card');
+  assert.match((await rowOf(board)).description, /checks running/);
+  const before = told();
+  await page.tell({ type: 'send', text: 'meanwhile' });
+  assert.match(board.errors.pop(), /checks are running/);
+  assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, 'meanwhile');
+  assert.equal(told(), before);
+  for (const name of ['finish', 'removeTask', 'runChecks']) {
+    await board.run(name, await rowOf(board), undefined);
+    assert.match(board.asked.at(-1).detail, /checks are running/, name);
+  }
+  await page.tell({ type: 'action', name: 'stopChecks' });
+  assert.equal((await cardEnds(page)).note, 'You stopped it.');
+  await page.tell({ type: 'send', text: 'and now' });
+  await turnEnds(page, 2);
+  assert.ok(fs.existsSync(folder));
+});
+
+test('checks do not start while an agent works, and a page cannot bring a command', async (t) => {
+  const context = openWithGlobal(t);
+  const { main, board, global } = context;
+  const page = await newTask(board, 'Claude', 'slow please');
+  await board.run('runChecks', await rowOf(board), undefined);
+  assert.match(board.asked.at(-1).detail, /still busy/);
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', context.folder);
+  board.answers = [undefined];
+  await page.tell({ type: 'action', name: 'runChecks', command: 'rm -rf /', key: lastInit(page).key });
+  await until(() => board.asked.at(-1).title === 'Checks: the command', 'the question');
+  await sleep(50);
+  assert.equal(cards(page).length, 0);
+  assert.equal(global.get(COMMANDS)?.[main]?.checks, undefined);
+});
+
+test('Finish Task says what the checks came to, and can run them first', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(folder, 'new.txt', 'new\n');
+  run(folder, 'add', '-A');
+  run(folder, 'commit', '-qm', 'work');
+  const question = async (...answers) => {
+    await board.run('finish', await rowOf(board), ...answers);
+    return board.asked.findLast((a) => a.message?.startsWith('Merge'));
+  };
+  assert.doesNotMatch((await question(undefined)).detail, /Checks/);
+  command(context, 'checks', '');
+  const first = await question('Run Checks First');
+  assert.match(first.detail, /Checks: not run\./);
+  assert.deepEqual(first.buttons, ['Merge', 'Run Checks First']);
+  await cardEnds(page);
+  const passed = await question(undefined);
+  assert.match(passed.detail, /Checks: passed, and nothing changed since\./);
+  assert.deepEqual(passed.buttons, ['Merge']);
+  write(folder, 'new.txt', 'other\n');
+  run(folder, 'commit', '-qam', 'more');
+  assert.match((await question(undefined)).detail, /Checks: something changed since they passed\./);
+  command(context, 'checks', 'process.exit(1)');
+  await board.run('runChecks', await rowOf(board));
+  await until(() => cards(page).at(-1).status === 'failed', 'the run');
+  assert.match((await question(undefined)).detail, /Checks: failed\./);
+});
+
+test('the setup runs before the agent gets the message, in all folders at the same time', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, board, told, started } = context;
+  command(context, 'setup', waits(root, "fs.writeFileSync('ready', '');"));
+  await board.run('newTask', { name: 'fix', agents: ['claude', 'astra'], text: 'Do it' });
+  assert.deepEqual(board.errors, []);
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  await until(() => cards(page)[0], 'the card');
+  const rows = await board.rows();
+  assert.deepEqual(rows.map((r) => /setup running/.test(r.description)), [true, true]);
+  assert.deepEqual(shown(page).queue.map((q) => q.text), ['Do it']);
+  assert.equal(told(), '');
+  assert.equal(started().length, 0);
+  go(root);
+  await until(() => told().match(/Do it/g)?.length === 2, 'both messages');
+  await turnEnds(page);
+  assert.equal(cards(page)[0].status, 'passed');
+  assert.deepEqual(said(page), ['Do it']);
+  assert.match(told(), /Task: fix-claude\\n\\nDo it\\n\\nRules:/);
+  assert.deepEqual(shown(page).queue, []);
+});
+
+test('a setup that fails asks, and without "Start Anyway" the message goes back into the box', async (t) => {
+  const context = openWithGlobal(t);
+  const { board, told } = context;
+  command(context, 'setup', "console.log('no network'); process.exit(1)");
+  board.focusChat();
+  await board.sideBar.tell({ type: 'ready' });
+  board.answers = [undefined];
+  await board.run('newTask', { name: 'fix', agents: ['claude'], text: 'Do it' }, undefined);
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  const back = await until(() => page.posted.find((m) => m.type === 'insert' && m.text), 'the message');
+  assert.equal(back.text, 'Do it');
+  assert.equal(board.asked[0].message, 'The setup of "fix" failed.');
+  assert.match(board.asked[0].detail, /no network/);
+  assert.deepEqual(shown(page).queue, []);
+  assert.equal(told(), '');
+
+  board.answers = ['Start Anyway'];
+  await board.run('newTask', { name: 'two', agents: ['claude'], text: 'Go on' }, 'Start Anyway');
+  await page.tell({ type: 'ready' });
+  await until(() => told().includes('Go on'), 'the message');
+});
+
+test('closing VS Code during the setup keeps the message, asks nothing and ends the command', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, board, told, reload } = context;
+  command(context, 'setup', `require('fs').writeFileSync(${JSON.stringify(path.join(context.root, 'pid'))}, String(process.pid)); setInterval(() => {}, 1000);`);
+  await board.run('newTask', { name: 'fix', agents: ['claude'], text: 'Do it' });
+  await until(() => fs.existsSync(path.join(root, 'pid')), 'the command');
+  const pid = Number(fs.readFileSync(path.join(root, 'pid'), 'utf8'));
+  const after = await reload();
+  assert.equal(isAlive(pid), false);
+  assert.equal(board.asked.length, 0);
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.deepEqual(cards(after.sideBar).map((e) => [e.kind, e.status]), [['setup', 'stopped']]);
+  assert.deepEqual(shown(after.sideBar).queue.map((q) => q.text), ['Do it']);
+  assert.equal(told(), '');
+});
+
+test('a team starts when every folder is set up', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, board, told } = context;
+  command(context, 'setup', waits(root));
+  await board.run('newTask', { name: 'fix', agents: ['claude', 'astra'], text: 'Do it', together: true, lead: 'claude' });
+  assert.deepEqual(board.errors, []);
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  await until(() => cards(page)[0], 'the card');
+  assert.equal(told(), '');
+  go(root);
+  await until(() => told().match(/Do it/g)?.length >= 2, 'both messages');
+  assert.deepEqual(board.errors, []);
+  assert.equal(cards(page)[0].status, 'passed');
+  assert.deepEqual(shown(page).queue, []);
+  assert.ok(lastInit(page).team || page.events('team').length);
+});
+
+test('in terminal mode the setup has no card, and a description that was not sent is offered again', async (t) => {
+  const context = openWithGlobal(t, { openIn: 'terminal' });
+  const { board, global, folder } = context;
+  command(context, 'setup', 'process.exit(1)');
+  await board.run('newTask', undefined, 'fix', 'Claude', 'Do it', undefined);
+  await until(() => board.asked.some((a) => a.message === 'The setup of "fix" failed.'), 'the question');
+  await sleep(50);
+  assert.equal(board.terminals.length, 0);
+  assert.equal(global.get('agentBoard.unsent')[folder], 'Do it');
+  await board.run('openAgent', await rowOf(board), 'Start fresh', 'Do it');
+  assert.equal(board.asked.at(-1).value, 'Do it');
+  assert.equal(board.terminals.length, 1);
+});

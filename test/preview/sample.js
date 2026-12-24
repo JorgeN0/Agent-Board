@@ -24,6 +24,8 @@
     { type: 'tool', id: 't2', kind: 'edit', title: 'Edit src/login.js', status: 'done', files: [{ path: 'src/login.js', diff: "@@ -12,7 +12,4 @@ export function attach(form) {\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }\n" }] },
     { type: 'text', id: 'a1', text: 'The form had **two** ways to submit: the browser\'s own, and a `keydown` handler. I removed the handler.\n\n```js\nform.addEventListener(\'submit\', onSubmit);\n```\n\nNext:\n\n- [x] one `submit` listener\n- [ ] a test that presses Enter once\n\nSee [the HTML spec](https://html.spec.whatwg.org/#implicit-submission).' },
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
+    { type: 'check', id: 'c1', kind: 'setup', status: 'passed', command: 'npm ci', output: 'added 120 packages in 8s\n', seconds: 9 },
+    { type: 'check', id: 'c2', kind: 'checks', status: 'failed', command: 'npm test\nnpm run lint', note: '"npm test" ended with exit code 1.', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1\n<img src=x onerror=alert(1)>\n', seconds: 74 },
     { type: 'compact', status: 'done', before: 158000, size: 200000, after: 24000 },
     { type: 'usage', used: 68000, size: 200000, compactsAt: 167000, parts: [
       { name: 'Messages', tokens: 41000 }, { name: 'System prompt', tokens: 3000 }, { name: 'Tools', tokens: 18000 }, { name: 'Memory files', tokens: 6000 },
@@ -105,6 +107,7 @@
         const dialogs = {
           confirm: { kind: 'confirm', title: 'Remove the folder and branch of "typo"?', detail: 'These files are not in Git and will be lost:\n\n' + Array.from({ length: 30 }, (_, i) => `cache/file-${i}.tmp`).join('\n'), buttons: [{ id: 'remove', label: 'Remove Folder and Branch', danger: true }] },
           pick: { kind: 'pick', title: 'Which tasks should be side by side?', many: true, most: 4, items: Array.from({ length: 10 }, (_, i) => ({ id: String(i), label: `task-${i}`, detail: 'claude' })) },
+          commands: { kind: 'input', title: 'Checks: the command', lines: true, value: 'npm test\ncargo test', detail: '"Run checks" runs it in the folder of a task. It runs on this computer, in the task\'s folder, with your rights, and it also runs what an AI wrote there.\n\nOne command per line, without a shell (Shift+Enter for a new line). Leave empty to have none.\n\nThe text in the box is a suggestion from the files of this project. It is used only if you press OK.' },
           input: { kind: 'input', title: 'New name for the task', value: 'fix-login', error: 'A task with this name is already there.' },
         };
         if (dialogs[query.get('dialog')]) send({ type: 'dialog', id: 'd', ...dialogs[query.get('dialog')] });

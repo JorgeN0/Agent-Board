@@ -17,7 +17,7 @@
 
   const focusables = (node) => [...node.children].flatMap((child) => {
     if (child.hidden || child.disabled) return [];
-    return child.nodeName === 'BUTTON' || child.nodeName === 'INPUT' ? [child] : focusables(child);
+    return ['BUTTON', 'INPUT', 'TEXTAREA'].includes(child.nodeName) ? [child] : focusables(child);
   });
 
   /** Everything else is out of reach while a question is open. */
@@ -150,8 +150,9 @@
       shown.pick = list;
       first = list.filter || list.controls()[0] || cancel;
     } else if (kind === 'input') {
-      const box = h('input');
-      box.type = 'text';
+      const box = h(message.lines ? 'textarea' : 'input');
+      if (message.lines) box.rows = 4;
+      else box.type = 'text';
       box.value = typed.get(id) ?? message.value ?? '';
       box.placeholder = message.placeholder || '';
       box.setAttribute('aria-labelledby', 'dialog-title');
@@ -181,7 +182,7 @@
     lock(true);
     shown.first = first;
     first.focus();
-    if (first === shown.box) shown.box.select();
+    if (first === shown.box && !message.lines) shown.box.select(); // Selected, one key would erase several lines.
   }
 
   /**
@@ -207,6 +208,7 @@
       const now = all.indexOf(at);
       all[(now + (event.shiftKey ? all.length - 1 : 1)) % all.length]?.focus();
     } else if (event.key === 'Enter') {
+      if (event.shiftKey && at === shown.box && at.nodeName === 'TEXTAREA') return; // A new line.
       event.preventDefault();
       if (event.repeat || event.isComposing || performance.now() - shown.since < EARLY) return;
       if (at === shown.box) answer(shown.send());

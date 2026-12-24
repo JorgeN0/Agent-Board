@@ -43,6 +43,13 @@
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
+  ui.agentLabel = () => task.agentLabel;
+  // Text for the agent, after what is in the box already. Sending it is the user's decision.
+  ui.give = (text) => {
+    input.value = input.value ? `${input.value.replace(/\n*$/, '')}\n\n${text}` : text;
+    input.focus();
+    edited();
+  };
   // An entry is that of the agent that had the chat then: the line of a switch after it says who.
   ui.writerOf = (entry) => state.entries.slice(state.entries.indexOf(entry)).find((e) => e.type === 'agent')?.fromLabel
     ?? task.agentLabel;
@@ -360,6 +367,7 @@
         // The side bar has no room for this button in its head.
         ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
         ...(mayCheck ? [{ label: 'Have Another AI Check This…', run: check }] : []),
+        ...(task.isReview ? [] : [item('Run checks', 'runChecks')]),
         ...(strip.isRunning() ? [{ label: 'End the teamwork', run: () => post('team', { name: 'end' }) }] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),

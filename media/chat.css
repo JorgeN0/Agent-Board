@@ -175,6 +175,14 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .reason { color: var(--muted); }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
+.check { border: 1px solid var(--vscode-contrastBorder, var(--line)); border-radius: var(--radius); padding: 8px 10px; overflow-wrap: anywhere; }
+.check > * + * { margin-top: 6px; }
+.check .cardhead { flex-wrap: wrap; }
+.check .outcome[data-status="failed"] { color: var(--error-text); }
+.check .outcome[data-status="stopped"] { color: var(--warn-text); }
+.check pre { max-height: 240px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-s); background: var(--soft); }
+.check .choices { margin-top: 8px; }
+.check .choices:empty, .check p:empty { display: none; }
 .note { padding: 0 2px; font-size: var(--text-s); color: var(--muted); white-space: pre-wrap; }
 .note .undoundo { margin-left: 4px; padding: 0 8px; }
 .resolvedbody > * { margin: 6px 0 0; }
@@ -214,7 +222,7 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .pinned .diff code { width: auto; }
 .pinned .line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .more { align-self: center; font-size: var(--text-s); }
-input[type="text"] { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--radius-s); padding: 3px 8px; min-width: 0; }
+input[type="text"], .dialog textarea { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: var(--radius-s); padding: 3px 8px; min-width: 0; }
 input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
 .feedback { flex: none; width: 100%; margin-top: 8px; }
 input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 13px; height: 13px; margin: calc((1lh - 13px) / 2) 0 0; accent-color: var(--vscode-button-background, var(--vscode-focusBorder)); }
@@ -453,7 +461,8 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .dialog > input { flex: none; width: 100%; }
 .dialogbody { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .dialogbody:empty { display: none; }
-.dialogbody > input { width: 100%; }
+.dialogbody > input, .dialogbody > textarea { width: 100%; }
+.dialogbody > textarea { resize: vertical; font-family: var(--mono); white-space: pre; }
 .dialogbody > p { margin: 0 0 8px; }
 .dialogbody > :last-child { margin-bottom: 0; }
 .dialogdetail { white-space: pre-wrap; }

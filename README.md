@@ -107,6 +107,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 |---|---|
 | **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
 | **Hand over for review** | Asks the other agent to review the work, read-only. |
+| **Run checks** | Runs your own command, such as your tests, in the task's folder. See [Checks](#checks-and-setup-of-new-tasks). |
 | **Compare with...** | Shows the differences between two tasks. |
 | **Finish task...** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
 | **Rename...**, **Pin**, **Mark as unread**, **Mark as done** | Keep the list tidy. Renaming changes only the title you see. |
@@ -148,6 +149,23 @@ Conversations and pictures are kept on your computer, in VS Code's own storage.
 ### Two tasks that change the same files
 
 A task whose files are changed in another task too says so in the list, such as `also in "dark-mode"`. Point at it to see which files. **Finish task...** says it again before the merge: the second of the two merges may then need more care. It is only a remark, and tasks of one team, or made together to compare, are left out. It only compares file names, so it cannot see that changes in two different files do not fit together.
+
+### Checks, and setup of new tasks
+
+You can give each project two commands of your own, in the **...** menu above your tasks:
+
+- **Checks...**: what shows that the work is fine, such as `npm test`. **Run checks** in the menu of a task or of its chat runs it in the task's folder. It asks for the command the first time. A card in the chat shows whether it passed, how long it took and its output. A failed one has **Give this to Claude** (or whoever works there), which puts the end of the output into the message box for you to send.
+- **Setup of new tasks...**: what a new folder needs before work can start, such as `npm ci`. It runs in each new task before the AI gets your message. If it fails or you stop it, you choose **Start Anyway** or **Do Not Start**; your message is not lost.
+
+Good to know:
+
+- **These commands run on your computer with your rights, and they run what an AI wrote in the task's folder**, such as its tests. Run them when you would run that code yourself. The safety prompts of the agents do not apply to them.
+- Only what you typed is run. A suggestion from your project's files is just what the box starts with.
+- One command per line; they run in order and stop at the first that fails. There is no shell, so `&&`, `|`, `>` and `$VARIABLES` do not work: put such things in a script.
+- Environment variables that look like keys are not passed on. A command ends after 30 minutes, when you press **Stop** and when VS Code closes, with everything it started.
+- While one runs, no agent can work in that folder, and the task cannot be merged, removed or undone.
+- **Finish task...** says whether the checks passed and whether anything changed since, and offers **Run Checks First**. It does not stop you from merging.
+- Only Linux has been tried. On Windows, commands such as `npm` are not found this way.
 
 ### Finish a task
 

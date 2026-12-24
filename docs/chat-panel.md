@@ -22,6 +22,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
 | `lib/handover.js` | A conversation as text for the next agent |
 | `lib/prompts.js` | The saved prompts |
+| `lib/checks.js`, `lib/user-command.js` | The two commands of the user, see below |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
 | `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
 
@@ -83,6 +84,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'compact', status, auto?, error?}` | The conversation is summed up to make room. `status`: `running`, `done`, `failed`, `stopped`. `auto`: the agent did it by itself. The host adds `running` when the user asks |
 | `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
 | `{type:'agent', agent, label, from, fromLabel, text, unseen?}` | Added by the host: another agent goes on. `unseen`: the one before had not got the conversation |
+| `{type:'check', id, kind, status, command, output, seconds, note?, tree?}` | Added by the host: a command of the user. `kind`: `checks`, `setup`. `status`: `running`, `passed`, `failed`, `stopped`. Each update has all fields |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
 | `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |
@@ -135,7 +137,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
 | `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
 | `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
-| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `newTask` (from a chat: show the start page, running chats go on) |
+| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on) |
 | `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back. With several agents, `models` (`{ [agent]: id }`) has the models that were picked |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
@@ -152,7 +154,7 @@ Host to page:
 | --- | --- |
 | `{type:'dialog', id, kind:'confirm', title, detail?, buttons:[{id, label, danger?}], cancel?}` | A question over the page. The page adds Cancel (`cancel` is its label). `detail` may have several lines |
 | `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?}` | Choose one, or with `many` up to `most`. More than 8 items get a filter box |
-| `{type:'dialog', id, kind:'input', title, detail?, value?, placeholder?, error?}` | A line of text. The same `id` again, with `error`: the text was refused, and what was typed stays |
+| `{type:'dialog', id, kind:'input', title, detail?, value?, placeholder?, error?, lines?}` | A line of text, or several with `lines` (Shift+Enter). The same `id` again, with `error`: the text was refused, and what was typed stays |
 | `{type:'dialogGone', id}` | The question is withdrawn |
 | `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
 | `{type:'toastGone', id}` | The chat it was about is on the page now |
@@ -166,7 +168,7 @@ Page to host:
 | --- | --- |
 | `{type:'dialog', id, value}` | The `id` of a button or item, a list of them with `many`, the text, or `null` for Cancel and Escape |
 | `{type:'toast', id}` | Its button was pressed |
-| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion` |
+| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`, `runChecks`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion`, `checksCommand`, `setupCommand` |
 | `{type:'fileDiff', id, path}` | A file was unfolded |
 | `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
 | `{type:'changesClosed', id}` | Back to the conversation |
@@ -199,6 +201,17 @@ All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no sh
 - **Undo** asks first, needs every agent in the folder to be idle, and saves a checkpoint of the present files (a note offers to get them back). It refuses to overwrite an ignored file. HEAD, branches, the index and ignored files stay. No popup afterwards. The agent, not the chat bubble, gets a sentence about it with the next message.
 - **Merge** (`lib/finish.js`): checks that both folders are on the expected branches, nothing is uncommitted or half done, and `merge-tree` finds no conflict. After the user agrees it checks again, then merges that commit with `--no-ff`. A failed merge is aborted.
 - **Removal**: only a task whose commits are all in the base branch. The user sees the ignored files that will be lost. After checking again: `worktree remove` and `branch -d`, without force, then the checkpoint refs.
+
+## Checks, and the setup of new tasks
+
+Two commands that the user typed (`lib/checks.js`). They are kept in global state by the path of the main folder. A page can only say "run the checks of this task", "stop" and "ask for the command"; no message carries a command.
+
+- `lib/user-command.js` makes argument lists of the text, one command per line, and refuses what only a shell understands. Each command is spawned without a shell as the leader of a process group. Stop, the 30 minutes, closing VS Code and the end of the command itself end the whole group (`SIGTERM`, after 3 seconds `SIGKILL`). The last 20,000 characters of both streams are kept, without colour codes. A program that makes a group of its own is not reached.
+- The environment is that of other agents (`withoutKeys`).
+- While one runs, the folder is reserved (`reserve` in `folder-lock.js`, with the sentence that is shown): no message, review, switch, terminal, undo, merge or removal there, in this window or another. It does not start while an agent works.
+- The card is in the work chat of the task's agent. A card that is still `running` when a conversation is opened and nothing runs becomes `stopped`. The page builds "Give this to …" itself: command and output in a fence that they cannot close, put into the box, not sent.
+- `tree` is what the files were when the checks began. **Finish task** compares it with the tree of the commit it merges.
+- **Setup**: `commands.js` makes the folders, shows the chats and returns; the rest goes on by itself. The first message waits in the chat's queue (`prepareChat` in `chat.js`), so it is saved with the conversation. It leaves when the folder is ready. After "Do Not Start" it goes into the box if a page shows that chat, and else stays in the queue. A team starts when all folders are done; with its lead missing, or alone, those that are ready start as to compare. Without a chat (`openIn: terminal`) the description is kept in `agentBoard.unsent` and offered by "Start fresh".
 
 ## The board
 
