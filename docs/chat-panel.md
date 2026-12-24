@@ -231,7 +231,7 @@ Host to page:
 | Message | When |
 |---|---|
 | `init.agents` | `[{id, label, isLocal?}]`: those that can be picked now, in this order |
-| `{type:'connect', programs}` | The Connect page: opened, or something on it changed |
+| `{type:'connect', programs, open?}` | Something on the Connect page changed. With `open` the page also shows it, for when it was asked for from elsewhere |
 
 A program: `{id, label, tool, state, detail, isOn, isFixed, signIn?: [{id, label}], install?: {text, command?}, models?: number}`.
 `state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Astra, which cannot be switched off.
@@ -252,3 +252,12 @@ Page to host, only accepted from the page in the side bar:
 - **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
 - **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
 - **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.
+
+Local models, found by trying them with Codex and Ollama for real:
+
+- Codex has to be started for the provider (`-c model_provider="ollama"`). Asking for it with the thread alone is accepted, but every message is then refused.
+- Ollama gives a conversation about 4,000 tokens and Codex cannot ask for more. So a model gets a copy with `num_ctx` before its first turn (`makeRoom`). Only Codex sees the name of the copy.
+- With the apps and plugins of the ChatGPT account Codex sends about 68,000 tokens before the user has said anything, without them about 4,000. `NOT_LOCAL` in `lib/agents.js` switches off everything that goes online.
+- `approvalPolicy` is `untrusted`. With `on-request` a small model finds that it may not write and gives up, because it does not know that it can ask.
+
+A program gets 60 seconds to be ready (`START_LIMIT`), and one that closes its stdout is ended.
