@@ -29,6 +29,9 @@
     undo: 'M6 3L3 6l3 3M3 6h6a4 4 0 010 8H7',
     copy: 'M6 6h7v8H6zM3 11V2h7v2',
     pass: 'M2 8h11M9 4l4 4-4 4',
+    pin: 'M6 2h4l-.5 5 2.5 2.5H4L6.5 7zM8 9.5V14',
+    refresh: 'M13 8a5 5 0 11-1.5-3.5M13 2v3h-3',
+    gauge: 'M2.5 12a5.5 5.5 0 1111 0M8 12l3-4',
     more: 'M3.5 8h.1M8 8h.1M12.5 8h.1',
     warning: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.1',
   };
@@ -68,6 +71,9 @@
   }
 
   const post = (type, more) => vscode.postMessage({ type, ...(type !== 'ready' && { key: ui.key }), ...more });
+
+  /** For what belongs to the page and not to the chat it shows. */
+  const tell = (type, more) => vscode.postMessage({ type, ...more });
 
   let open; // The menu that is open: { node, anchor, close }
 
@@ -133,5 +139,5 @@
     if (open && !open.node.contains(event.target) && !open.anchor.contains(event.target)) open.close();
   });
 
-  Object.assign(ui, { h, icon, button, iconButton, post, menu, closeMenu: () => open?.close(), ICONS });
+  Object.assign(ui, { h, icon, button, iconButton, post, tell, menu, closeMenu: () => open?.close(), ICONS });
 })();

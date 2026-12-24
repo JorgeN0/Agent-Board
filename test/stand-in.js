@@ -62,9 +62,9 @@ class Panel {
 }
 
 /** Starts the extension on `folder`. `answers` are given, in order, to whatever it asks. */
-function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map(), global = new Map(), chats } = {}) {
+function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map(), global = new Map(), chats, realDialogs } = {}) {
   const board = {
-    terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], commands: {},
+    terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], popups: [], commands: {},
     refreshes: 0, executed: [], settings, memory, global,
     press: undefined, // The button clicked on the next message that is not modal.
   };
@@ -97,7 +97,6 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1 },
-    ProgressLocation: { Notification: 15 },
     EventEmitter: class { event = listen; fire() { board.refreshes += 1; } dispose() {} },
     window: {
       terminals: board.terminals,
@@ -127,18 +126,11 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
         return file && Uri.file(file);
       },
       showTextDocument: (uri) => board.opened.push(uri.path),
-      showInputBox: async (options) => answer('input', { title: options.title, value: options.value }),
-      showQuickPick: async (items, options) => {
-        const label = answer('pick', { title: options.title, labels: items.map((i) => i.label), items });
-        if (options.canPickMany) return label && items.filter((i) => label.includes(i.label));
-        return items.find((i) => i.label === label);
+      // There is no other way to ask or tell something: the owner wants no popups.
+      showInformationMessage: (message, ...items) => {
+        board.popups.push(message);
+        return button(message, items);
       },
-      showWarningMessage: async (message, options, ...items) => {
-        if (options?.modal) return answer('warning', { message, detail: options.detail, buttons: items });
-        return button(message, [options, ...items]);
-      },
-      showErrorMessage: (message) => board.errors.push(message),
-      showInformationMessage: (message, ...items) => button(message, items),
       withProgress: (options, work) => work(),
       onDidOpenTerminal: listen,
       onDidCloseTerminal: (handler) => {
@@ -173,12 +165,30 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     },
   };
   // Every file that asks for `vscode` is loaded again, so that it gets this stand-in.
-  for (const file of ['extension', 'lib/tabs', 'lib/chat', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
+  for (const file of ['extension', 'lib/dialogs', 'lib/tabs', 'lib/chat', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
     delete require.cache[require.resolve(`../${file}.js`)];
   }
   if (chats) {
     const file = require.resolve('../lib/chat.js');
     require.cache[file] = { id: file, filename: file, loaded: true, exports: chats };
+  }
+  // The questions of the panel are answered from `answers`, unless the test is about the page.
+  if (!realDialogs) {
+    const tell = async (level, text, { label, run } = {}) => {
+      if (level === 'error') board.errors.push(text);
+      else if (await button(text, [label])) return run?.();
+    };
+    Object.assign(require('../lib/dialogs.js'), {
+      confirm: async (message, detail, buttons = []) =>
+        answer('warning', { message, detail, buttons: buttons.map((one) => one.label || one) }),
+      pick: async (items, { title, many }) => {
+        const label = answer('pick', { title, labels: items.map((i) => i.label), items });
+        return many ? label && items.filter((i) => label.includes(i.label)) : items.find((i) => i.label === label);
+      },
+      input: async ({ title, value }) => answer('input', { title, value }),
+      tell,
+      news: (text, more) => tell('info', text, more),
+    });
   }
   const extension = require('../extension.js');
   extension.activate({
@@ -256,6 +266,8 @@ function fakeChats() {
     showStart: () => fake.calls.push(['showStart']),
     openInTab: (task, agent, isReview) => fake.calls.push(['openInTab', agent, task.branch, isReview]),
     redrawTitles: () => fake.calls.push(['redrawTitles']),
+    redrawTasks: () => {},
+    showChanges: (view) => fake.calls.push(['showChanges', view]),
     startChat: (task, agent, isReview, what) => fake.calls.push(['startChat', agent, task.branch, what]),
     openSideBySide: (list) => fake.calls.push(['sideBySide', list.map((c) => `${c.agent} ${c.task.branch}`)]),
     insert: (text) => fake.calls.push(['insert', text]),

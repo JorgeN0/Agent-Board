@@ -118,7 +118,8 @@
     }
   }
 
-  const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
+  // The start page is read from the top.
+  const toBottom = () => { if (task !== NO_TASK) scroller.scrollTop = scroller.scrollHeight; };
 
   function flush() {
     cancelAnimationFrame(frame);
@@ -147,6 +148,7 @@
 
   function init(message) {
     inited = true;
+    if (!message.task && message.key !== ui.key) scroller.scrollTop = 0;
     if (message.key !== ui.key) ui.closeMenu(); // The same page is also drawn again, as news arrives.
     task = message.task || NO_TASK;
     ui.key = message.key;
@@ -280,7 +282,11 @@
         item('Summarize to free up memory', 'compact'),
         item('Save as a file', 'export'),
         { label: 'Find in this chat', run: () => find.open() },
-        item('Agents side by side', 'sideBySide'),
+      ],
+    }, {
+      title: 'Elsewhere',
+      items: [
+        item('Side by side in the editor', 'sideBySide'),
         ...(document.body.classList.contains('sideBar') ? [item('Open in an editor tab', 'openInTab')] : []),
         item('Open in terminal', 'openInTerminal'),
       ],
@@ -303,7 +309,9 @@
     submit();
   });
   document.addEventListener('keydown', (event) => {
+    if (ui.dialogOpen()) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && task !== NO_TASK) {
+      if (ui.changesOpen()) return;
       event.preventDefault();
       find.open();
     } else if (event.key === 'Escape' && !event.defaultPrevented && state.busy && !event.isComposing && !event.repeat) {

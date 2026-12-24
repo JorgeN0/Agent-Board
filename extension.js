@@ -5,6 +5,7 @@
 const path = require('node:path');
 const vscode = require('vscode');
 const chat = require('./lib/chat');
+const dialogs = require('./lib/dialogs');
 const tabs = require('./lib/tabs');
 const { createBoard, createStatus, notifier, loadProject } = require('./lib/board');
 const { createCommands, originals, ORIGINAL_SCHEME } = require('./lib/commands');
@@ -18,6 +19,9 @@ const ON_ROW = [
 // These ask which task when they are not run on a row, so they also work from the command palette.
 const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
 const ALONE = ['sideBySide', 'nextQuestion', 'usage'];
+// What the list in the panel may run: on a task, and without one.
+const FROM_PANEL = [...ON_ROW.filter((name) => name !== 'openInTab'), ...ASKS];
+const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion'];
 
 function activate(context) {
   const notes = openNotes(context.globalState);
@@ -37,12 +41,12 @@ function activate(context) {
   const command = (name, run, subject = () => '') =>
     vscode.commands.registerCommand(`agentBoard.${name}`, async (...args) => {
       const key = `${name} ${subject(...args)}`;
-      if (running.has(key)) return;
+      if (running.has(key)) return void dialogs.showOpen(); // It may be waiting for an answer.
       running.add(key);
       try {
         return await run(...args);
       } catch (error) {
-        vscode.window.showErrorMessage(`Agent Board: ${error.message}`);
+        dialogs.tell('error', error.message);
       } finally {
         running.delete(key);
         refresh();
@@ -74,6 +78,13 @@ function activate(context) {
     if (!changedChat.isReview) bringBack(changedChat.task).catch(() => {});
   };
 
+  async function runOnTask(name, id) {
+    if (!(id === undefined ? FROM_PANEL_ALONE : FROM_PANEL).includes(name)) return undefined;
+    const row = id === undefined ? undefined : await board.rowOf(id);
+    if (id !== undefined && !row) throw new Error('That task is not in the list any more.');
+    return vscode.commands.executeCommand(`agentBoard.${name}`, row);
+  }
+
   // What the buttons in a chat's page may run.
   const onAction = (name, task, data) => {
     if (name === 'newTask') {
@@ -92,7 +103,7 @@ function activate(context) {
   context.subscriptions.push(
     board,
     status,
-    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf }),
+    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, runOnTask }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
     // A click in the list may hand over a row, which also names an agent.
     command('newTask', (data) => commands.newTask(data?.agent && !data.task ? data : undefined)),

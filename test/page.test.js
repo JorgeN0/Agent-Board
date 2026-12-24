@@ -566,3 +566,218 @@ test('only the latest undo can be taken back, and the button stays', () => {
 test('the buttons of a message take no room of their own', () => {
   assert.match(read('media/chat.css'), /\.msgactions \{ position: absolute;/);
 });
+
+// ---------------------------------------------------------------- Everything in the panel
+
+const HOSTILE = '<img src=x onerror=alert(1)>';
+const confirm = (more) => ({ type: 'dialog', id: 'd1', kind: 'confirm', title: 'Remove?', detail: 'a\nb', buttons: [{ id: 'yes', label: 'Remove', danger: true }], ...more });
+const pickItems = (n) => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, label: `task ${i}` }));
+const taskOf = (id, more) => ({ id, name: `n${id}`, branch: `b${id}`, agent: 'claude', agentLabel: 'Claude', state: 'idle', detail: '', ...more });
+const listOf = (...tasks) => ({ type: 'tasks', groups: [{ id: 'g', title: 'Idle', tasks }] });
+const start = () => {
+  const page = createPage();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  return page;
+};
+const labelled = (page, selector, label) => page.$$(selector).find((n) => n.textContent === label);
+
+test('a question starts on Cancel, ignores an early Enter, and Escape is null without stopping the agent', () => {
+  const page = open();
+  page.event({ type: 'busy', busy: true });
+  page.$('#input').focus();
+  page.host(confirm({ cancel: 'Keep it' }));
+  const active = () => page.document.activeElement;
+  assert.equal(active().textContent, 'Keep it');
+  assert.equal(page.$('[role="dialog"]').getAttribute('aria-modal'), 'true');
+  assert.equal(page.$('#input').parentNode.parentNode.hasAttribute('inert'), true);
+  page.key('Tab');
+  page.key('Tab'); // From the text to the buttons and round again.
+  const before = page.sent.length;
+  labelled(page, '.dialog button', 'Remove').focus();
+  assert.equal(page.key('Enter').defaultPrevented, true);
+  assert.equal(page.sent.length, before);
+  assert.ok(page.$('.dialog .danger'));
+  page.key('Escape');
+  assert.deepEqual(page.sent.slice(before), [{ type: 'dialog', id: 'd1', value: null }]);
+  assert.equal(active(), page.$('#input'));
+  assert.equal(page.$('.dialog'), null);
+
+  page.host(confirm({ id: 'd2' }));
+  labelled(page, '.dialog button', 'Remove').focus();
+  page.wait(500);
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'd2', value: 'yes' });
+});
+
+test('a question survives another chat, is replaced by a new one, and can be withdrawn', () => {
+  const page = open();
+  page.host(confirm());
+  page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [] });
+  assert.ok(page.$('.dialog'));
+  page.host(confirm({ id: 'd9', title: 'Another' }));
+  assert.equal(page.$$('.dialog').length, 1);
+  assert.equal(page.$('.dialog h2').textContent, 'Another');
+  page.host({ type: 'dialogGone', id: 'd9' });
+  assert.equal(page.$('.dialog'), null);
+});
+
+test('a text box sends with Enter, and keeps what was typed when it is refused', () => {
+  const page = open();
+  const box = { type: 'dialog', id: 'n', kind: 'input', title: 'Name', value: 'old' };
+  page.host(box);
+  assert.equal(page.document.activeElement.value, 'old');
+  page.document.activeElement.value = 'new name';
+  page.wait(500);
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'n', value: 'new name' });
+  page.host({ ...box, error: HOSTILE });
+  assert.equal(page.$('.dialog input').value, 'new name');
+  assert.equal(page.$('.dialogerror').textContent, HOSTILE);
+});
+
+test('picking: arrows and Enter, a filter above 8, and at most so many', () => {
+  const page = open();
+  page.host({ type: 'dialog', id: 'p', kind: 'pick', title: 'Which?', items: pickItems(3) });
+  assert.equal(page.$('.dialog .filter'), null);
+  assert.equal(page.document.activeElement.textContent, 'task 0');
+  page.key('ArrowDown');
+  page.wait(500);
+  page.key('Enter');
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'p', value: 'i1' });
+
+  page.host({ type: 'dialog', id: 'm', kind: 'pick', title: 'Which?', items: pickItems(10), many: true, most: 2 });
+  assert.equal(page.document.activeElement, page.$('.dialog .filter'));
+  page.type('task 9', page.$('.dialog .filter'));
+  assert.equal(page.$$('.pickrow').filter((r) => !r.hidden).length, 1);
+  page.type('', page.$('.dialog .filter'));
+  const show = labelled(page, '.dialog button', 'Show');
+  assert.equal(show.disabled, true);
+  const boxes = page.$$('.pickrow input');
+  boxes.slice(0, 3).forEach((b) => b.click());
+  assert.equal(show.disabled, true);
+  assert.match(page.$('.limitline').textContent, /at most 2/);
+  boxes[1].click();
+  show.click();
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'm', value: ['i0', 'i2'] });
+});
+
+test('short messages: at most 3, only info leaves by itself, and not while it is held', () => {
+  const page = start();
+  const toast = (id, level, more) => page.host({ type: 'toast', id, level, text: `${level} ${id}`, ...more });
+  toast('1', 'info');
+  toast('2', 'error', { button: 'Show' });
+  page.$$('.toast')[0].dispatch('mouseenter');
+  page.wait(9000);
+  assert.equal(page.$$('.toast').length, 2);
+  page.$$('.toast')[0].dispatch('mouseleave');
+  page.wait(9000);
+  assert.equal(page.$$('.toast').length, 1);
+  toast('3', 'warning');
+  toast('4', 'info', { text: HOSTILE });
+  toast('5', 'error');
+  assert.equal(page.$$('.toast').length, 3);
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('#toasts').getAttribute('aria-live'), 'polite');
+  toast('6', 'warning', { button: 'Show' });
+  page.$$('.toast button').find((b) => b.textContent === 'Show').click();
+  assert.deepEqual(page.last(), { type: 'toast', id: '6' });
+});
+
+test('the start page lists the tasks, and its menu has what fits each one', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { name: HOSTILE, pinned: true, unread: true }), taskOf('2', { busy: true, merged: true, done: true })));
+  assert.equal(page.$('.taskname').textContent, HOSTILE);
+  assert.equal(page.$$('img').length, 0);
+  assert.ok(page.$('.pinmark'));
+  page.$('.taskmain').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'openAgent', id: '1' });
+  const items = (i) => {
+    page.$$('.taskline .small')[i].click();
+    return page.$$('.taskrow .itemlabel').map((n) => n.textContent);
+  };
+  const first = items(0);
+  assert.ok(first.includes('Unpin') && first.includes('Mark as done'));
+  assert.ok(!first.includes('Stop') && !first.includes('Mark as unread') && !first.includes('Remove folder and branch…'));
+  const second = items(1);
+  assert.ok(second.includes('Stop') && second.includes('Restore') && second.includes('Remove folder and branch…'));
+  labelled(page, '.taskrow .menuitem', 'Open the folder in a new window').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'openFolder', id: '2' });
+  page.$('#tasks-usage').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'usage' });
+  page.host({ type: 'tasks', groups: [], message: 'Open a folder first.' });
+  assert.equal(page.$$('.taskrow').length, 0);
+  assert.equal(page.$('#tasks-message').textContent, 'Open a folder first.');
+});
+
+test('redrawing the list keeps the focus, the open menu and the form', () => {
+  const page = start();
+  page.host(listOf(taskOf('1'), taskOf('2')));
+  page.type('half typed', page.$('#start-input'));
+  page.$$('.taskmain')[0].focus();
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement, page.$$('.taskmain')[1]);
+  page.$$('.taskline .small')[1].click();
+  const item = page.document.activeElement;
+  page.host(listOf(taskOf('2', { detail: 'changed' }), taskOf('1')));
+  assert.equal(page.document.activeElement, item);
+  assert.ok(page.$('.taskrow .menu'));
+  assert.equal(page.$('.taskdetail').textContent, 'changed');
+  assert.equal(page.$('#start-input').value, 'half typed');
+});
+
+test('a chat has tabs for the tasks that are not done, and a way back', () => {
+  const page = open();
+  page.$('.home').click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'newTask' });
+  page.host(listOf(taskOf('1'), taskOf('9', { done: true })));
+  assert.equal(page.$('#tabs').hidden, true);
+  page.host(listOf(taskOf('1'), taskOf('2', { current: true }), taskOf('3', { done: true })));
+  const tabs = page.$$('[role="tab"]');
+  assert.equal(page.$('#tabs').hidden, false);
+  assert.deepEqual(tabs.map((n) => n.getAttribute('aria-selected')), ['false', 'true']);
+  tabs[1].focus();
+  page.key('ArrowRight');
+  assert.equal(page.document.activeElement, tabs[0]);
+  tabs[0].click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'openAgent', id: '1' });
+});
+
+test('changes cover the conversation; a file is asked for once, and Escape goes back', () => {
+  const page = open();
+  page.event({ type: 'busy', busy: true });
+  const changes = { type: 'changes', id: 'c', title: HOSTILE, files: [{ path: HOSTILE, status: 'M' }, { path: 'b', status: 'A' }, { path: 'p.png', status: 'D', note: 'Not a text file.' }] };
+  page.host(changes);
+  assert.equal(page.$('#changes').hidden, false);
+  assert.deepEqual(page.last(), { type: 'fileDiff', id: 'c', path: HOSTILE });
+  const toggles = page.$$('.changed .toggle');
+  toggles[2].click();
+  toggles[0].click();
+  toggles[0].click();
+  assert.equal(page.sent.filter((m) => m.type === 'fileDiff').length, 1);
+  page.host({ type: 'fileDiff', id: 'c', path: HOSTILE, diff: `+${HOSTILE}\n-x\n` });
+  assert.equal(page.$$('.changed .line')[0].textContent, `+${HOSTILE}`);
+  assert.equal(page.$('.counts').textContent, '+1−1');
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('#changes-filter').hidden, true);
+  page.$('#changes-open').click();
+  assert.deepEqual(page.last(), { type: 'openDiffs', id: 'c' });
+  page.key('Escape');
+  assert.deepEqual(page.last(), { type: 'changesClosed', id: 'c' });
+  assert.equal(page.$('#changes').hidden, true);
+  assert.equal(page.sent.some((m) => m.type === 'stop'), false);
+
+  page.host({ ...changes, files: Array.from({ length: 51 }, (_, i) => ({ path: `f${i}`, status: 'M' })) });
+  assert.equal(page.$('#changes-filter').hidden, false);
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(page.$('#changes').hidden, false);
+  page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [] });
+  assert.equal(page.$('#changes').hidden, true);
+});
+
+test('what leaves the panel is in a last group of the menu', () => {
+  const page = open();
+  page.$('#more').click();
+  assert.equal(page.$('#head .menutitle').textContent, 'Elsewhere');
+  assert.deepEqual(page.$$('#head .itemlabel').map((n) => n.textContent).slice(-3),
+    ['Side by side in the editor', 'Open in an editor tab', 'Open in terminal']);
+});

@@ -228,8 +228,8 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .popup { position: relative; flex: none; }
 .popup .menu { position: absolute; bottom: 4px; left: 0; right: 0; }
 .head { position: relative; }
-.head .menu { position: absolute; top: 100%; right: 6px; max-width: calc(100% - 12px); }
-.menu { z-index: 3; max-height: min(320px, 50vh); overflow-y: auto; padding: 4px; white-space: normal; border-radius: var(--radius); color: var(--vscode-menu-foreground, var(--vscode-foreground)); background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); border: 1px solid var(--vscode-menu-border, var(--vscode-contrastBorder, var(--line))); }
+.head .menu { position: absolute; top: 100%; right: 6px; max-width: calc(100% - 12px); max-height: calc(100vh - 48px); }
+.menu { z-index: 5; max-height: min(320px, 50vh); overflow-y: auto; padding: 4px; white-space: normal; border-radius: var(--radius); color: var(--vscode-menu-foreground, var(--vscode-foreground)); background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); border: 1px solid var(--vscode-menu-border, var(--vscode-contrastBorder, var(--line))); }
 .menutitle { padding: 2px 8px; font-size: .8em; }
 .menuitem { display: block; width: 100%; padding: 3px 8px; text-align: left; border: 1px solid transparent; border-radius: 4px; cursor: pointer; overflow-wrap: anywhere; }
 .menuitem:hover, .menuitem:focus, .menuitem[aria-selected="true"] { background: var(--vscode-list-activeSelectionBackground, var(--vscode-toolbar-hoverBackground, var(--soft))); border-color: var(--vscode-contrastActiveBorder, transparent); }
@@ -268,11 +268,92 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 
 /* One row in the side bar: the state as a dot, the names, and buttons without words. */
 body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
-.sideBar .branch, .sideBar .badge, .sideBar .actions .label, body.none .head, body.none .bottom, body.none .find, body.none .log { display: none; }
+.sideBar .branch, .sideBar .badge, .sideBar .actions .label, body.none .head, body.none .bottom, body.none .find, body.none .log, body.none .tabs { display: none; }
 .sideBar .head { gap: 6px; padding: 3px 6px 3px 10px; }
 .sideBar .actions .quiet { padding: 4px; }
 .sideBar .bottom { padding-inline: 8px; }
 .sideBar .scroll { padding: 0 8px; }
+
+/* The tabs of the tasks, above a chat. */
+.home { flex: none; margin-right: -4px; }
+.tabs { flex: none; display: flex; gap: 2px; padding: 0 6px; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--line); }
+.tab { flex: none; display: flex; align-items: center; gap: 5px; max-width: 220px; padding: 2px 8px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: 0; font-size: .88em; color: var(--muted); white-space: nowrap; }
+.tab[aria-selected="true"] { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); font-weight: 600; }
+.tab:hover { background: var(--vscode-toolbar-hoverBackground, var(--soft)); }
+.tab:focus-visible { outline-offset: -2px; }
+.tab .taskname { overflow: hidden; text-overflow: ellipsis; }
+.tab .taskagent { font-size: .85em; font-weight: normal; }
+.taskdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.taskdot.needs { border-radius: 2px; transform: rotate(45deg); background: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
+.taskdot.working { background: var(--vscode-charts-blue, var(--vscode-focusBorder)); animation: pulse 1.4s ease-in-out infinite; }
+.taskdot.ready { background: var(--vscode-charts-green, var(--vscode-foreground)); }
+.taskdot.done { background: none; border: 1.5px solid var(--muted); }
+
+/* The list on the start page. */
+.tasks { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; min-width: 0; }
+.taskshead { display: flex; align-items: center; gap: 4px; }
+.tasks h2 { flex: 1; margin: 0; font-size: 1.1em; }
+.tasks h3 { margin: 8px 0 2px; font-size: .8em; font-weight: 600; }
+.tasks ul { list-style: none; margin: 0; padding: 0; }
+.taskline { display: flex; align-items: center; gap: 2px; }
+.taskmain { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0; text-align: left; }
+.taskmain.current { background: var(--soft); }
+.tasktop { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tasktop .taskname, .taskdetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tasktop .taskagent { margin-left: auto; flex: none; font-size: .82em; }
+.taskdetail { font-size: .85em; padding-left: 14px; min-height: 1.3em; }
+.pinmark { flex: none; display: inline-flex; color: var(--muted); }
+.pinmark .icon { width: 12px; height: 12px; }
+.newmark { flex: none; font-size: .75em; font-weight: 700; padding: 0 6px; border-radius: 8px; color: var(--vscode-badge-foreground, var(--vscode-button-foreground)); background: var(--vscode-badge-background, var(--vscode-button-background)); }
+.taskrow .menu { margin: 2px 0 6px; max-height: none; }
+
+/* The changes, over the conversation. */
+.changes { position: absolute; inset: 0; z-index: 2; overflow-y: auto; padding: 0 8px 8px; background: var(--vscode-editor-background); }
+.sideBar .changes { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+.changeshead { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; background: inherit; border-bottom: 1px solid var(--line); }
+.changeshead h2 { flex: 1 1 8em; min-width: 0; margin: 0; font-size: 1em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes p { margin: 6px 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.changes > input { width: 100%; margin: 6px 0; }
+.changes ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.changed { border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 4px; }
+.changed > .toggle { width: 100%; min-width: 0; text-align: left; }
+.letter { flex: none; width: 1.2em; text-align: center; font-family: var(--mono); font-weight: 700; }
+.letter.A { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); }
+.letter.M { color: var(--vscode-gitDecoration-modifiedResourceForeground, var(--vscode-charts-orange)); }
+.letter.D { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-charts-red)); }
+/* A long path wraps, so that all of it can be read. */
+.filepath { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: .9em; }
+.counts { flex: none; display: flex; gap: 6px; font-size: .85em; }
+.filebody { border-top: 1px solid var(--line); }
+.filebody .diff pre { max-height: none; }
+
+/* Questions of the extension itself. */
+.backdrop { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 8px; background: rgba(0, 0, 0, .5); }
+.dialog { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 440px; max-height: 100%; padding: 12px; border-radius: var(--radius); background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, var(--line))); box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, .4)); overflow-wrap: anywhere; }
+.dialog h2 { flex: none; margin: 0; font-size: 1.1em; line-height: 1.4; max-height: 4.2em; overflow: auto; }
+.dialog > input { flex: none; width: 100%; }
+.dialogbody { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.dialogbody:empty { display: none; }
+.dialogbody > input { width: 100%; }
+.dialogbody > p { margin: 0 0 8px; }
+.dialogbody > :last-child { margin-bottom: 0; }
+.dialogdetail { white-space: pre-wrap; }
+.dialogerror { color: var(--vscode-errorForeground); margin-top: 4px; }
+.dialogbuttons { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.primary.danger { color: var(--vscode-button-foreground, #fff); background: var(--vscode-statusBarItem-errorBackground, #a1260d); border-color: var(--vscode-contrastBorder, transparent); }
+.primary.danger:not(:disabled):hover { background: var(--vscode-statusBarItem-errorBackground, #a1260d); filter: brightness(1.15); }
+.pickrow { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 3px 6px; text-align: left; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
+.pickrow:hover, button.pickrow:focus { background: var(--vscode-list-hoverBackground, var(--soft)); }
+.pickrow .words { min-width: 0; }
+.limitline { font-size: .85em; margin-top: 6px; }
+.limitline.over { color: var(--vscode-errorForeground); }
+
+/* Short messages, over the lower end of the conversation. */
+.toasts { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 4; display: flex; flex-direction: column; gap: 6px; max-height: calc(100% - 16px); max-width: 480px; margin-left: auto; overflow-y: auto; }
+.toast { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px; border-radius: var(--radius); background: var(--vscode-notifications-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); color: var(--vscode-notifications-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, var(--line))); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .35)); }
+.toast .words { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.toast.warning { border-left: 3px solid var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
+.toast.error { border-left: 3px solid var(--vscode-errorForeground); }
 
 @media (max-width: 680px) {
   .actions .label { display: none; }
@@ -296,7 +377,7 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
   .pinned .choices button { padding: 1px 10px; }
 }
 @media (max-height: 340px) {
-  .foot, .queuehead { display: none; }
+  .foot, .queuehead, .tabs { display: none; }
   /* One row again, so that a question keeps its room. Shift+Tab still changes the mode. */
   .composer { flex-direction: row; align-items: flex-end; }
   .composer textarea { flex: 1; }

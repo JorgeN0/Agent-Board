@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat panel preview</title>
-<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none ?open=model|slash|more|hover and ?place=sideBar. The body is a copy of media/chat-body.html. -->
+<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none ?open=model|slash|more|hover|task|tasks, ?dialog=confirm|pick|input, ?toasts=1, ?changes=1 and ?place=sideBar. The body is a copy of media/chat-body.html. -->
 <style>
 :root {
   --vscode-foreground: #cccccc;
@@ -74,6 +74,7 @@
 </head>
 <body>
 <header class="head" id="head">
+  <button type="button" class="quiet home" data-action="newTask" data-icon="back" title="All tasks" aria-label="All tasks"></button>
   <span class="state" id="state" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="state-word">Idle</span></span>
   <div class="who">
     <span class="title" id="title"></span>
@@ -83,11 +84,12 @@
   <nav class="actions" aria-label="Task actions">
     <button type="button" class="quiet" data-action="reviewChanges" data-icon="changes" title="Changes" aria-label="Changes"><span class="label">Changes</span></button>
     <button type="button" class="quiet" data-action="handOver" data-icon="handover" title="Hand over for review" aria-label="Hand over"><span class="label">Hand over</span></button>
-    <button type="button" class="quiet" data-action="workChat" data-icon="back" title="Back to the chat that does the work" aria-label="Back to the chat that does the work"><span class="label">Back to work</span></button>
+    <button type="button" class="quiet" data-action="workChat" data-icon="edit" title="Back to the chat that does the work" aria-label="Back to the chat that does the work"><span class="label">Back to work</span></button>
     <button type="button" class="quiet" data-action="newChat" data-icon="plus" title="New conversation" aria-label="New conversation"><span class="label">New conversation</span></button>
     <button type="button" class="quiet" id="more" data-icon="more" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"></button>
   </nav>
 </header>
+<div class="tabs" id="tabs" role="tablist" aria-label="Tasks" hidden></div>
 <div class="find" id="find" role="search" hidden>
   <input type="text" id="find-input" aria-label="Find in this chat" placeholder="Find in this chat">
   <span class="muted" id="find-count" aria-live="polite"></span>
@@ -123,10 +125,30 @@
       <button type="button" class="primary" id="start-go">Start</button>
       <div class="limits" id="start-limits"></div>
       <input type="file" id="start-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <section class="tasks" id="tasks" aria-labelledby="tasks-title" hidden>
+        <div class="taskshead">
+          <h2 id="tasks-title">Your tasks</h2>
+          <button type="button" class="quiet small" id="tasks-refresh" data-icon="refresh" title="Refresh the list" aria-label="Refresh the list"></button>
+          <button type="button" class="quiet small" id="tasks-usage" data-icon="gauge" title="Plan usage" aria-label="Plan usage"></button>
+        </div>
+        <p class="muted" id="tasks-message" hidden></p>
+        <div id="tasklist"></div>
+      </section>
     </div>
     <div class="log" id="log"></div>
   </main>
   <button type="button" class="jump" id="jump" data-icon="down" hidden>Jump to latest</button>
+  <section class="changes" id="changes" aria-labelledby="changes-title" hidden>
+    <div class="changeshead">
+      <button type="button" class="quiet" id="changes-back" data-icon="back">Back</button>
+      <h2 id="changes-title"></h2>
+      <button type="button" class="quiet" id="changes-open">Open in the editor</button>
+    </div>
+    <p class="muted" id="changes-detail" hidden></p>
+    <input type="text" id="changes-filter" placeholder="Type to filter the files" aria-label="Filter the files" hidden>
+    <ul id="changes-files"></ul>
+  </section>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 </div>
 <footer class="bottom">
   <div class="queue" id="queue" role="region" aria-label="Messages waiting to be sent" hidden></div>
@@ -159,6 +181,9 @@
 <script src="../../media/composer.js"></script>
 <script src="../../media/start.js"></script>
 <script src="../../media/find.js"></script>
+<script src="../../media/dialogs.js"></script>
+<script src="../../media/tasks.js"></script>
+<script src="../../media/changes.js"></script>
 <script src="../../media/chat.js"></script>
 </body>
 </html>
