@@ -76,6 +76,14 @@ const report = (answer) => {
 };
 
 const turnKinds = {
+  // Codex sums up the conversation by itself, in the middle of a turn.
+  autocompact() {
+    const item = { type: 'contextCompaction', id: newId('compaction') };
+    started(item);
+    completed(item);
+    say(['Then on.']);
+    finish();
+  },
   run() {
     const id = newId('command');
     const item = { type: 'commandExecution', id, command: "/bin/zsh -lc 'echo hello'", cwd, status: 'inProgress' };
@@ -259,7 +267,11 @@ function handle({ id, method, params, result, error }) {
     turnId = `turn-${turns}`;
     send({ id, result: {} });
     notify('turn/started', { turn: { id: turnId } });
-    completed({ type: 'contextCompaction', id: newId('compaction') });
+    const item = { type: 'contextCompaction', id: newId('compaction') };
+    started(item);
+    if (process.env.CODEX_FAKE_COMPACT === 'slow') return; // Until it is interrupted.
+    if (process.env.CODEX_FAKE_COMPACT === 'fail') return finish('failed');
+    completed(item);
     notify('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 10 }, modelContextWindow: 1000 } });
     finish();
   } else if (method === 'turn/steer') {

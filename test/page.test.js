@@ -533,6 +533,17 @@ test('the / list has Agent Board first, at most 50, and picks with Tab or Enter'
   assert.equal(page.$('#input').value, '$skill ');
 });
 
+test('the / list adds no second sign to a command that has one, and has Compact once', () => {
+  const commands = ['/goal', '/compact', '$skill', 'plain'].map((name) => ({ name }));
+  const page = open({ about: { ...about, commands } });
+  page.type('/');
+  const labels = page.$$('#suggestions .itemlabel').map((n) => n.textContent);
+  assert.deepEqual(labels.filter((label) => /goal|compact|skill|plain/.test(label)), ['/compact', '/goal', '$skill', '/plain']);
+  page.type('/goa');
+  page.key('Enter');
+  assert.equal(page.$('#input').value, '/goal ');
+});
+
 test('@ asks for files, and an old answer is ignored', () => {
   const page = open();
   page.type('look at @lo');
@@ -1724,4 +1735,121 @@ test('a saved model that is not offered is not sent', () => {
   sendHome(page);
   assert.deepEqual(page.last().agents, ['claude', 'astra']);
   assert.equal('models' in page.last(), false);
+});
+
+const usage = (used, more) => ({ type: 'usage', used, size: 1000, ...more });
+const compacted = (status, more) => ({ type: 'compact', status, ...more });
+const replay = (state) => run(...transcript.toEvents(state));
+const compactEntries = (state) => state.entries.filter((e) => e.type === 'compact');
+
+test('one entry for a compaction, with the room before and after it, also after a replay', () => {
+  const state = run(usage(800), compacted('running'), compacted('done', { auto: true }), usage(900), usage(100), usage(50));
+  const [entry, ...more] = compactEntries(state);
+  assert.deepEqual(more, []);
+  assert.deepEqual(entry, { type: 'compact', status: 'done', auto: true, before: 800, size: 1000, after: 100 });
+  assert.deepEqual(compactEntries(replay(state)), [entry]);
+});
+
+test('a compaction is measured like the meter: by where the program sums up by itself, else by all that fits', () => {
+  const size = (more) => compactEntries(run(usage(400, more), compacted('running')))[0].size;
+  assert.equal(size({ compactsAt: 800 }), 800);
+  assert.equal(size(), 1000);
+});
+
+test('a later message does not change what a compaction brought', () => {
+  const state = run(usage(800), compacted('done'), { type: 'user', text: 'x' }, usage(100));
+  assert.equal(compactEntries(state)[0].after, undefined);
+});
+
+test('a compaction that was under way at a reload failed, and one the turn leaves open too', () => {
+  const state = replay(run(usage(800), { type: 'busy', busy: true }, compacted('running')));
+  transcript.settle(state);
+  assert.equal(compactEntries(state)[0].status, 'failed');
+  for (const [turn, status] of [['done', 'failed'], ['failed', 'failed'], ['stopped', 'stopped']]) {
+    assert.equal(compactEntries(run(compacted('running'), { type: 'turn', status: turn }))[0].status, status);
+  }
+});
+
+const meter = (page) => ({
+  hidden: page.$('#context').hidden, level: page.$('#context').dataset.level,
+  words: page.$('#context-meter .percent').textContent,
+});
+const ready = (...events) => open({ events: [{ type: 'session', id: 's' }, ...events] });
+const compactsSent = (page) => page.sent.filter((m) => m.type === 'action' && m.name === 'compact').length;
+
+test('the context meter is there once the size is known, and says how much is left', () => {
+  const page = ready({ type: 'usage', used: 10 });
+  assert.equal(page.$('#context').hidden, true);
+  for (const [event, words, level] of [
+    [usage(400), '60% left', ''], [usage(750), '25% left', ''], [usage(760), '24% left', 'low'],
+    [usage(910), '9% left', 'out'], [usage(2000), '0% left', 'out'],
+    [usage(400, { compactsAt: 800 }), '50% left', ''],
+  ]) {
+    page.event(event);
+    assert.deepEqual(meter(page), { hidden: false, words, level });
+  }
+});
+
+test('the meter opens to the parts, the largest first, as text', () => {
+  const parts = [{ name: 'Small', tokens: 5 }, { name: '<img src=x>\u202E', tokens: 300 }];
+  const page = ready(usage(305, { parts }));
+  const button = page.$('#context-meter');
+  assert.deepEqual([button.getAttribute('aria-expanded'), page.$('#context-more').hidden], ['false', true]);
+  button.click();
+  assert.deepEqual([button.getAttribute('aria-expanded'), page.$('#context-more').hidden], ['true', false]);
+  assert.deepEqual(page.$$('#context-more dt').map((n) => n.textContent), ['<img src=x>\\u202E', 'Small']);
+  assert.equal(page.$('#context-more img'), null);
+  button.click();
+  assert.deepEqual([button.getAttribute('aria-expanded'), page.$('#context-more').hidden], ['false', true]);
+});
+
+test('Compact asks once, not while the agent is busy or without a conversation, and says when it runs', () => {
+  const page = ready(usage(400));
+  const button = page.$('#compact');
+  button.click();
+  button.click({ detail: 2 });
+  assert.equal(compactsSent(page), 1);
+  page.event({ type: 'busy', busy: true });
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  button.click();
+  page.event(compacted('running'));
+  assert.equal(button.textContent, 'Compacting…');
+  button.click();
+  page.event(compacted('done'));
+  page.event({ type: 'busy', busy: false });
+  assert.deepEqual([button.textContent, button.getAttribute('aria-disabled')], ['Compact', 'false']);
+  assert.equal(compactsSent(page), 1);
+
+  const fresh = open({ events: [usage(400)] });
+  fresh.$('#compact').click();
+  assert.equal(compactsSent(fresh), 0);
+});
+
+test('an agent that cannot be asked to compact has no button for it', () => {
+  const page = ready();
+  page.host({ type: 'init', place: 'sideBar', key: 'g', task: { ...task, agent: 'gemini', canCompact: false }, events: [usage(400)] });
+  assert.equal(page.$('#compact').hidden, true);
+  page.host({ type: 'init', place: 'sideBar', key: 'g', task: { ...task, agent: 'gemini', canCompact: false }, events: [usage(400)], about: { commands: [{ name: '/compact' }] } });
+  assert.equal(page.$('#compact').hidden, false);
+});
+
+test('the line in the conversation says how a compaction goes, and is changed in place', () => {
+  const page = ready(usage(880), compacted('running'));
+  const lines = () => page.$$('#log .compaction').map((n) => n.textContent);
+  assert.deepEqual(lines(), ['Summing up the conversation to make room…']);
+  page.event(compacted('done'));
+  assert.deepEqual(lines(), ['The conversation was summed up to make room']);
+  page.event(usage(90));
+  assert.deepEqual(lines(), ['The conversation was summed up to make room · room left: 12% → 91%']);
+
+  for (const [event, said] of [
+    [compacted('done', { auto: true }), 'Claude summed up the conversation by itself, because it was full'],
+    [compacted('failed'), 'The conversation could not be summed up'],
+    [compacted('failed', { error: '<b>No</b>' }), 'The conversation could not be summed up: <b>No</b>'],
+    [compacted('stopped'), 'Summing up was stopped'],
+  ]) {
+    assert.deepEqual(open({ events: [event] }).$$('#log .compaction').map((n) => n.textContent), [said]);
+  }
+  const switched = open({ events: [compacted('done', { auto: true }), { type: 'agent', fromLabel: 'Codex', text: 'Claude goes on' }] });
+  assert.match(switched.$('#log .compaction').textContent, /^Codex summed up/);
 });

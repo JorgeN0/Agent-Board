@@ -3,7 +3,8 @@
 
 // Stands in for `claude` in stream-json mode. What it does depends on words in the message.
 // AGENT_BOARD_TEST_OUT: a folder to record how it was started. FAKE_CLAUDE_LOG: a file that gets
-// every line it receives. FAKE_CLAUDE_USAGE: the reply to get_usage, as JSON.
+// every line it receives. FAKE_CLAUDE_USAGE: the reply to get_usage, as JSON. FAKE_CLAUDE_CONTEXT: fields
+// that replace those of the reply to get_context_usage, as JSON. FAKE_CLAUDE_COMPACT: `fail` or `slow`.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -23,6 +24,19 @@ const MODELS = [
   { value: 'default', resolvedModel: 'claude-fake-1', displayName: 'Default', description: 'The usual one', supportedEffortLevels: ['low', 'high'] },
   { value: 'small', resolvedModel: 'claude-fake-2', displayName: 'Small', description: 'The small one' },
 ];
+let isSummed = false; // The conversation is shorter from then on.
+let window = 1000;
+const part = (name, tokens, kind = 'used') => ({ id: name, name, tokens, color: 'blue', kind });
+const context = () => ({
+  totalTokens: isSummed ? 50 : 300,
+  maxTokens: window,
+  percentage: isSummed ? 5 : 30,
+  autoCompactThreshold: 800,
+  isAutoCompactEnabled: true,
+  categories: [part('System prompt', 40), part('Messages', isSummed ? 10 : 260), part('Tools', 500, 'deferred'),
+    part('Autocompact buffer', 200, 'buffer'), part('Free space', 500, 'free')],
+  ...JSON.parse(process.env.FAKE_CLAUDE_CONTEXT || '{}'),
+});
 const COMMANDS = [{ name: 'compact', description: 'Make room', argumentHint: '<what to keep>' }];
 const USAGE = {
   subscription_type: 'pro',
@@ -125,6 +139,24 @@ function consult(name, input) {
 
 const status = () => send({ type: 'system', subtype: 'status', status: null, permissionMode, session_id: sessionId });
 
+const compacting = () => send({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId });
+
+/** Sums up the conversation, and says how it went in the ways the real program does. */
+function compact(trigger, how = process.env.FAKE_CLAUDE_COMPACT) {
+  compacting();
+  if (how === 'slow') return false;
+  const failed = how === 'fail';
+  send({
+    type: 'system', subtype: 'status', status: null, session_id: sessionId,
+    compact_result: failed ? 'failed' : 'success', ...(failed && { compact_error: 'Not enough messages to compact.' }),
+  });
+  if (!failed) {
+    isSummed = true;
+    send({ type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger, pre_tokens: 300 }, session_id: sessionId });
+  }
+  return true;
+}
+
 function reply(content) {
   const text = Array.isArray(content) ? content.find((part) => part.type === 'text')?.text ?? '' : content;
   send({ type: 'system', subtype: 'init', session_id: sessionId, model: 'fake-model', permissionMode });
@@ -136,6 +168,15 @@ function reply(content) {
       for (const one of step.say || []) say([['text', one]]);
       finish(step.fail ? 'error_during_execution' : 'success');
     }
+  } else if (text === '/compact') {
+    if (compact('manual')) finish();
+    else timer = setInterval(() => {}, 1000); // Until it is interrupted.
+  } else if (text.includes('autocompact')) {
+    say([['text', 'Before.']]);
+    compact('auto');
+    if (text.includes('twice')) compact('auto', 'fail');
+    say([['text', 'After.']]);
+    finish();
   } else if (text.startsWith('ask ')) { // Exactly the question the test describes.
     const { name, input, suggestions } = JSON.parse(text.slice(4));
     useTool(name, input, () => 'ok', suggestions);
@@ -200,13 +241,16 @@ function receive(message) {
     answer.response = { account: { ...account, email: 'someone@example.com' }, models: MODELS, commands: COMMANDS };
   }
   const { subtype, model, mode } = message.request;
-  if (subtype === 'set_model') answer.response = { model: RESOLVED[model] || model };
+  if (subtype === 'set_model') {
+    answer.response = { model: RESOLVED[model] || model };
+    window = model === 'small' ? 2000 : 1000;
+  }
   if (subtype === 'set_permission_mode') {
     permissionMode = mode;
     answer.response = { mode };
   }
   if (subtype === 'get_usage') answer.response = process.env.FAKE_CLAUDE_USAGE ? JSON.parse(process.env.FAKE_CLAUDE_USAGE) : USAGE;
-  if (subtype === 'get_context_usage') answer.response = { totalTokens: 300, maxTokens: 1000, percentage: 30 };
+  if (subtype === 'get_context_usage') answer.response = context();
   send({ type: 'control_response', response: answer });
   if (subtype === 'set_permission_mode') status();
   if (message.request.subtype === 'interrupt' && timer) {

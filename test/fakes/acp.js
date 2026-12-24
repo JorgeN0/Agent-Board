@@ -156,7 +156,7 @@ const state = () => ({
 });
 const commands = () => update({
   sessionUpdate: 'available_commands_update',
-  availableCommands: [{ name: 'goal', description: 'Set a goal', input: { hint: 'the goal' } }, { name: 'compact', description: 'Shorten' }],
+  availableCommands: [{ name: 'goal', description: 'Set a goal', input: { hint: 'the goal' } }, ...(is('nocompact') ? [] : [{ name: 'compact', description: 'Shorten' }])],
 });
 
 function handle({ id, method, params, result, error }) {

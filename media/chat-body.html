@@ -120,6 +120,11 @@
   </div>
   <input type="file" id="picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
   <p class="refused" id="refused" role="status" hidden></p>
-  <div class="foot"><span id="hint"></span><span class="meters"><span id="context"></span><span class="limits" id="limits"></span></span></div>
+  <div class="context" id="context" hidden>
+    <button type="button" class="quiet small" id="context-meter" aria-expanded="false" aria-controls="context-more"></button>
+    <button type="button" class="secondary small" id="compact">Compact</button>
+    <div class="contextmore" id="context-more" hidden></div>
+  </div>
+  <div class="foot"><span id="hint"></span><span class="meters"><span class="limits" id="limits"></span></span></div>
 </footer>
 <div class="sr" id="live" aria-live="assertive"></div>

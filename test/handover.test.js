@@ -126,3 +126,10 @@ test('a plan goes to the next agent, answered or not', () => {
   const answered = conversationText([{ type: 'user', text: 'Plan it' }, { ...plan, choice: 'yes' }]);
   assert.match(answered, /2\. Test\n {2}\(User was asked "Plan" and answered: Go ahead\)$/);
 });
+
+test('a compaction is a line in the saved file if it was done, and nothing for the next agent', () => {
+  const compact = (status) => ({ type: 'compact', status, error: 'WHY' });
+  const events = [{ type: 'user', text: 'a' }, compact('done'), compact('failed'), compact('stopped'), compact('running')];
+  assert.equal(toMarkdown(events, { title: 'T', label: 'X' }), '# T\n\n## You\n\na\n\n_The conversation was summed up here to make room._\n');
+  assert.equal(conversationText(events), 'User: a');
+});

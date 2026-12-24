@@ -43,6 +43,9 @@
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
+  // An entry is that of the agent that had the chat then: the line of a switch after it says who.
+  ui.writerOf = (entry) => state.entries.slice(state.entries.indexOf(entry)).find((e) => e.type === 'agent')?.fromLabel
+    ?? task.agentLabel;
   // Claude's work is reviewed by Codex, all other work by Claude. A review does not say whose work it is.
   ui.otherLabel = () => {
     if (task.isReview) return 'the agent that did the work';
@@ -113,11 +116,11 @@
       : !text && images.count() ? 'Write a few words to go with the images.'
         : !state.busy ? 'Enter to send · Shift+Enter for a new line'
           : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
-    const { used, size } = state.usage || {};
-    const context = byId('context');
-    context.replaceChildren(...(size ? [h('span', 'context-word', 'Context '), `${Math.min(100, Math.round((used / size) * 100))}%`] : []));
-    context.title = size ? `How full ${task.agentLabel}'s memory of this conversation is: ${used} of ${size} tokens` : '';
-
+    drawContext({
+      usage: state.usage, label: task.agentLabel, isBusy: state.busy || !state.session,
+      isCompacting: state.compact?.status === 'running',
+      canCompact: task.canCompact !== false || !!about[task.agent]?.commands?.some(({ name }) => name === '/compact'),
+    });
     picks.draw();
     byId('composer').dataset.mode = task.isReview ? '' : state.options?.mode || 'ask';
     if (queueShown !== state.queue) {
@@ -322,6 +325,7 @@
       else action({ new: 'newChat', review: task.isReview ? 'newChat' : 'handOver' }[name] || name);
     },
   });
+  const drawContext = ui.contextMeter(() => action('compact'));
   const start = ui.startPage({
     about: () => about,
     agents: () => agents,
@@ -355,7 +359,7 @@
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
         item('Past conversations', 'history'),
         ...(task.canCopy === false ? [] : [item('Continue in a copy of this conversation', 'fork')]),
-        item('Summarize to free up memory', 'compact'),
+        item('Compact: sum up to make room', 'compact'),
         item('Save as a file', 'export'),
         { label: 'Find in this chat', run: () => find.open() },
       ],

@@ -130,6 +130,7 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 
 Gemini and the others have the modes that their own programs offer. If one changes by itself to a mode that asks you less, Agent Board changes it back, and ends the chat if that does not work.
 
+- **Context**: an AI can only keep so much of one conversation in mind. The bar under the message box shows how much room is left; click it to see what fills it. **Compact** has the AI sum up the conversation to make room. That counts as a message to it, and small details can get lost, but you still see the whole conversation. The AIs also do this by themselves when it is full, and the chat shows where it happened. Not every AI reports how much room it has.
 - **Undo**: point at one of your messages and choose to change the files back to before it. A copy of the present files is saved first, so you can get them back. Commits stay. What Git ignores is not touched.
 - **Send to the other agent** puts an answer into the message box of the agent that works on or reviews the same task. You decide whether to send it.
 - The **...** menu has a new task, a check by another AI, earlier conversations, continuing in a copy, and saving the chat as a file. Under **Elsewhere** it can show chats side by side in the editor, or move the conversation to a terminal.

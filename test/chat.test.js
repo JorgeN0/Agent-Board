@@ -2376,3 +2376,48 @@ test('two messages sent now, one right after the other, are both kept by a switc
   const kept = [...said(page), ...chatOf('astra', folder).queue().map((item) => item.text)];
   assert.ok(kept.includes('first') && kept.includes('second'), JSON.stringify(kept));
 });
+
+const compactionsShown = (page) => shown(page).entries.filter((e) => e.type === 'compact');
+
+for (const label of ['Claude', 'Codex']) {
+  test(`${label}: Compact puts one line in the conversation, with the room before and after`, async (t) => {
+    const { board, folder, told } = open(t);
+    const page = await newTask(board, label, 'Say hello');
+    const agent = label === 'Claude' ? 'claude' : 'astra';
+    await turnEnds(page);
+    await isIdle(agent, folder);
+    await until(() => shown(page).usage?.size, 'the size');
+    await page.tell({ type: 'action', name: 'compact' });
+    await turnEnds(page, 2);
+    await until(() => compactionsShown(page)[0]?.after !== undefined, 'the room afterwards');
+    const [entry, ...more] = compactionsShown(page);
+    assert.deepEqual(more, []);
+    assert.equal(entry.status, 'done');
+    assert.equal(entry.auto, undefined);
+    assert.ok(entry.after < entry.before);
+    assert.equal(entry.size, label === 'Claude' ? 800 : 1000, 'where Claude sums up by itself, else all that fits');
+    assert.match(told(), label === 'Claude' ? /\/compact/ : /thread\/compact\/start/);
+    assert.equal(chatOf(agent, folder).outcome(), 'done', 'it answers no message');
+  });
+}
+
+test('an agent without /compact is not left with a compaction under way', async (t) => {
+  const { board, main, root } = withGemini(t);
+  const agy = path.join(root, 'agy');
+  fs.writeFileSync(agy, `#!${process.execPath}
+process.env.FAKE_ACP = 'nocompact';
+require(${JSON.stringify(path.join(__dirname, 'fakes', 'acp.js'))});
+`, { mode: 0o755 });
+  board.settings.programs.gemini = agy;
+  run(main, 'worktree', 'add', '-q', '-b', 'gemini/g', path.join(main, '..', 'project-g'));
+  await board.run('openAgent', await rowOf(board, 'g'));
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'send', text: 'hello' });
+  await turnEnds(page);
+  await isIdle('gemini', path.join(path.dirname(main), 'project-g'));
+  await page.tell({ type: 'action', name: 'compact' });
+  await until(() => shown(page).entries.some((e) => /shortens its conversations by itself/.test(e.text)), 'the note');
+  assert.deepEqual(compactionsShown(page), []);
+  assert.equal(shown(page).busy, false);
+});

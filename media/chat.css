@@ -190,6 +190,9 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 /* Where another agent took over: a line right across, and under it the words, which wrap. */
 .note.handover { display: block; margin-block: var(--s3); padding-top: var(--s1); border-top: 1px solid var(--vscode-contrastBorder, var(--muted)); text-align: center; }
 .note.handover::before, .note.handover::after { content: none; }
+/* Where the conversation was summed up: the words wrap between two short rules. */
+.note.compaction { text-align: center; }
+.note.compaction::before, .note.compaction::after { min-width: 12px; }
 
 .jump { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 3px 12px; border-radius: var(--pill); white-space: nowrap; color: var(--vscode-button-foreground, var(--vscode-foreground)); background: var(--vscode-button-background, var(--vscode-editor-background)); border-color: var(--vscode-contrastBorder, var(--vscode-button-border, transparent)); }
 
@@ -310,6 +313,21 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .queue .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sendnow { flex: none; font-size: var(--text-s); white-space: nowrap; }
 
+/* How much room the conversation has left. The bar empties, unlike those of the plans. */
+.context { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 4px 0 0; font-size: var(--text-s); color: var(--muted); }
+.context[hidden], .contextmore[hidden] { display: none; }
+#context-meter { flex: 1 1 0; max-width: 280px; display: flex; align-items: center; gap: 8px; min-width: min-content; padding: 1px 4px; font-size: inherit; color: inherit; white-space: nowrap; }
+#context-meter .bar { flex: 1; width: auto; min-width: 24px; }
+.context .fill { transition: width 300ms ease-out; }
+.context[data-level="low"] .fill { background: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
+.context[data-level="out"] .fill { background: var(--vscode-charts-red, var(--vscode-errorForeground)); }
+.context[data-level="low"] .percent, .context[data-level="out"] .percent { font-weight: 600; color: var(--vscode-foreground); }
+#compact { flex: none; margin-left: auto; font-size: inherit; }
+#compact[hidden] { display: none; }
+.contextmore { flex: 1 0 100%; max-height: 30vh; overflow-y: auto; padding: 2px 4px 4px; }
+.contextmore p { margin: 4px 0; }
+.contextmore dl { display: grid; grid-template-columns: 1fr auto auto; gap: 1px 12px; margin: 4px 0; }
+.contextmore dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .foot { flex: none; display: flex; justify-content: space-between; gap: 2px 12px; padding: 4px 4px 0; font-size: var(--text-s); color: var(--muted); }
 #hint { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .meters { margin-left: auto; min-width: 0; }
@@ -507,8 +525,12 @@ body:has(.menu) .toasts { visibility: hidden; }
   .pinned .choices { gap: 4px; }
   .pinned .choices button { padding: 1px 10px; }
 }
+/* The bar and the number say it, and Compact stays on their line. */
+@media (max-width: 239px) {
+  #context-meter > span:first-child { display: none; }
+}
 @media (max-height: 340px) {
-  .foot, .queuehead, .start .limits, .teammembers { display: none; }
+  .foot, .context, .queuehead, .start .limits, .teammembers { display: none; }
   /* One row again, so that a question keeps its room. Shift+Tab still changes the mode. */
   .bottom .composer { flex-direction: row; align-items: flex-end; }
   .bottom .composer textarea { flex: 1; }

@@ -10,7 +10,7 @@
 
   const create = () => ({
     entries: [], byKey: new Map(), thinking: null, plan: null, asks: new Set(),
-    session: null, usage: null, busy: false, ended: false, endError: '',
+    session: null, usage: null, compact: null, busy: false, ended: false, endError: '',
     options: null, about: null, limits: null, queue: [],
   });
 
@@ -45,7 +45,18 @@
       state.busy = !!event.busy;
       if (!state.busy) closeThinking();
     } else if (type === 'usage') {
-      state.usage = { used: event.used, size: event.size };
+      const { used, size, compactsAt, parts } = event;
+      state.usage = { used, size, ...(compactsAt && { compactsAt }), ...(parts && { parts }) };
+      // The first number after the conversation was summed up says what that has brought.
+      const { compact } = state;
+      if (compact && compact.after === undefined && used < compact.before) {
+        compact.after = used;
+        changed.push(compact);
+      }
+    } else if (type === 'compact') {
+      // The agent sums up the conversation to make room, for the user or by itself.
+      if (state.compact?.status === 'running') changed.push(Object.assign(state.compact, event));
+      else state.compact = add({ ...(state.usage && { before: state.usage.used, size: state.usage.compactsAt || state.usage.size }), ...event });
     } else if (type === 'text' || type === 'thinking' || type === 'tool' || type === 'ask' || type === 'plan') {
       const { delta, ...fields } = event;
       // Each turn has a plan of its own. The host sends none an id, so it gets one here.
@@ -94,7 +105,10 @@
     } else if (type === 'queue') {
       state.queue = event.items || [];
     } else if (type === 'user' || type === 'notice') {
-      if (type === 'user') state.ended = false; // It starts the program again.
+      if (type === 'user') {
+        state.ended = false; // It starts the program again.
+        if (state.compact?.status !== 'running') state.compact = null;
+      }
       // A message can get its checkpoint after it was first shown.
       const known = type === 'user' && event.id !== undefined && find('user', event.id);
       if (known) changed.push(Object.assign(known, event));
@@ -102,12 +116,13 @@
     } else if (type === 'agent') {
       // Another agent goes on. The session was that of the one before, and its ids may come again.
       closePlan();
-      Object.assign(state, { session: null, usage: null, ended: false, endError: '' });
+      Object.assign(state, { session: null, usage: null, compact: null, ended: false, endError: '' });
       add({ ...event });
       state.byKey.clear();
     } else if (type === 'turn') {
       closeThinking();
       closePlan(); // The next turn's plan appears where the user is looking.
+      changed.push(...endCompact(state, event.status === 'stopped' ? 'stopped' : 'failed'));
       if (event.status !== 'done') add({ ...event });
     } else if (type === 'end') {
       changed.push(...settle(state));
@@ -120,11 +135,19 @@
 
   const openAsks = (state) => [...state.asks];
 
+  /** The program says when it has summed up the conversation. If it is over without that, it has not. */
+  function endCompact({ compact }, status) {
+    if (compact?.status !== 'running') return [];
+    compact.status = status;
+    return [compact];
+  }
+
   /** Closes everything that was still going on when the program ended. Returns the changed entries. */
   function settle(state) {
     const changed = openAsks(state);
     for (const ask of changed) ask.choice = 'none';
     state.asks.clear();
+    changed.push(...endCompact(state, 'failed'));
     if (state.plan) {
       state.plan.closed = true;
       changed.push(state.plan);

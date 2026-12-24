@@ -24,7 +24,10 @@
     { type: 'tool', id: 't2', kind: 'edit', title: 'Edit src/login.js', status: 'done', files: [{ path: 'src/login.js', diff: "@@ -12,7 +12,4 @@ export function attach(form) {\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }\n" }] },
     { type: 'text', id: 'a1', text: 'The form had **two** ways to submit: the browser\'s own, and a `keydown` handler. I removed the handler.\n\n```js\nform.addEventListener(\'submit\', onSubmit);\n```\n\nNext:\n\n- [x] one `submit` listener\n- [ ] a test that presses Enter once\n\nSee [the HTML spec](https://html.spec.whatwg.org/#implicit-submission).' },
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
-    { type: 'usage', used: 68000, size: 200000 },
+    { type: 'compact', status: 'done', before: 158000, size: 200000, after: 24000 },
+    { type: 'usage', used: 68000, size: 200000, compactsAt: 167000, parts: [
+      { name: 'Messages', tokens: 41000 }, { name: 'System prompt', tokens: 3000 }, { name: 'Tools', tokens: 18000 }, { name: 'Memory files', tokens: 6000 },
+    ] },
     { type: 'notice', level: 'info', undo: 'sample', text: 'The files were changed back (2 files). Commits stayed. The files as they were before are saved. Claude is told with your next message.' },
     { type: 'ask', id: 'old1', kind: 'question', title: 'Questions', questions: [{ id: 'a', text: 'Which browser should the test use?' }], choices: [] },
     { type: 'asked', id: 'old1', choice: 'submit', answers: { a: ['None, a fake form'] } },

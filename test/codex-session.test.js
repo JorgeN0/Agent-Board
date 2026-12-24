@@ -416,6 +416,44 @@ test('compacts between turns', async (t) => {
   assert.equal(chat.of('usage').at(-1).used, 10);
 });
 
+const compactions = (chat) => chat.of('compact').map(({ type, ...event }) => event);
+
+test('a compaction that was asked for is running and then done', async (t) => {
+  const chat = start(t);
+  chat.session.compact();
+  await chat.next('turn');
+  assert.deepEqual(compactions(chat), [{ status: 'running' }, { status: 'done' }]);
+  assert.equal(chat.of('tool').length, 0);
+});
+
+test('a compaction Codex does by itself says so', async (t) => {
+  const chat = start(t);
+  chat.session.send('autocompact');
+  await chat.next('turn');
+  assert.deepEqual(compactions(chat), [{ status: 'running', auto: true }, { status: 'done', auto: true }]);
+});
+
+test('a compaction that fails or is stopped is not called done', async (t) => {
+  const failed = start(t, { env: { CODEX_FAKE_COMPACT: 'fail' } });
+  failed.session.compact();
+  assert.equal((await failed.next('turn')).status, 'failed');
+  assert.deepEqual(compactions(failed), [{ status: 'running' }]);
+
+  const stopped = start(t, { env: { CODEX_FAKE_COMPACT: 'slow' } });
+  stopped.session.compact();
+  await stopped.next('compact');
+  stopped.session.stop();
+  assert.equal((await stopped.next('turn')).status, 'stopped');
+  assert.deepEqual(compactions(stopped), [{ status: 'running' }]);
+});
+
+test('a turn without a compaction says nothing of one', async (t) => {
+  const chat = start(t);
+  chat.session.send('hello');
+  await chat.next('turn');
+  assert.deepEqual(compactions(chat), []);
+});
+
 test('refresh gives the limits with labels from their length, merged with updates', async (t) => {
   const chat = start(t);
   chat.session.refresh();

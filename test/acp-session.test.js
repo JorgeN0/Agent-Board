@@ -666,6 +666,28 @@ test('a folder that is not a text is not left out of the question', async (t) =>
   assert.match((await chat.next('ask')).detail, /"also": "\/etc"/);
 });
 
+test('/compact as a turn of its own is said to be done', async (t) => {
+  const chat = start(t);
+  await chat.next('about', 1);
+  await chat.got('session/new');
+  chat.session.send('hello');
+  await chat.next('turn');
+  assert.deepEqual(chat.of('compact'), []);
+  assert.equal(chat.session.compact(), true);
+  await chat.next('turn', 2);
+  assert.deepEqual(chat.of('compact'), [{ type: 'compact', status: 'done' }]);
+});
+
+test('an agent without /compact says so, sends nothing and leaves no compaction open', async (t) => {
+  const chat = start(t, { fake: 'nocompact' });
+  chat.session.send('hello');
+  await chat.next('turn');
+  assert.equal(chat.session.compact(), false);
+  assert.match(notices(chat).at(-1), /shortens its conversations by itself/);
+  assert.deepEqual(chat.of('compact'), []);
+  assert.equal(chat.received('session/prompt').length, 1);
+});
+
 test('a program that never gets ready is ended, with a message', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const chat = start(t, { fake: 'mute' });
