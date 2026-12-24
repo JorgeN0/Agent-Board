@@ -393,9 +393,79 @@ test('sends images as blocks before the text, and refuses too many', options, as
 test('compact is the /compact message, and the context has a size', options, async (t) => {
   const s = start(t);
   s.session.compact();
-  await s.next('usage', 3);
+  await s.next('usage', 2);
   assert.equal(s.received().find((m) => m.type === 'user').message.content, '/compact');
-  assert.deepEqual(s.of('usage').at(-1), { type: 'usage', used: 300, size: 1000 });
+  assert.deepEqual(s.of('usage').at(-1), {
+    type: 'usage', used: 50, size: 1000, compactsAt: 800,
+    parts: [{ name: 'System prompt', tokens: 40 }, { name: 'Messages', tokens: 10 }],
+  });
+});
+
+const compactions = (s) => s.of('compact').map(({ type, ...event }) => event);
+
+test('a compaction is running and then done, once although Claude says it twice', options, async (t) => {
+  const s = start(t);
+  s.session.compact();
+  await s.idle();
+  assert.deepEqual(compactions(s), [{ status: 'running' }, { status: 'done' }]);
+});
+
+test('a compaction Claude does by itself in the middle of an answer says so', options, async (t) => {
+  const s = start(t);
+  s.session.send('autocompact');
+  await s.idle();
+  assert.deepEqual(compactions(s), [{ status: 'running' }, { status: 'done', auto: true }]);
+});
+
+test('a compaction that fails says why, also after one that went well in the same turn', options, async (t) => {
+  const s = start(t, { FAKE_CLAUDE_COMPACT: 'fail' });
+  s.session.compact();
+  await s.idle();
+  const failed = { status: 'failed', error: 'Not enough messages to compact.' };
+  assert.deepEqual(compactions(s), [{ status: 'running' }, failed]);
+
+  const twice = start(t);
+  twice.session.send('autocompact twice');
+  await twice.idle();
+  assert.deepEqual(compactions(twice), [{ status: 'running' }, { status: 'done', auto: true }, { status: 'running' }, failed]);
+});
+
+test('a compaction the user stops is not called done', options, async (t) => {
+  const s = start(t, { FAKE_CLAUDE_COMPACT: 'slow' });
+  s.session.compact();
+  await s.next('compact');
+  s.session.stop();
+  await s.idle();
+  assert.deepEqual(compactions(s), [{ status: 'running' }]);
+  assert.equal(s.of('turn')[0].status, 'stopped');
+});
+
+test('a turn without a compaction says nothing of one', options, async (t) => {
+  const s = start(t);
+  s.session.send('hi');
+  await s.idle();
+  assert.deepEqual(compactions(s), []);
+});
+
+for (const [name, given] of [
+  ['larger than the size', { autoCompactThreshold: 1001, categories: 'Messages' }],
+  ['negative', { autoCompactThreshold: -5, categories: { kind: 'used' } }],
+  ['text', { autoCompactThreshold: '800', categories: [null, 'x', { kind: 'used', tokens: '9' }, { kind: 'used', tokens: -1 }] }],
+  ['not switched on', { isAutoCompactEnabled: 'yes', categories: 7 }],
+]) {
+  test(`a place to compact at that is ${name} is left out, and so are odd parts`, options, async (t) => {
+    const s = start(t, { FAKE_CLAUDE_CONTEXT: JSON.stringify(given) });
+    s.session.refresh();
+    assert.deepEqual(await s.next('usage'), { type: 'usage', used: 300, size: 1000 });
+  });
+}
+
+test('the size is asked again after a model change', options, async (t) => {
+  const s = start(t);
+  s.session.refresh();
+  assert.equal((await s.next('usage')).size, 1000);
+  s.session.setOptions({ model: 'small' });
+  assert.equal((await s.next('usage', 2)).size, 2000);
 });
 
 test('refresh asks for limits and context without a message', options, async (t) => {

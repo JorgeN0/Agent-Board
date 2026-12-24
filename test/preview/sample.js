@@ -24,7 +24,10 @@
     { type: 'tool', id: 't2', kind: 'edit', title: 'Edit src/login.js', status: 'done', files: [{ path: 'src/login.js', diff: "@@ -12,7 +12,4 @@ export function attach(form) {\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }\n" }] },
     { type: 'text', id: 'a1', text: 'The form had **two** ways to submit: the browser\'s own, and a `keydown` handler. I removed the handler.\n\n```js\nform.addEventListener(\'submit\', onSubmit);\n```\n\nNext:\n\n- [x] one `submit` listener\n- [ ] a test that presses Enter once\n\nSee [the HTML spec](https://html.spec.whatwg.org/#implicit-submission).' },
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
-    { type: 'usage', used: 68000, size: 200000 },
+    { type: 'compact', status: 'done', before: 158000, size: 200000, after: 24000 },
+    { type: 'usage', used: 68000, size: 200000, compactsAt: 167000, parts: [
+      { name: 'Messages', tokens: 41000 }, { name: 'System prompt', tokens: 3000 }, { name: 'Tools', tokens: 18000 }, { name: 'Memory files', tokens: 6000 },
+    ] },
     { type: 'notice', level: 'info', undo: 'sample', text: 'The files were changed back (2 files). Commits stayed. The files as they were before are saved. Claude is told with your next message.' },
     { type: 'ask', id: 'old1', kind: 'question', title: 'Questions', questions: [{ id: 'a', text: 'Which browser should the test use?' }], choices: [] },
     { type: 'asked', id: 'old1', choice: 'submit', answers: { a: ['None, a fake form'] } },
@@ -46,7 +49,8 @@
     models: [{ id: 'default', label: 'Default', efforts: ['low', 'high'], defaultEffort: 'high' }],
     commands: [{ name: 'init', detail: 'Write a guide to this project' }],
   };
-  const limits = { claude: { windows: [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 3600000 }, { label: '7 days', usedPercent: 24 }] }, astra: { windows: [{ label: '5 hours', usedPercent: 12 }, { label: '7 days', usedPercent: 97 }] } };
+  const limits = { claude: { windows: [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 3600000 }, { label: '7 days', usedPercent: 24 }] }, astra: { windows: [{ label: '5 hours', usedPercent: 12 }, { label: '7 days', usedPercent: 97 }] }, gemini: { windows: [{ label: '5 hours', usedPercent: 33 }, { label: '7 days', usedPercent: 8 }] } };
+  const models = (...labels) => ({ models: labels.map((label) => ({ id: label.toLowerCase().replace(/ /g, '-'), label })) });
   const events = {
     chat: [...chat, { type: 'text', id: 'a2', text: 'The test failed because there is no DOM in Node. I will write it against a small fake form instead.' }, { type: 'busy', busy: false }, { type: 'turn', status: 'done' }],
     ask: [...chat, ...ask],
@@ -64,13 +68,19 @@
       if (message.type === 'ready') {
         const place = query.get('place') || 'tab';
         const isHome = wanted === 'none' || wanted === 'home';
-        const agents = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'Local', isLocal: true }];
-        const offers = { claude: about };
+        const agents = [{ id: 'claude', label: 'Claude', canReview: true, hasPlan: true }, { id: 'astra', label: 'Codex', canReview: true, hasPlan: true }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'Local', isLocal: true }];
+        const others = [{ id: 'grok', label: 'Grok' }];
+        const offers = {
+          claude: { ...about, models: [...about.models, ...models('Sample large', 'Sample small').models] },
+          astra: models('Sample one', 'Sample two'),
+          gemini: models('Sample pro', 'Sample flash'),
+          local: models('sample-coder', 'sample-mini'),
+        };
         const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
-        const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Astra was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Astra')] } : null;
+        const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Codex was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Codex')] } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, limits, about, offers, agents, team });
-        const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Astra', state, detail: '', ...more });
+        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, limits, about, offers, agents, others, team });
+        const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Codex', state, detail: '', ...more });
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
           { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed' })] },
@@ -80,7 +90,7 @@
         // ?open=connect shows one program in each state.
         const programs = [
           { id: 'claude', label: 'Claude', tool: 'Claude Code', state: 'ready', detail: 'Signed in with your plan.', isOn: true, isFixed: true },
-          { id: 'astra', label: 'Astra', tool: 'Codex', state: 'signedOut', detail: 'Sign in with your ChatGPT account.', isOn: true, isFixed: true, signIn: [{ id: 'chatgpt', label: 'Sign in with ChatGPT' }] },
+          { id: 'astra', label: 'Codex', tool: 'Codex', state: 'signedOut', detail: 'Sign in with your ChatGPT account.', isOn: true, isFixed: true, signIn: [{ id: 'chatgpt', label: 'Sign in with ChatGPT' }] },
           { id: 'gemini', label: 'Gemini', tool: 'Antigravity', state: 'ready', detail: 'What it bills cannot be seen from here.', isOn: false, isFixed: false },
           { id: 'grok', label: 'Grok', tool: 'Grok Build', state: 'signingIn', detail: 'Finish signing in on the page that opened.', isOn: false, isFixed: false },
           { id: 'local', label: 'Local', tool: 'Ollama, through Codex', state: 'missing', detail: 'Ollama is needed for this.', isOn: false, isFixed: false, install: { text: 'Install Ollama, then download a model:', command: 'ollama pull qwen3-coder:30b' } },
@@ -127,6 +137,8 @@
             input.dispatchEvent(new Event('input'));
           }
         }, 100);
+      } else if (message.type === 'connect' && message.name === 'use') {
+        setTimeout(() => send({ type: 'used', id: message.id }), 1000);
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {

@@ -30,7 +30,7 @@ function setUp(root, group) {
   // The fake agents of the team say only that they are done, whatever words its messages hold.
   fs.mkdirSync(path.join(root, 'script'));
   fs.writeFileSync(path.join(root, 'script', 'only-listed'), '');
-  for (const name of ['claude', 'astra']) fs.writeFileSync(path.join(root, 'script', `project-crew-${name}.${name}.json`), '[]');
+  for (const [name, ending] of [['claude', 'claude'], ['astra', 'codex']]) fs.writeFileSync(path.join(root, 'script', `project-crew-${ending}.${name}.json`), '[]');
   // Written under another name first, so the suite never reads half a file.
   fs.writeFileSync(agent, `#!${process.execPath}
 const fs = require('fs');

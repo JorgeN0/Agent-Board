@@ -17,10 +17,14 @@
 
   const SWITCH_LIMIT = 10_000;
   const NO_TASK = { name: '', agentLabel: 'the agent', isReview: false };
-  const AGENTS = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }];
-  const PLANS = AGENTS.map((a) => a.id); // Their use of the plan is always shown.
+  const AGENTS = [
+    { id: 'claude', label: 'Claude', canReview: true, hasPlan: true },
+    { id: 'astra', label: 'Codex', canReview: true, hasPlan: true },
+  ];
   let task = NO_TASK;
   let agents = AGENTS;
+  let others = []; // Agents that are on this computer but not turned on.
+  let checking = ''; // One of these, while it is being turned on.
   let about = {}; // agent -> what its program offers
   let limits = {}; // agent -> use of its subscription
   let inited = false;
@@ -39,7 +43,10 @@
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
-  // Claude's work is reviewed by Astra, all other work by Claude. A review does not say whose work it is.
+  // An entry is that of the agent that had the chat then: the line of a switch after it says who.
+  ui.writerOf = (entry) => state.entries.slice(state.entries.indexOf(entry)).find((e) => e.type === 'agent')?.fromLabel
+    ?? task.agentLabel;
+  // Claude's work is reviewed by Codex, all other work by Claude. A review does not say whose work it is.
   ui.otherLabel = () => {
     if (task.isReview) return 'the agent that did the work';
     const other = task.agent === 'claude' ? 'astra' : 'claude';
@@ -109,11 +116,11 @@
       : !text && images.count() ? 'Write a few words to go with the images.'
         : !state.busy ? 'Enter to send · Shift+Enter for a new line'
           : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
-    const { used, size } = state.usage || {};
-    const context = byId('context');
-    context.replaceChildren(...(size ? [h('span', 'context-word', 'Context '), `${Math.min(100, Math.round((used / size) * 100))}%`] : []));
-    context.title = size ? `How full ${task.agentLabel}'s memory of this conversation is: ${used} of ${size} tokens` : '';
-
+    drawContext({
+      usage: state.usage, label: task.agentLabel, isBusy: state.busy || !state.session,
+      isCompacting: state.compact?.status === 'running',
+      canCompact: task.canCompact !== false || !!about[task.agent]?.commands?.some(({ name }) => name === '/compact'),
+    });
     picks.draw();
     byId('composer').dataset.mode = task.isReview ? '' : state.options?.mode || 'ask';
     if (queueShown !== state.queue) {
@@ -124,7 +131,7 @@
     if (next !== limitsShown) {
       limitsShown = next;
       // Not every program says how much of its plan is used.
-      const shown = agents.filter(({ id }) => PLANS.includes(id) || limits[id]?.windows?.length);
+      const shown = agents.filter(({ id, hasPlan }) => hasPlan || limits[id]?.windows?.length);
       ui.drawLimits(byId('limits'), shown, limits);
       ui.drawLimits(byId('start-limits'), shown, limits);
     }
@@ -186,6 +193,7 @@
     log.replaceChildren();
     pinned.replaceChildren();
     if (message.agents?.length) agents = message.agents;
+    others = message.others || [];
     // For a chat, what its program offers; without one, that of each agent.
     const offers = message.about;
     Object.assign(about, message.offers);
@@ -285,9 +293,15 @@
     model: byId('model'), mode: byId('mode'), effort: byId('effort'), container: bottom,
     get: () => ({
       agent: task.agent || 'claude', agents, label: task.agentLabel, about, options: state.options || {},
-      noMode: task.isReview, isReview: task.isReview, isSwitching: !!switching,
+      noMode: task.isReview, isReview: task.isReview, others,
+      isSwitching: !!switching || !!checking, waitWord: !switching && checking ? 'Checking…' : '',
       canConnect: document.body.classList.contains('sideBar'),
     }),
+    turnOn(id) {
+      checking = id;
+      ui.turnOn(id);
+      drawChrome();
+    },
     other(agent, model) {
       post('switchAgent', { agent, model });
       // The host answers with the new chat. When it refuses, the button must come back anyway.
@@ -311,9 +325,11 @@
       else action({ new: 'newChat', review: task.isReview ? 'newChat' : 'handOver' }[name] || name);
     },
   });
+  const drawContext = ui.contextMeter(() => action('compact'));
   const start = ui.startPage({
     about: () => about,
     agents: () => agents,
+    others: () => others,
     memory: { get: () => vscode.getState()?.who, set: (who) => vscode.setState({ ...vscode.getState(), who }) },
     draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
   });
@@ -343,7 +359,7 @@
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
         item('Past conversations', 'history'),
         ...(task.canCopy === false ? [] : [item('Continue in a copy of this conversation', 'fork')]),
-        item('Summarize to free up memory', 'compact'),
+        item('Compact: sum up to make room', 'compact'),
         item('Save as a file', 'export'),
         { label: 'Find in this chat', run: () => find.open() },
       ],
@@ -432,6 +448,17 @@
     else if (data.type === 'event') {
       receive(data.event);
       schedule();
+    } else if (data.type === 'agents') {
+      // Which agents there are has changed. The conversation stays as it is.
+      if (data.agents?.length) agents = data.agents;
+      others = data.others || [];
+      Object.assign(about, data.offers);
+      drawChrome();
+      start.draw();
+    } else if (data.type === 'used') {
+      if (checking === data.id) checking = '';
+      drawChrome();
+      start.used(data.id);
     } else if (data.type === 'completions') {
       if (data.key === ui.key) suggest.completions(data);
     } else if (data.type === 'notSent' && !data.key) {

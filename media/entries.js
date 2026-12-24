@@ -159,6 +159,26 @@
     return { node, update() {} };
   }
 
+  /** The agent summed up the conversation, to make room: a quiet line across it. */
+  function compactView(entry) {
+    const node = h('div', 'note mark compaction');
+    const room = (used) => `${Math.round(Math.min(1, Math.max(0, 1 - used / entry.size)) * 100)}%`;
+    return {
+      node,
+      update() {
+        const { status, auto, error, before, after, size } = entry;
+        const done = auto ? `${ui.writerOf(entry)} summed up the conversation by itself, because it was full`
+          : 'The conversation was summed up to make room';
+        setText(node, visible({
+          running: 'Summing up the conversation to make room…',
+          done: [before, after, size].every(Number.isFinite) ? `${done} · room left: ${room(before)} → ${room(after)}` : done,
+          failed: `The conversation could not be summed up${error ? `: ${error}` : ''}`,
+          stopped: 'Summing up was stopped',
+        }[status] || ''));
+      },
+    };
+  }
+
   function userView(entry) {
     const node = h('div', 'message');
     const bubble = h('div', 'user');
@@ -230,6 +250,7 @@
   ui.createView = (entry) => {
     const make = {
       user: userView, text: answerView, thinking: thinkingView, tool: toolView, plan: planView, ask: ui.askView,
+      compact: compactView,
     }[entry.type] || lineView;
     return make(entry);
   };

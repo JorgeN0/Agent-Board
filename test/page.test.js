@@ -533,6 +533,17 @@ test('the / list has Agent Board first, at most 50, and picks with Tab or Enter'
   assert.equal(page.$('#input').value, '$skill ');
 });
 
+test('the / list adds no second sign to a command that has one, and has Compact once', () => {
+  const commands = ['/goal', '/compact', '$skill', 'plain'].map((name) => ({ name }));
+  const page = open({ about: { ...about, commands } });
+  page.type('/');
+  const labels = page.$$('#suggestions .itemlabel').map((n) => n.textContent);
+  assert.deepEqual(labels.filter((label) => /goal|compact|skill|plain/.test(label)), ['/compact', '/goal', '$skill', '/plain']);
+  page.type('/goa');
+  page.key('Enter');
+  assert.equal(page.$('#input').value, '/goal ');
+});
+
 test('@ asks for files, and an old answer is ignored', () => {
   const page = open();
   page.type('look at @lo');
@@ -599,7 +610,7 @@ test('undo is offered only for a message with a checkpoint, and an answer can be
   assert.deepEqual(page.last(), { type: 'undo', key: 'k', id: 'u2' });
   page.$('.since').click();
   assert.deepEqual(page.last(), { type: 'changesSince', key: 'k', id: 'u2' });
-  assert.equal(page.$('.toother').getAttribute('aria-label'), 'Send to Astra');
+  assert.equal(page.$('.toother').getAttribute('aria-label'), 'Send to Codex');
   page.$('.toother').click();
   assert.deepEqual(page.last(), { type: 'toOther', key: 'k', text: '**Done**' });
   page.$('.copyanswer').click();
@@ -659,7 +670,7 @@ test('a question card sends nothing until every question has an answer', () => {
 test('the header menu, both limits, and find', () => {
   const windows = [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 1000 }, { label: '7 days', usedPercent: 24 }];
   const page = open({ limits: { claude: { windows, at: Date.now() }, astra: null }, events: [{ type: 'user', id: '1', text: 'one two one' }] });
-  assert.deepEqual(page.$$('#limits .limit').map((n) => n.textContent), ['Claude5h61%7d24%', 'Astra–']);
+  assert.deepEqual(page.$$('#limits .limit').map((n) => n.textContent), ['Claude5h61%7d24%', 'Codex–']);
   assert.deepEqual(page.$$('#limits .fill').map((n) => n.style.width), ['61%', '24%']);
   assert.match(page.$('.limit').title, /^Claude: 5 hours 61% used, resets [^·]+ · 7 days 24% used · read at /);
   page.$('#more').click();
@@ -688,16 +699,16 @@ test('news of an agent changes only that agent, also on the start page', () => {
   const titles = () => page.$$('#limits .limit').map((n) => n.title);
   assert.equal(titles()[0], 'Claude: use not known at the moment');
   page.event(limits('astra', 40));
-  assert.equal(titles()[1], 'Astra: 5 hours 40% used');
+  assert.equal(titles()[1], 'Codex: 5 hours 40% used');
   page.event({ type: 'about', agent: 'astra', models: [{ id: 'm', label: 'Other' }], modes: [{ id: 'plan' }], commands: [] });
   assert.equal(page.$('#model').textContent, 'Claude');
   assert.equal(page.$('#mode').textContent, 'Ask');
 
   page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
-  pick(page, 'Astra', 'Other');
+  pick(page, 'Codex', 'Other');
   page.event({ type: 'about', agent: 'astra', models: [{ id: 'n', label: 'New' }], modes: [{ id: 'plan' }], commands: [] });
   page.$('#start-model').click();
-  assert.ok(entry(page, 'New', 'Astra'));
+  assert.ok(entry(page, 'New', 'Codex'));
   page.event(limits('claude', 7));
   assert.match(page.$('#start-limits .limit').title, /^Claude: 5 hours 7%/);
 });
@@ -734,7 +745,7 @@ test('one press makes one task, and a failure gives the start page back', () => 
   const [input, go] = [page.$('#start-input'), page.$('#start-go')];
   page.$('#start-mode').click();
   page.$$('#start-menu .menuitem')[2].click();
-  pick(page, 'Astra');
+  pick(page, 'Codex');
   assert.equal(page.$('#start-mode').textContent, 'Ask');
   assert.match(page.$('#start-note').textContent, /Accept edits is not offered/);
   page.type('Fix it', input);
@@ -1496,4 +1507,349 @@ test('agent names that are also names of object parts are no trouble', () => {
 test('a message that a team sent is not shown as typed by the user', () => {
   const page = chat({ events: [{ type: 'user', id: '1', text: 'mine' }, { type: 'user', id: '2', text: 'Check it.', team: true }] });
   assert.deepEqual(page.$$('#log .user').map((n) => n.textContent), ['mine', 'Sent by the teamCheck it.']);
+});
+
+// ---------------------------------------------------------------- Agents that can be turned on, and their models
+
+const offered = [{ id: 'claude', label: 'Claude', canReview: true, hasPlan: true }, { id: 'astra', label: 'Codex', canReview: true, hasPlan: true }];
+const gemini = { id: 'gemini', label: 'Gemini' };
+const withGemini = [...offered, gemini];
+const sonnets = { models: [{ id: 'default', label: 'Default' }, { id: 'small', label: 'Small' }] };
+const sols = { models: [{ id: 'sol', label: 'Sol' }, { id: 'luna', label: 'Luna' }] };
+const selects = (page) => page.$$('#start-who select');
+const turnOnButtons = (page) => page.$$('#start-who button').filter((b) => b.textContent !== 'Connect another AI…');
+const uses = (page) => page.sent.filter((m) => m.type === 'connect' && m.name === 'use');
+function choose(select, value) {
+  select.value = value;
+  select.dispatch('change');
+}
+
+test('the effort slider follows the pointer, pulls to the stops and settles on one when let go', () => {
+  const levels = ['low', 'medium', 'high'];
+  const page = open({ about: { ...about, models: [{ id: 'default', label: 'Default', efforts: levels, defaultEffort: 'medium' }] } });
+  const [effort, range, knob] = [page.$('#effort'), page.$('#effort input'), page.$('#effort .knob')];
+  assert.equal(range.step, 'any');
+  const before = page.sent.length;
+  // Where it is pressed first it glides to, and only then it keeps up with the pointer.
+  for (const [value, place, isMoving] of [['1.25', 56.25, false], ['1.4', 66, true], ['1.9', 99, true]]) {
+    range.value = value;
+    range.dispatch('input');
+    assert.equal(effort.classList.contains('moving'), isMoving, value);
+    assert.ok(Math.abs(parseFloat(knob.style.left) - place) < 0.01, `${value}: ${knob.style.left}`);
+  }
+  assert.equal(page.sent.length, before);
+  range.dispatch('change');
+  range.dispatch('click');
+  assert.deepEqual(page.sent.slice(before).map((m) => m.options.effort), ['high']);
+  assert.deepEqual([range.value, knob.style.left, effort.classList.contains('moving')], ['2', '100%', false]);
+});
+
+test('the effort keys go one stop at a time or to an end', () => {
+  const levels = ['low', 'medium', 'high', 'xhigh'];
+  const page = open({ about: { ...about, models: [{ id: 'default', label: 'Default', efforts: levels, defaultEffort: 'medium' }] } });
+  const range = page.$('#effort input');
+  range.focus();
+  const press = (key, more) => {
+    const before = page.sent.length;
+    const event = page.key(key, more, range);
+    return [event.defaultPrevented, ...page.sent.slice(before).map((m) => m.options.effort)];
+  };
+  assert.deepEqual(press('ArrowRight'), [true, 'high']);
+  assert.deepEqual(press('ArrowUp'), [true, 'xhigh']);
+  assert.deepEqual(press('ArrowUp'), [true], 'it is at the end already');
+  assert.deepEqual(press('PageDown'), [true, 'high']);
+  assert.deepEqual(press('ArrowLeft'), [true, 'medium']);
+  assert.deepEqual(press('ArrowDown'), [true, 'low']);
+  assert.deepEqual(press('End'), [true, 'xhigh']);
+  assert.deepEqual(press('Home'), [true, 'low']);
+  assert.deepEqual(press('PageUp'), [true, 'medium']);
+  assert.deepEqual(press('ArrowRight', { altKey: true }), [false]);
+  assert.deepEqual(press('Tab'), [false]);
+});
+
+test('the name of the effort level moves the way the slider went', () => {
+  const page = open({ about: { ...about, models: [{ id: 'default', label: 'Default', efforts: ['low', 'medium', 'high'] }] } });
+  const swap = () => [page.$$('#effort .effortname .swap').length, page.$('#effort .swap').className, page.$('#effort .swap').textContent];
+  assert.equal(page.$('#effort').classList.contains('unset'), true);
+  slide(page, 2);
+  assert.equal(page.$('#effort').classList.contains('unset'), false);
+  assert.deepEqual(swap(), [1, 'swap up', 'High']);
+  const node = page.$('#effort .swap');
+  slide(page, 0);
+  assert.deepEqual(swap(), [1, 'swap down', 'Low']);
+  assert.notEqual(page.$('#effort .swap'), node, 'a new node, so the animation begins again');
+  slide(page, 1);
+  assert.deepEqual(swap(), [1, 'swap up', 'Medium']);
+  page.$('#effort .effortname').click();
+  assert.equal(page.$('#effort').classList.contains('unset'), true);
+});
+
+test('the use of a plan is shown for agents that have one, and for another once it says it', () => {
+  const page = open({ agents: [...withGemini, { id: 'local', label: 'Local', isLocal: true }] });
+  const shown = () => page.$$('#limits .limit').map((n) => n.textContent);
+  assert.deepEqual(shown(), ['Claude–', 'Codex–']);
+  page.event({ type: 'limits', agent: 'gemini', windows: [] });
+  assert.deepEqual(shown(), ['Claude–', 'Codex–']);
+  page.event({ type: 'limits', agent: 'gemini', windows: [{ label: '5 hours', usedPercent: 30 }] });
+  assert.deepEqual(shown(), ['Claude–', 'Codex–', 'Gemini5h30%']);
+});
+
+test('news of which agents there are leaves the conversation as it is', () => {
+  const page = open({ events: [{ type: 'text', id: 'a', text: 'Done' }] });
+  const answer = page.$('#log .answer');
+  page.type('half typed');
+  page.$('#model').click();
+  assert.equal(entry(page, `Turn on Gemini…`), undefined);
+  page.key('Escape');
+  page.host({ type: 'agents', agents: withGemini, others: [{ id: 'grok', label: 'Grok' }], offers: { gemini: sols } });
+  assert.equal(page.$('#log .answer'), answer);
+  assert.equal(page.$('#input').value, 'half typed');
+  page.$('#model').click();
+  assert.ok(entry(page, 'Sol', 'Gemini'));
+  assert.ok(entry(page, 'Turn on Grok…'));
+});
+
+test('the model menu turns on an agent, and the button says Checking until that is over', () => {
+  const others = [{ id: 'gemini', label: `Gem\u202E ${HOSTILE}` }];
+  const page = open({ agents: offered, others });
+  const button = page.$('#model');
+  button.click();
+  const labels = entries(page).map((n) => n.querySelector('.itemlabel').textContent);
+  const at = labels.indexOf(`Turn on Gem\\u202E ${HOSTILE}…`);
+  assert.equal(at, labels.indexOf('Connect more AIs…') - 1);
+  assert.equal(page.$$('img').length, 0);
+  entries(page)[at].click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'use', id: 'gemini' });
+  assert.equal(button.textContent, 'Checking…');
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  button.click();
+  assert.equal(page.$('.menu'), null);
+  page.host({ type: 'used', id: 'grok' });
+  assert.equal(button.textContent, 'Checking…');
+  page.host({ type: 'used', id: 'gemini' });
+  assert.equal(button.textContent, 'Claude');
+
+  const tab = open({ agents: offered, others, place: 'tab' });
+  tab.$('#model').click();
+  assert.equal(entries(tab).some((n) => /Turn on/.test(n.textContent)), false, 'connecting is not offered here');
+});
+
+test('on the home page the model menu turns on an agent, which then is the one AI', () => {
+  const page = start({ agents: offered, others: [gemini] });
+  page.$('#start-model').click();
+  entry(page, 'Turn on Gemini…').click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'use', id: 'gemini' });
+  assert.equal(page.$('#start-model').textContent, 'Checking…');
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: withGemini, others: [] });
+  page.host({ type: 'used', id: 'gemini' });
+  assert.equal(page.$('#start-model').textContent, 'Gemini');
+});
+
+test('several AIs: a line to turn on each other AI, and only one at a time', () => {
+  const label = `Gem\u202E ${HOSTILE}`;
+  const page = start({ agents: offered, others: [{ id: 'gemini', label }, { id: 'grok', label: 'Grok' }] });
+  page.$('#start-several').click();
+  assert.equal(page.$$('#start-who .wholine').length, 4);
+  assert.equal(page.$$('#start-who .wholine .words')[2].textContent, `Gem\\u202E ${HOSTILE}`);
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('#start-who').lastElementChild.textContent, 'Connect another AI…');
+  const buttons = () => turnOnButtons(page).map((b) => [b.textContent, b.getAttribute('aria-disabled')]);
+  assert.deepEqual(buttons(), [['Turn on', 'false'], ['Turn on', 'false']]);
+  turnOnButtons(page)[0].click();
+  assert.deepEqual(buttons(), [['Checking…', 'true'], ['Turn on', 'true']]);
+  turnOnButtons(page)[1].click();
+  turnOnButtons(page)[0].click();
+  assert.deepEqual(uses(page), [{ type: 'connect', name: 'use', id: 'gemini' }]);
+  page.host({ type: 'used', id: 'grok' });
+  assert.deepEqual(buttons(), [['Checking…', 'true'], ['Turn on', 'true']]);
+  page.host({ type: 'used', id: 'gemini' });
+  assert.deepEqual(buttons(), [['Turn on', 'false'], ['Turn on', 'false']], 'the user said no');
+  assert.deepEqual(ticked(page), [true, true]);
+  page.$$('#start-who button').at(-1).click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'open' });
+});
+
+test('several AIs: an AI that was turned on is ticked, but never a fifth', () => {
+  const page = start({ agents: offered, others: [gemini] });
+  page.$('#start-several').click();
+  turnOnButtons(page)[0].click();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: withGemini, others: [] });
+  page.host({ type: 'used', id: 'gemini' });
+  assert.deepEqual(ticked(page), [true, true, true]);
+  assert.equal(page.document.activeElement, boxes(page)[2]);
+  assert.equal(turnOnButtons(page).length, 0);
+
+  const full = start({ agents: AGENTS.slice(0, 4), others: [{ id: 'local', label: 'Local' }] });
+  full.$('#start-several').click();
+  for (const i of [2, 3]) boxes(full)[i].click();
+  turnOnButtons(full)[0].click();
+  full.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: AGENTS, others: [] });
+  full.host({ type: 'used', id: 'local' });
+  assert.deepEqual(ticked(full), [true, true, true, true, false]);
+});
+
+test('several AIs: each can have its own model, and only a chosen one is sent', () => {
+  const page = start({ agents: withGemini, offers: { claude: sonnets, astra: sols } });
+  page.$('#start-several').click();
+  assert.deepEqual(selects(page).map((s) => s.hidden), [false, false, true], 'ticked, with more than one model');
+  assert.deepEqual(selects(page)[1].children.map((o) => [o.value, o.textContent]),
+    [['default', 'Default model'], ['sol', 'Sol'], ['luna', 'Luna']]);
+  assert.equal(selects(page)[1].getAttribute('aria-label'), 'Model of Codex');
+  sendHome(page);
+  assert.equal(page.last().models, undefined);
+  page.host({ type: 'notSent', key: '', text: 'Try it' });
+  choose(selects(page)[0], 'small');
+  choose(selects(page)[1], 'luna');
+  boxes(page)[2].click();
+  assert.equal(selects(page)[2].hidden, true, 'nothing is known about its models');
+  sendHome(page);
+  assert.deepEqual(page.last().models, { claude: 'small', astra: 'luna' });
+  assert.equal(selects(page).every((s) => s.disabled), true);
+  page.host({ type: 'notSent', key: '', text: 'Try it' });
+  assert.equal(selects(page).some((s) => s.disabled), false);
+  boxes(page)[1].click();
+  assert.equal(selects(page)[1].hidden, true);
+  sendHome(page);
+  assert.deepEqual(page.last().models, { claude: 'small' });
+  page.host({ type: 'notSent', key: '', text: 'Try it' });
+  page.$('#start-one').click();
+  sendHome(page);
+  assert.equal(page.last().models, undefined);
+});
+
+test('several AIs: while a task is being made nothing in the area can be pressed', () => {
+  const page = start({ agents: offered, others: [gemini], offers: { claude: sonnets } });
+  page.$('#start-several').click();
+  sendHome(page);
+  const controls = () => ['input', 'button', 'select'].flatMap((kind) => page.$$(`#start-team ${kind}`));
+  assert.equal(controls().every((n) => n.disabled), true);
+  turnOnButtons(page)[0].click();
+  assert.equal(uses(page).length, 0);
+});
+
+test('a saved model that is not offered is not sent', () => {
+  const saved = JSON.parse('{"who":{"several":true,"ids":["claude","astra"],"together":false,"models":{"__proto__":"small","claude":"__proto__","astra":"gone"}}}');
+  const page = createPage(saved);
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: offered, offers: { claude: sonnets, astra: sols } });
+  assert.deepEqual(selects(page).map((s) => s.value), ['default', 'default']);
+  sendHome(page);
+  assert.deepEqual(page.last().agents, ['claude', 'astra']);
+  assert.equal('models' in page.last(), false);
+});
+
+const usage = (used, more) => ({ type: 'usage', used, size: 1000, ...more });
+const compacted = (status, more) => ({ type: 'compact', status, ...more });
+const replay = (state) => run(...transcript.toEvents(state));
+const compactEntries = (state) => state.entries.filter((e) => e.type === 'compact');
+
+test('one entry for a compaction, with the room before and after it, also after a replay', () => {
+  const state = run(usage(800), compacted('running'), compacted('done', { auto: true }), usage(900), usage(100), usage(50));
+  const [entry, ...more] = compactEntries(state);
+  assert.deepEqual(more, []);
+  assert.deepEqual(entry, { type: 'compact', status: 'done', auto: true, before: 800, size: 1000, after: 100 });
+  assert.deepEqual(compactEntries(replay(state)), [entry]);
+});
+
+test('a compaction is measured like the meter: by where the program sums up by itself, else by all that fits', () => {
+  const size = (more) => compactEntries(run(usage(400, more), compacted('running')))[0].size;
+  assert.equal(size({ compactsAt: 800 }), 800);
+  assert.equal(size(), 1000);
+});
+
+test('a later message does not change what a compaction brought', () => {
+  const state = run(usage(800), compacted('done'), { type: 'user', text: 'x' }, usage(100));
+  assert.equal(compactEntries(state)[0].after, undefined);
+});
+
+test('a compaction that was under way at a reload failed, and one the turn leaves open too', () => {
+  const state = replay(run(usage(800), { type: 'busy', busy: true }, compacted('running')));
+  transcript.settle(state);
+  assert.equal(compactEntries(state)[0].status, 'failed');
+  for (const [turn, status] of [['done', 'failed'], ['failed', 'failed'], ['stopped', 'stopped']]) {
+    assert.equal(compactEntries(run(compacted('running'), { type: 'turn', status: turn }))[0].status, status);
+  }
+});
+
+const meter = (page) => ({
+  hidden: page.$('#context').hidden, level: page.$('#context').dataset.level,
+  words: page.$('#context-meter .percent').textContent,
+});
+const ready = (...events) => open({ events: [{ type: 'session', id: 's' }, ...events] });
+const compactsSent = (page) => page.sent.filter((m) => m.type === 'action' && m.name === 'compact').length;
+
+test('the context meter is there once the size is known, and says how much is left', () => {
+  const page = ready({ type: 'usage', used: 10 });
+  assert.equal(page.$('#context').hidden, true);
+  for (const [event, words, level] of [
+    [usage(400), '60% left', ''], [usage(750), '25% left', ''], [usage(760), '24% left', 'low'],
+    [usage(910), '9% left', 'out'], [usage(2000), '0% left', 'out'],
+    [usage(400, { compactsAt: 800 }), '50% left', ''],
+  ]) {
+    page.event(event);
+    assert.deepEqual(meter(page), { hidden: false, words, level });
+  }
+});
+
+test('the meter opens to the parts, the largest first, as text', () => {
+  const parts = [{ name: 'Small', tokens: 5 }, { name: '<img src=x>\u202E', tokens: 300 }];
+  const page = ready(usage(305, { parts }));
+  const button = page.$('#context-meter');
+  assert.deepEqual([button.getAttribute('aria-expanded'), page.$('#context-more').hidden], ['false', true]);
+  button.click();
+  assert.deepEqual([button.getAttribute('aria-expanded'), page.$('#context-more').hidden], ['true', false]);
+  assert.deepEqual(page.$$('#context-more dt').map((n) => n.textContent), ['<img src=x>\\u202E', 'Small']);
+  assert.equal(page.$('#context-more img'), null);
+  button.click();
+  assert.deepEqual([button.getAttribute('aria-expanded'), page.$('#context-more').hidden], ['false', true]);
+});
+
+test('Compact asks once, not while the agent is busy or without a conversation, and says when it runs', () => {
+  const page = ready(usage(400));
+  const button = page.$('#compact');
+  button.click();
+  button.click({ detail: 2 });
+  assert.equal(compactsSent(page), 1);
+  page.event({ type: 'busy', busy: true });
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  button.click();
+  page.event(compacted('running'));
+  assert.equal(button.textContent, 'Compacting…');
+  button.click();
+  page.event(compacted('done'));
+  page.event({ type: 'busy', busy: false });
+  assert.deepEqual([button.textContent, button.getAttribute('aria-disabled')], ['Compact', 'false']);
+  assert.equal(compactsSent(page), 1);
+
+  const fresh = open({ events: [usage(400)] });
+  fresh.$('#compact').click();
+  assert.equal(compactsSent(fresh), 0);
+});
+
+test('an agent that cannot be asked to compact has no button for it', () => {
+  const page = ready();
+  page.host({ type: 'init', place: 'sideBar', key: 'g', task: { ...task, agent: 'gemini', canCompact: false }, events: [usage(400)] });
+  assert.equal(page.$('#compact').hidden, true);
+  page.host({ type: 'init', place: 'sideBar', key: 'g', task: { ...task, agent: 'gemini', canCompact: false }, events: [usage(400)], about: { commands: [{ name: '/compact' }] } });
+  assert.equal(page.$('#compact').hidden, false);
+});
+
+test('the line in the conversation says how a compaction goes, and is changed in place', () => {
+  const page = ready(usage(880), compacted('running'));
+  const lines = () => page.$$('#log .compaction').map((n) => n.textContent);
+  assert.deepEqual(lines(), ['Summing up the conversation to make room…']);
+  page.event(compacted('done'));
+  assert.deepEqual(lines(), ['The conversation was summed up to make room']);
+  page.event(usage(90));
+  assert.deepEqual(lines(), ['The conversation was summed up to make room · room left: 12% → 91%']);
+
+  for (const [event, said] of [
+    [compacted('done', { auto: true }), 'Claude summed up the conversation by itself, because it was full'],
+    [compacted('failed'), 'The conversation could not be summed up'],
+    [compacted('failed', { error: '<b>No</b>' }), 'The conversation could not be summed up: <b>No</b>'],
+    [compacted('stopped'), 'Summing up was stopped'],
+  ]) {
+    assert.deepEqual(open({ events: [event] }).$$('#log .compaction').map((n) => n.textContent), [said]);
+  }
+  const switched = open({ events: [compacted('done', { auto: true }), { type: 'agent', fromLabel: 'Codex', text: 'Claude goes on' }] });
+  assert.match(switched.$('#log .compaction').textContent, /^Codex summed up/);
 });

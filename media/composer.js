@@ -76,9 +76,9 @@
       const all = [
         ...OWN.map(([name, detail]) => ({ label: `/${name}`, name, detail, own: true })),
         // One of Agent Board's own stands in for the program's command of the same name.
-        ...(commands() || []).filter(({ name }) => !OWN.some(([own]) => own === name)).map(({ name, detail, hint }) => {
-          const label = name.startsWith('$') ? name : `/${name}`;
-          return { label, name: name.replace(/^\$/, ''), detail: detail || hint, insert: `${label} ` };
+        ...(commands() || []).filter(({ name }) => !OWN.some(([own]) => own === name.replace(/^\//, ''))).map(({ name, detail, hint }) => {
+          const label = /^[$/]/.test(name) ? name : `/${name}`; // Some agents write the sign themselves.
+          return { label, name: name.replace(/^[$/]/, ''), detail: detail || hint, insert: `${label} ` };
         }),
       ];
       const starts = [];
@@ -213,5 +213,64 @@
     }));
   }
 
-  Object.assign(ui, { suggestions, drawQueue, drawLimits });
+  const LOW = 0.25; // From here on it is worth looking at,
+  const OUT = 0.1; // and here it is almost over.
+
+  /**
+   * How much the agent can still take in of this conversation, with a button that has it summed up.
+   * Returns a function that draws what a chat knows about it. Some programs sum up by themselves, and
+   * do so before everything is full (`compactsAt`): then that is the end of the room.
+   */
+  function contextMeter(compactNow) {
+    const [node, meter, compact, more] = ['context', 'context-meter', 'compact', 'context-more'].map((id) => document.getElementById(id));
+    const bar = h('span', 'bar');
+    const fill = h('span', 'fill');
+    const words = h('span', 'percent');
+    bar.append(fill);
+    meter.append(h('span', '', 'Context'), bar, words);
+    // Not `disclosure`: that stops the conversation from following what the agent writes.
+    meter.addEventListener('click', () => {
+      meter.setAttribute('aria-expanded', String(more.hidden));
+      more.hidden = !more.hidden;
+    });
+    compact.addEventListener('click', (event) => {
+      if (event.detail < 2 && compact.getAttribute('aria-disabled') !== 'true') compactNow();
+    });
+    const number = (tokens) => Math.round(tokens).toLocaleString();
+    let made = '';
+
+    return ({ usage, label, isBusy, isCompacting, canCompact }) => {
+      const now = JSON.stringify([usage, label, isBusy, isCompacting, canCompact]);
+      if (now === made) return; // This runs with every word an agent writes.
+      made = now;
+      const { used, size, compactsAt, parts = [] } = usage || {};
+      node.hidden = !size;
+      if (!size) return;
+      const room = compactsAt || size;
+      const left = Math.min(1, Math.max(0, 1 - used / room));
+      const share = (part) => `${Math.round(part * 100)}%`;
+      node.dataset.level = left < OUT ? 'out' : left < LOW ? 'low' : '';
+      fill.style.width = share(left);
+      words.textContent = `${share(left)} left`;
+      meter.title = `${label} can still take in ${share(left)} of what fits in one conversation. Click to see more`;
+      meter.setAttribute('aria-label', `Context: ${share(left)} left`);
+      compact.hidden = !canCompact;
+      compact.textContent = isCompacting ? 'Compacting…' : 'Compact';
+      compact.setAttribute('aria-disabled', String(!!isBusy));
+      compact.title = isCompacting ? `${label} is summing up the conversation`
+        : isBusy ? `Wait until ${label} has finished` : `${label} sums up the conversation, to make room`;
+      const rows = h('dl');
+      for (const { name, tokens } of [...parts].sort((a, b) => b.tokens - a.tokens)) {
+        rows.append(h('dt', '', visible(name)), h('dd', '', number(tokens)), h('dd', '', share(tokens / room)));
+      }
+      more.replaceChildren(
+        h('p', '', `${number(used)} of ${number(room)} tokens are used. A token is a short word or a piece of one.`),
+        ...(parts.length ? [rows] : []),
+        ...(compactsAt ? [h('p', '', `When it is full, ${label} sums up the conversation by itself.`)] : []),
+        ...(canCompact ? [h('p', '', `Compact has ${label} do that now. It frees up room, but small details can get lost. It counts as a message to ${label}. You still see the whole conversation here.`)] : []),
+      );
+    };
+  }
+
+  Object.assign(ui, { suggestions, drawQueue, drawLimits, contextMeter });
 })();

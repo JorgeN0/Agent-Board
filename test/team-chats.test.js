@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const test = require('node:test');
+const { prefixOf } = require('../lib/agents');
 const { makeRepo, run } = require('./helpers');
 const { start } = require('./stand-in');
 
@@ -66,9 +67,9 @@ function open(t, settings) {
   boards.push(start(main, options));
   const at = {
     root, main, board: boards[0], memory: options.memory,
-    folder: (agent) => path.join(root, `project-fix-${agent}`),
+    folder: (agent) => path.join(root, `project-fix-${prefixOf(agent)}`),
     /** What the agent does in its next turns in the task of `of`. */
-    will: (of, steps, agent = of) => fs.writeFileSync(path.join(root, 'script', `project-fix-${of}.${agent}.json`), JSON.stringify(steps)),
+    will: (of, steps, agent = of) => fs.writeFileSync(path.join(root, 'script', `project-fix-${prefixOf(of)}.${agent}.json`), JSON.stringify(steps)),
     team: () => options.memory.get('agentBoard.teams')?.at(-1),
     reaches: (step, status = 'running') =>
       until(() => at.team()?.step === step && at.team().status === status, `${step} ${status}, not ${at.team()?.step} ${at.team()?.status} ${at.team()?.reason}`),
@@ -123,8 +124,8 @@ test('a team of two goes from the start page to the end, and the panel stays whe
   const prompts = at.prompts();
   assert.equal(prompts.length, 5);
   assert.equal(prompts.filter((text) => /^Task: fix-[^]*Add a button[^]*You are in a team with/.test(text)).length, 2);
-  assert.match(prompts.find((text) => text.startsWith('Team: Astra did')), /theirs[^]*\+astra wrote this/);
-  assert.match(prompts.find((text) => text.startsWith('Team: Astra checked')), /mine\.txt:1 is wrong/);
+  assert.match(prompts.find((text) => text.startsWith('Team: Codex did')), /theirs[^]*\+astra wrote this/);
+  assert.match(prompts.find((text) => text.startsWith('Team: Codex checked')), /mine\.txt:1 is wrong/);
   assert.equal(lastInit(page).key, '', 'a team never changes what the panel shows');
   assert.equal(at.board.panels.length, 0);
   // Nothing is said of a step, only of the end.
@@ -138,6 +139,13 @@ test('a team of two goes from the start page to the end, and the panel stays whe
   assert.equal(at.chat('astra').isRunning(), false, 'the program of a helper does not stay in memory');
   await at.chat('astra').send('And now?');
   await until(() => at.chat('astra').status() === 'idle', 'the helper to answer again');
+});
+
+test('the members of a team each get their own model', async (t) => {
+  const at = open(t);
+  await newTeam(at, ['claude', 'astra'], { models: { claude: 'x', astra: 'y', gemini: 'z' } });
+  await at.reaches('fix', 'done');
+  assert.deepEqual([at.chat('claude').options().model, at.chat('astra').options().model], ['x', 'y']);
 });
 
 test('a team of three with a question: no agent starts where another works, and nothing is said of a step', async (t) => {
@@ -154,9 +162,9 @@ test('a team of three with a question: no agent starts where another works, and 
   assert.equal(at.team().step, 'combine', 'the team waits for the answer');
   await page.tell({ type: 'answer', id: asking.log().openAsks()[0].id, choice: 'allow' });
   await at.reaches('check', 'done');
-  assert.match(at.prompts().find((text) => text.startsWith('Team: Astra and Gemini did')), /\+gemini wrote this/);
+  assert.match(at.prompts().find((text) => text.startsWith('Team: Codex and Gemini did')), /\+gemini wrote this/);
   assert.equal(at.prompts().length, 3 + 1 + 2);
-  assert.ok(!at.board.infos.some((text) => /(Claude|Astra|Gemini) finished/.test(text)), at.board.infos.join());
+  assert.ok(!at.board.infos.some((text) => /(Claude|Codex|Gemini) finished/.test(text)), at.board.infos.join());
   assert.equal(at.clashes(), '');
 });
 
@@ -166,7 +174,7 @@ test('one fails: Try Again asks to go on, Go On Without It leaves a helper out, 
   at.will('gemini', [{ slow: true }]);
   const page = await newTeam(at, ['claude', 'astra', 'gemini']);
   await at.reaches('work', 'paused');
-  assert.equal(at.team().reason, 'Astra could not finish.');
+  assert.equal(at.team().reason, 'Codex could not finish.');
   await page.tell({ type: 'team', name: 'retry' });
   await until(() => at.prompts().includes('Go on where you stopped.'), 'the go on');
   await at.reaches('work', 'paused');
@@ -190,7 +198,7 @@ test('a new conversation in a working member pauses the team, and Try Again send
   await until(() => chat.log().events().some((e) => e.type === 'text'), 'the first word');
   await chat.startOver();
   await at.reaches('work', 'paused');
-  assert.equal(at.team().reason, 'Astra was interrupted.');
+  assert.equal(at.team().reason, 'Codex was interrupted.');
   await page.tell({ type: 'team', name: 'retry' });
   await at.reaches('fix', 'done');
   assert.ok(!at.prompts().includes('Go on where you stopped.'));
@@ -236,7 +244,7 @@ test('a member whose agent is switched goes on in the team', async (t) => {
   assert.deepEqual(at.board.errors, []);
   assert.equal(at.team().members[1].agent, 'gemini');
   assert.equal(at.team().status, 'paused');
-  assert.match(at.team().reason, /Gemini took over from Astra/);
+  assert.match(at.team().reason, /Gemini took over from Codex/);
   assert.equal(teamShown(page).members[1].label, 'Gemini');
   await page.tell({ type: 'team', name: 'retry' });
   await at.reaches('fix', 'done');
@@ -281,7 +289,7 @@ test('Check with: from the review to the fix, and no fix when nothing is found',
   // Only a review may run beside the work. This also shows that such a meeting would be noticed.
   assert.equal(at.clashes(), `${folder} codex.js\n`);
   assert.match(at.prompts().find((text) => text.startsWith('Review:')), /git diff [0-9a-f]{40}[^]*write exactly: No problems found\./);
-  assert.match(at.prompts().find((text) => text.startsWith('Team: Astra checked your work')), /new\.txt:1 is wrong/);
+  assert.match(at.prompts().find((text) => text.startsWith('Team: Codex checked your work')), /new\.txt:1 is wrong/);
   assert.equal(lastInit(page).chat.isReview, false, 'the panel stays on the work');
   assert.equal(teamShown(page).status, 'done');
 

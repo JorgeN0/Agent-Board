@@ -88,11 +88,10 @@ test('a hostile description reaches the agent as plain text and runs nothing', a
     '--dangerously-skip-permissions', '-s danger-full-access', '$HOME %PATH% !! * ? ~ {a,b}', 'é 日本 🙂',
   ];
   for (const [index, text] of nasty.entries()) {
-    const label = index % 2 ? 'Astra' : 'Claude';
+    const label = index % 2 ? 'Codex' : 'Claude';
     await board.run('newTask', undefined, `n${index}`, label, text);
     const got = whatTheAgentGets(root, board.terminals.at(-1).options);
-    const before = label === 'Astra' ? ['-m', 'gpt-6.3-astra'] : [];
-    assert.deepEqual(got.args.slice(0, -1), before);
+    assert.deepEqual(got.args.slice(0, -1), []);
     assert.ok(got.args.at(-1).startsWith(`Task: n${index}\n\n${text}\n\n`), text);
     assert.equal(got.cwd, path.join(root, `project-n${index}`));
     if (label === 'Claude') assert.equal(got.key, null, 'the API key must not reach Claude');
@@ -125,24 +124,36 @@ test('a taken name is reported before the description is asked for', async (t) =
   assert.equal(board.terminals.length, 1);
 });
 
+test('after a reload, a tab from when Codex was called Astra is still the agent at work there', async (t) => {
+  const { main } = makeRepo(t);
+  let board = start(main);
+  await board.run('newTask', undefined, 'x', 'Codex', '');
+  const [row] = await board.rows();
+  board = start(main);
+  const kept = { name: 'Astra: project-x', shown: 0, show() { this.shown += 1; } };
+  board.terminals.push(kept);
+  await board.run('openAgent', row);
+  assert.deepEqual([board.terminals, kept.shown, board.asked], [[kept], 1, []]);
+});
+
 test('Open Agent shows an open tab, also one found again by name; otherwise it offers a choice', async (t) => {
   const { main } = makeRepo(t);
   let board = start(main);
-  await board.run('newTask', undefined, 'x', 'Astra', '');
+  await board.run('newTask', undefined, 'x', 'Codex', '');
   const [row] = await board.rows();
   await board.run('openAgent', row);
   assert.equal(board.terminals.length, 1);
   assert.equal(board.terminals[0].shown, 2);
 
   board = start(main); // As after a window reload: new extension, but the terminal is still there.
-  const kept = { name: 'Astra: project-x', shown: 0, show() { this.shown += 1; } };
+  const kept = { name: 'Codex: project-x', shown: 0, show() { this.shown += 1; } };
   board.terminals.push(kept);
   await board.run('openAgent', row);
   assert.equal(kept.shown, 1);
 
   kept.exitStatus = { code: 0 };
   await board.run('openAgent', row, 'Continue last conversation');
-  assert.deepEqual(board.terminals.at(-1).options.shellArgs, ['resume', '--last', '-m', 'gpt-6.3-astra']);
+  assert.deepEqual(board.terminals.at(-1).options.shellArgs, ['resume', '--last']);
   board.terminals.length = 0;
   await board.run('openAgent', row, 'Start fresh', 'again');
   assert.ok(board.terminals[0].options.shellArgs.at(-1).startsWith('Task: x\n\nagain\n\n'));
@@ -211,8 +222,8 @@ test('Review Changes opens at most 300 files, your own edits first, and says so'
 
 test('Hand Over opens the other agent read-only, in the same folder, beside the first', async (t) => {
   for (const [label, name, before] of [
-    ['Claude', 'Astra review: project-x', ['-m', 'gpt-6.3-astra', '-s', 'read-only']],
-    ['Astra', 'Claude review: project-x', ['--permission-mode', 'plan']],
+    ['Claude', 'Codex review: project-x', ['-s', 'read-only']],
+    ['Codex', 'Claude review: project-x', ['--permission-mode', 'plan']],
   ]) {
     const { main } = makeRepo(t);
     const tabGroups = [{ viewColumn: 1, tabs: [{ label: `${label}: project-x` }] }];
@@ -276,7 +287,7 @@ test('an agent never reviews its own work, even when the branch name points to t
   run(row.task.folder, 'switch', '-q', '-c', 'astra/looks-like-the-other');
   write(row.task.folder, 'a.txt', 'two\n');
   await board.run('handOver', (await board.rows())[0]);
-  assert.equal(board.terminals[1].name, 'Astra review: project-x');
+  assert.equal(board.terminals[1].name, 'Codex review: project-x');
 });
 
 test('closing a tab updates the list once, also when the user renamed it; other terminals do not', async (t) => {
@@ -299,7 +310,7 @@ test('a missing program is reported before anything is created', async (t) => {
   const { main } = makeRepo(t);
   const board = start(main, { settings: { claudePath: '/nowhere/claude', codexPath: 'no-such-program' } });
   await board.run('newTask', undefined, 'x', 'Claude');
-  await board.run('newTask', undefined, 'x', 'Astra');
+  await board.run('newTask', undefined, 'x', 'Codex');
   assert.match(board.errors[0], /"\/nowhere\/claude".*agentBoard\.claudePath/);
   assert.match(board.errors[1], /"no-such-program".*agentBoard\.codexPath/);
   assert.deepEqual(await board.rows(), []);
@@ -576,15 +587,15 @@ test('each reason not to merge gets its own sentence, and uncommitted work is as
 test('New Task with Both makes one task for each agent; a failing second keeps the first', async (t) => {
   const { main } = makeRepo(t);
   const board = start(main);
-  await board.run('newTask', undefined, 'Fix it', 'Claude and Astra', 'go');
-  assert.deepEqual(board.terminals.map((x) => x.name), ['Claude: project-fix-it-claude', 'Astra: project-fix-it-astra']);
+  await board.run('newTask', undefined, 'Fix it', 'Claude and Codex', 'go');
+  assert.deepEqual(board.terminals.map((x) => x.name), ['Claude: project-fix-it-claude', 'Codex: project-fix-it-codex']);
   assert.deepEqual(board.errors, []);
 
   const real = gitLib.createTask;
   t.after(() => { gitLib.createTask = real; });
   gitLib.createTask = (where, agent, name) => (agent === 'astra' ? Promise.reject(new Error('disk full')) : real(where, agent, name));
-  await board.run('newTask', undefined, 'again', 'Claude and Astra', 'go');
-  assert.match(board.errors[0], /^Only the Claude task was created\. The Astra task could not be: disk full/);
+  await board.run('newTask', undefined, 'again', 'Claude and Codex', 'go');
+  assert.match(board.errors[0], /^Only the Claude task was created\. The Codex task could not be: disk full/);
   assert.equal(board.terminals.length, 3);
   assert.match(run(main, 'branch', '--list', 'claude/again-claude'), /again-claude/);
 });
@@ -598,7 +609,7 @@ test('the start page makes a task from the first words, and both side by side', 
   await board.chats.handlers.onAction('newTask', undefined, { ...data, agents: ['claude'] });
   const started = board.chats.calls.filter(([name]) => name === 'startChat');
   assert.deepEqual(started.map((c) => c[2]), [
-    'claude/fix-the-login-page-it-claude', 'astra/fix-the-login-page-it-astra',
+    'claude/fix-the-login-page-it-claude', 'codex/fix-the-login-page-it-codex',
     'claude/fix-the-login-page-it', 'claude/fix-the-login-page-it-2',
   ]);
   assert.deepEqual(started[0][3], { text: data.text, options: { mode: 'plan' }, images: [] });
@@ -609,7 +620,7 @@ test('the start page makes a task from the first words, and both side by side', 
   assert.deepEqual(board.panels, []);
   board.settings.openIn = 'tab';
   await board.chats.handlers.onAction('newTask', undefined, { ...data, text: 'in tabs' });
-  assert.deepEqual(shown().at(-1), ['sideBySide', ['claude claude/in-tabs-claude', 'astra astra/in-tabs-astra']]);
+  assert.deepEqual(shown().at(-1), ['sideBySide', ['claude claude/in-tabs-claude', 'astra codex/in-tabs-codex']]);
 
   write(main, 'dirty.txt', 'x');
   board.answers = [undefined];
@@ -686,13 +697,13 @@ test('the status bar and Plan Usage show every window of each plan', async (t) =
   assert.equal(board.status.visible, false);
   board.chats.known.claude = { windows: [{ label: '5 hours', usedPercent: 20 }, { label: '7 days', usedPercent: 61.4, resetsAt: 0 }], at: Date.now() };
   board.chats.handlers.onLimits();
-  assert.equal(board.status.text, 'Claude 5h 20% 7d 61% · Astra —');
+  assert.equal(board.status.text, 'Claude 5h 20% 7d 61% · Codex —');
   assert.equal(board.status.visible, true);
   await board.run('usage', undefined, undefined);
   assert.deepEqual(board.chats.calls, [['refreshLimits']]);
   const { message, detail, buttons } = board.asked.at(-1);
   assert.deepEqual([message, buttons], ['Plan usage', []]);
-  assert.match(detail, /^Claude · 5 hours: 20%, read at [^\n]+\nClaude · 7 days: 61%, read at [^\n]+\nAstra: not known$/);
+  assert.match(detail, /^Claude · 5 hours: 20%, read at [^\n]+\nClaude · 7 days: 61%, read at [^\n]+\nCodex: not known$/);
 });
 
 test('one message when a chat nobody looks at is done, none for a visible one', async (t) => {
@@ -738,10 +749,24 @@ test('New Task in chat mode opens the start page; with data it makes the task at
   assert.deepEqual(board.chats.calls, [['showStart'], ['showStart']]);
   assert.equal(run(main, 'branch', '--list', 'claude/*'), '');
   assert.equal(await board.run('newTask', { name: 'My name', agents: ['astra'], text: 'do it' }), true);
-  assert.equal(board.chats.calls.at(-1)[2], 'astra/my-name');
+  assert.equal(board.chats.calls.at(-1)[2], 'codex/my-name');
   await board.run('newTask', { name: 'My name', agents: ['astra'] });
   assert.match(board.errors[0], /already exists/);
   await assert.rejects(board.chats.handlers.onAction('newTask', undefined, { name: '!!!', agents: ['claude'] }), /at least one letter/);
+});
+
+test('with several agents each gets its own model, and one for another agent is ignored', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main, { settings: { openIn: 'sideBar' } });
+  const make = (data) => board.chats.handlers.onAction('newTask', undefined, { text: 'go', ...data });
+  const options = () => board.chats.calls.filter(([name]) => name === 'startChat').map((call) => [call[1], call[3].options]);
+  await make({ name: 'a', agents: ['claude', 'astra'], options: { mode: 'plan', model: 'shared' }, models: { claude: 'x', astra: 'y', gemini: '--z' } });
+  assert.deepEqual(options(), [['claude', { mode: 'plan', model: 'x' }], ['astra', { mode: 'plan', model: 'y' }]]);
+  board.chats.calls.length = 0;
+  await make({ name: 'b', agents: ['claude', 'astra'], models: { astra: 'y' } });
+  assert.deepEqual(options(), [['claude', { mode: undefined }], ['astra', { mode: undefined, model: 'y' }]]);
+  await assert.rejects(make({ name: 'c', agents: ['claude', 'astra'], models: { astra: '--yolo' } }), /Codex cannot use the model "--yolo"/);
+  assert.equal(run(main, 'branch', '--list', '*/c-*'), '');
 });
 
 test('everything is checked before a folder is made', async (t) => {
@@ -750,7 +775,7 @@ test('everything is checked before a folder is made', async (t) => {
   const make = (data) => board.chats.handlers.onAction('newTask', undefined, { text: 'go', ...data });
   await assert.rejects(make({ agents: ['claude', 'astra'] }), /no-such-program/);
   board.settings.codexPath = undefined;
-  await assert.rejects(make({ agents: ['claude', 'astra'], options: { mode: 'edits' } }), /Astra cannot use the mode "edits"/);
+  await assert.rejects(make({ agents: ['claude', 'astra'], options: { mode: 'edits' } }), /Codex cannot use the mode "edits"/);
   await assert.rejects(make({ agents: ['claude'], options: { effort: 'enormous' } }), /effort/);
   await assert.rejects(make({ agents: ['claude'], images: [{ name: 'x.png', mime: 'image/png', data: 'bm90IGFuIGltYWdl' }] }));
   assert.equal(run(main, 'branch', '--list', '*/*'), '');

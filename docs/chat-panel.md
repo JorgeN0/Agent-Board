@@ -37,7 +37,7 @@ startCodexSession({ program, args, env, cwd, model, isReview, resume, fork, opti
 - `send`: before the program is ready, the message waits. During a turn it goes to that turn (Claude: written at once; Codex: `turn/steer`, or the next turn if that fails). `images` is `[{path, mime}]`.
 - `answer`: unknown ids and choices are ignored. `more` is `{answers?, text?}`: `answers` maps a question id to a list of strings, `text` is the reason for `deny` (Codex has no field for it, so it is sent as a message).
 - `stop`: answers open questions with `deny` and interrupts the turn.
-- `compact`: Claude gets `/compact`, Codex `thread/compact/start`.
+- `compact`: Claude gets `/compact`, Codex `thread/compact/start`, an ACP agent the prompt `/compact` if it offers that command. Without it, `compact` says so in a notice and returns `false`.
 - `refresh`: asks for limits and context. It never sends anything to a model.
 - `dispose(now)`: ends the program. No events follow. Resolves when it is gone.
 
@@ -57,7 +57,7 @@ Unknown messages are ignored. An unknown request gets an error or a refusal, nev
 | `auto` | `auto` | `approvalPolicy: 'on-request'`, `approvalsReviewer: 'auto_review'`, own sandbox |
 
 - Claude takes `--permission-mode` at the start, always. While running: `set_model` and `set_permission_mode` (`ask` is called `default` there). Effort needs a new start.
-- Codex takes everything with the next `turn/start`, and **it sticks to later turns**. So model, effort and mode that were changed are sent back as the values `thread/start` reported (the model: the `astraModel` setting if there is one). Without a known effort, only a new start gets back to it.
+- Codex takes everything with the next `turn/start`, and **it sticks to later turns**. So model, effort and mode that were changed are sent back as the values `thread/start` reported (the model: the `codexModel` setting if there is one). Without a known effort, only a new start gets back to it.
 - A resumed or forked Codex conversation may report a mode as the user's own. So the log keeps `own` (the settings of a new conversation) and `modeUsed`. With `modeUsed` the host passes `earlier`, and those values count.
 - `never ask` and `no sandbox` are never sent. If the user's settings have them, the mode shows as `other` until a mode is chosen. `other` is never asked of a program.
 - A review ignores the mode and stays read-only. Claude: plan mode, `--disallowedTools`, and `ExitPlanMode` is refused. Codex: a read-only sandbox.
@@ -78,7 +78,8 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'plan', steps:[{text, status}]}` | The to-do list, one per turn. `status`: `pending`, `active`, `done` |
 | `{type:'ask', id, kind, title, detail?, notes?, reason?, files?, markdown?, questions?, choices:[{id, label}]}` | A question to the user, see below |
 | `{type:'asked', id, choice, answers?, text?}` | Answered, or withdrawn (`'none'`). `answers` of a question, `text`: the reason for `deny` |
-| `{type:'usage', used, size?}` | Tokens in the conversation, and how many fit |
+| `{type:'usage', used, size?, compactsAt?, parts?:[{name, tokens}]}` | Tokens in the conversation and how many fit. `compactsAt`: with this many the program sums up by itself. `parts`: what fills it (Claude) |
+| `{type:'compact', status, auto?, error?}` | The conversation is summed up to make room. `status`: `running`, `done`, `failed`, `stopped`. `auto`: the agent did it by itself. The host adds `running` when the user asks |
 | `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
 | `{type:'agent', agent, label, from, fromLabel, text, unseen?}` | Added by the host: another agent goes on. `unseen`: the one before had not got the conversation |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
@@ -87,6 +88,8 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
 | `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
 | `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
+
+**The room left.** A chat whose program says `size` has a meter under the message box: `1 - used / (compactsAt or size)` is left, and it opens to the `parts`. Its button sends the `compact` action; an agent that cannot be asked (`task.canCompact`, or no `/compact` command) has none. `media/transcript.js` keeps one `compact` entry for each compaction, with `before` and `size` (`compactsAt`, else `size`, as the meter measures) from the usage when it began and `after` from the first lower one that follows, and closes one that is still `running` when the turn or the program ends. The handover to another agent leaves it out, the saved file has one line for a done one.
 
 `about` and `limits` are not part of a conversation. `lib/chat-agents.js` keeps them in global state and pages get them with `agent` added (`limits` also with `at`). If `about` is not known when a page opens, a program is started without a message to ask, in the extension's storage folder.
 
@@ -108,11 +111,13 @@ Host to page:
 
 | Message | Meaning |
 |---|---|
-| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}`. `agents`: `[{id, label}]` |
+| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview, canTerminal, canCopy, canCompact}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}` (the id of Codex: tasks from before 0.6 have it stored). `agents`: `[{id, label}]` |
 | `{type:'event', event}` | One new event |
 | `{type:'insert', key, text, images?}` | Put this into the message box. `images`: `[{name, mime, data}]` |
 | `{type:'notSent', key, text}` | The box gets the message back |
 | `{type:'completions', key, seq, items:[{label, insert, detail}]}` | Files for `@` |
+| `{type:'agents', agents, offers, others}` | The set of agents changed while a chat or the start page is shown. The conversation stays. `others`: `[{id, label}]`, on this computer but not turned on; `init` has it too |
+| `{type:'used', id}` | The answer to `connect` with name `use`: the page stops waiting, and picks the agent if it is on now |
 
 Page to host. All but `ready` carry the `key` of their chat. A message with another key is dropped.
 
@@ -128,7 +133,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
 | `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
 | `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `newTask` (from a chat: show the start page, running chats go on) |
-| `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back |
+| `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back. With several agents, `models` (`{ [agent]: id }`) has the models that were picked |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
 
@@ -174,6 +179,7 @@ Page to host:
 - **A mode never carries over to another chat.** New and copied conversations start in `ask`, unless the user picked a mode on the start page. Only model and effort are remembered as defaults.
 - **A terminal and a chat never share a conversation.** Moving to a terminal ends the program first.
 - A task's first message is wrapped in the task prompt (`Task:`), but not a `/` or `$` command and not in a review.
+- A program that does not tell its limits in a chat but has a command for it (`usage` in `AGENTS`, such as `agy usage --json`) is run for them (`lib/usage.js`). It starts no conversation and sends nothing to a model.
 - The limits are asked for after the plan check and after each turn, at most once a minute per agent and window. What a turn used within that minute is read when it is over.
 - The plans are also used outside Agent Board, so the limits are read again (`freshenLimits` in `lib/chat.js`) when a page opens, when a period was reset, and every 5 minutes (15 while no page shows). A running program is asked, or else one is started without a message, but only while the window has the focus.
 - Limits read more than 20 minutes ago, or for a period that was reset since, are not shown.
@@ -239,7 +245,7 @@ Host to page:
 | `{type:'connect', programs, open?}` | Something on the Connect page changed. With `open` the page also shows it, for when it was asked for from elsewhere |
 
 A program: `{id, label, tool, state, detail, isOn, isFixed, signIn?: [{id, label}], install?: {text, command?}, models?: number}`.
-`state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Astra, which cannot be switched off.
+`state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Codex, which cannot be switched off.
 
 Page to host, only accepted from the page in the side bar:
 
@@ -247,13 +253,13 @@ Page to host, only accepted from the page in the side bar:
 |---|---|
 | `{type:'connect', name:'open'}` | The Connect page is shown: check every program |
 | `{type:'connect', name:'close'}` | It is not shown any more |
-| `{type:'connect', name, id, method?}` | `name` is `check`, `signIn` (`method` is one of the offered ones), `cancel`, `on`, `off` or `help` (opens the program's own page about installing it) |
+| `{type:'connect', name, id, method?}` | `name` is `check`, `signIn` (`method` is one of the offered ones), `cancel`, `on`, `off`, `use` (check it and ask to turn it on, from the home page; answered with `used`) or `help` (opens the program's own page about installing it) |
 | `{type:'newTask', agents: [id, ...], ...}` | One task for each of these agents, at most 4. It replaces `agent` |
 
 ### Rules for connecting
 
 - **Agent Board never sees a login.** Signing in is done by the program itself, in the browser. Its output is not read, kept or shown. Only ways to sign in with an account are offered: never one that takes a key.
-- **No API charges.** An agent other than Claude and Astra is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
+- **No API charges.** An agent other than Claude and Codex is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
 - **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
 - **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
 - **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.

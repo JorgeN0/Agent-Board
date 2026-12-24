@@ -2,7 +2,7 @@
   "name": "agent-board",
   "displayName": "Agent Board",
   "description": "Run several coding agents on one Git project, each in its own folder and branch.",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "publisher": "local",
   "private": true,
   "license": "MIT",
@@ -341,11 +341,11 @@
           "scope": "machine",
           "markdownDescription": "Where the programs of the other agents are, if they are not on your PATH: the agent's name (`gemini`, `grok`, `copilot`, `cursor`, `qwen`, `kimi` or `vibe`) and the full path of its program."
         },
-        "agentBoard.astraModel": {
+        "agentBoard.codexModel": {
           "type": "string",
-          "default": "gpt-6.3-astra",
+          "default": "",
           "scope": "machine",
-          "description": "The model Codex is asked to use."
+          "description": "The model Codex starts with, for example gpt-6.3-astra. Empty: the one Codex itself starts with."
         },
         "agentBoard.groupTasks": {
           "type": "boolean",

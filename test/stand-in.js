@@ -305,7 +305,7 @@ function fakeChats() {
     openConnect: () => fake.calls.push(['openConnect']),
     setBadge: () => {},
     available: () => ['claude', 'astra'],
-    PLANS: ['claude', 'astra'],
+    plans: () => ['claude', 'astra'],
     redrawTitles: () => fake.calls.push(['redrawTitles']),
     redrawTasks: () => { fake.redraws += 1; },
     showChanges: (view) => fake.calls.push(['showChanges', view]),
