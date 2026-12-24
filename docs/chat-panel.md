@@ -261,3 +261,34 @@ Local models, found by trying them with Codex and Ollama for real:
 - `approvalPolicy` is `untrusted`. With `on-request` a small model finds that it may not write and gives up, because it does not know that it can ask.
 
 A program gets 60 seconds to be ready (`START_LIMIT`), and one that closes its stdout is ended.
+
+## Switching agents, and teams (version 0.5.0)
+
+The owner, 2026-12-23: "easier to switch between the models for example if your in a chat already make sure you can switch between whatever ai model you want", and "make sure it does have the capability to run models simoltanuisly to make them work with each other".
+
+### Switching the agent of a chat
+
+One menu under the message box lists the models of every agent that is turned on. A model of the same agent is an option, as before. A model of another agent hands the chat over:
+
+- The program of the first agent ends before anything else happens, so there are never two in one folder. If it is at work, the user is asked first. A question that was open is closed without an answer.
+- The new agent has a conversation of its own (`agent` is part of the key), which begins with everything said so far and a line `{ type: 'agent', agent, label, from, fromLabel, text }`. The page draws that line as a divider. Undo keeps working for the messages above it.
+- Nothing is sent by switching. The next message of the user carries what the new agent has not seen, as text: who said what, which files were changed and which commands ran. It is marked as information, not instructions, and cut to what fits. The page shows only the message of the user, and the divider says what goes along with it.
+- An agent that was in this chat before goes on in its own session and gets only what was said since.
+- The mode goes back to `ask`, except that `plan` stays. The task's agent in Git's config is changed, so that every window shows the right one. A review can only go to an agent with `canReview`.
+- The conversation that was left is not lost: it stays in the history of its agent. Going back replaces it if nothing was added to it.
+
+### Teams
+
+`lib/team.js` holds the steps: everyone does the task at the same time, each in a folder of their own; the lead puts the best of it together; the others check that; the lead fixes what they found. A team of the kind `check` has only the last two, for a chat that is already there: another agent reviews its work, and the findings go back by themselves.
+
+- The user starts a team and sees before that how many messages it can take (`messagesFor`). It never sends more than that by itself.
+- After a failure, a stop or a reload it waits for the user. A message that the user sends in between is just another message.
+- It uses the same chats as everything else, so every permission question is asked as always. It never merges, commits or copies files itself.
+
+### Messages for both
+
+Host to page: `init` gets `offers` (`{ [agent]: about }` for every agent that is turned on), `cameFrom` (the key of the chat that was handed over, whose draft the page moves here) and `team` (or null). `init.agents` also has `canReview`. An `about` event names its `agent`. `{ type: 'event', event: { type: 'team', team } }` replaces the team that a page shows.
+
+A `team` is `{ id, kind, step, steps, status, reason, members }`. `status` is `running`, `paused`, `done` or `ended`; `reason` is one line for the user. A member is `{ key, agent, label, isLead, isReview, isOut, isActive, status }`, with the `status` of its chat (`idle`, `working`, `needs you`).
+
+Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `retry`, `skip`, `end` or `show`; `member`: a key, for `show`), `checkWith` (`agent`: starts a `check` team on this chat). The page without a chat sends `newTask` with `together: true` and the `lead` (one of `agents`) to start a team.
