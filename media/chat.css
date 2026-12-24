@@ -351,7 +351,9 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 /* Short messages, over the lower end of the conversation. */
 .toasts { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 4; display: flex; flex-direction: column; gap: 6px; max-height: calc(100% - 16px); max-width: 480px; margin-left: auto; overflow-y: auto; }
 .toast { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px; border-radius: var(--radius); background: var(--vscode-notifications-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); color: var(--vscode-notifications-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, var(--line))); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .35)); }
-.toast .words { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* A menu is what the user is busy with. */
+body:has(.menu) .toasts { visibility: hidden; }
+.toast .words { flex: 1 1 7em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .toast.warning { border-left: 3px solid var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .toast.error { border-left: 3px solid var(--vscode-errorForeground); }
 

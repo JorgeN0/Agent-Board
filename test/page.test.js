@@ -719,6 +719,10 @@ test('short messages: at most 3, only info leaves by itself, and not while it is
   toast('6', 'warning', { button: 'Show' });
   page.$$('.toast button').find((b) => b.textContent === 'Show').click();
   assert.deepEqual(page.last(), { type: 'toast', id: '6' });
+  toast('7', 'info');
+  const before = page.$$('.toast').length;
+  for (const id of ['7', '7', 'guess']) page.host({ type: 'toastGone', id });
+  assert.equal(page.$$('.toast').length, before - 1);
 });
 
 test('the start page lists the tasks, and its menu has what fits each one', () => {

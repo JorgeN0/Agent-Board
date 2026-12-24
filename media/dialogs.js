@@ -270,6 +270,7 @@
       typed.delete(data.id);
       if (shown?.id === data.id) close();
     } else if (data.type === 'toast') toast(data);
+    else if (data.type === 'toastGone') toasts.get(data.id)?.remove();
   });
 
   ui.dialogOpen = () => Boolean(shown);

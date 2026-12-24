@@ -179,6 +179,21 @@ test('news uses a VS Code message only while the panel is not visible', async ()
   assert.equal(runs, 1);
 });
 
+test('news about a chat goes once the user sees that chat', async () => {
+  const at = open();
+  const button = { label: 'Open', run: () => assert.fail('it is gone') };
+  await at.dialogs.news('one', button, 'chat 1');
+  const { id } = at.last();
+  await at.dialogs.news('two', { ...button, run: () => 'two' }, 'chat 2');
+  const two = at.last().id;
+  at.dialogs.tell('info', 'about nothing', button);
+  at.dialogs.seen('chat 1');
+  assert.deepEqual(at.last(), { type: 'toastGone', id });
+  assert.equal(at.page.posted.filter((m) => m.type === 'toastGone').length, 1);
+  assert.equal(at.dialogs.pressed({ id }), undefined);
+  assert.equal(at.dialogs.pressed({ id: two }), 'two');
+});
+
 test('closing VS Code answers every question with Cancel', async () => {
   const at = open();
   const asked = [at.dialogs.confirm('One?', '', ['Yes']), at.dialogs.input({ title: 'Two' }), at.dialogs.pick([], { title: 'Three' })];
