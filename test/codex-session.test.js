@@ -1,0 +1,504 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { startCodexSession } = require('../lib/codex-session');
+
+const FAKE = path.join(__dirname, 'fakes', 'codex.js');
+
+function start(t, { env = {}, ...options } = {}) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-codex-'));
+  const out = path.join(folder, 'out');
+  const log = path.join(folder, 'received.log');
+  fs.mkdirSync(out);
+  const events = [];
+  let check = () => {};
+  const session = startCodexSession({
+    program: FAKE,
+    args: ['app-server'],
+    env: { AGENT_BOARD_TEST_OUT: out, FAKE_CODEX_LOG: log, ...env },
+    cwd: folder,
+    model: 'some-model',
+    onEvent: (event) => {
+      events.push(event);
+      check();
+    },
+    ...options,
+  });
+  t.after(async () => {
+    await session.dispose(true);
+    // Nothing about the account may ever reach the page.
+    assert.doesNotMatch(JSON.stringify(events), /example\.invalid|planType|apiKey|plus/);
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  const of = (type) => events.filter((event) => event.type === type);
+  /** Waits for the `count`th event of a type. */
+  const next = (type, count = 1) => new Promise((resolve) => {
+    check = () => { if (of(type).length >= count) resolve(of(type)[count - 1]); };
+    check();
+  });
+  const records = () => fs.readdirSync(out).map((name) => JSON.parse(fs.readFileSync(path.join(out, name), 'utf8')));
+  const received = (method) => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse)
+    .filter((message) => message.method === method).map((message) => message.params);
+  return { session, events, of, next, records, received, folder };
+}
+
+const idle = async (chat, turns = 1) => {
+  await chat.next('turn', turns);
+  return chat.of('text').filter((event) => event.text).map((event) => event.text);
+};
+
+test('answers with reasoning, a plan, Markdown and usage, each text once', async (t) => {
+  const chat = start(t);
+  chat.session.send('hello');
+  assert.deepEqual(await idle(chat), ['**Hello** from Codex.']);
+  await chat.next('busy', 2);
+  const [first, ...rest] = chat.of('text');
+  const whole = chat.of('text').reduce((text, event) => event.text ?? text + event.delta, '');
+  assert.equal(whole, '**Hello** from Codex.');
+  assert.ok([first, ...rest].every((event) => event.id === first.id));
+  assert.equal(chat.of('thinking').at(-1).text, 'Thinking');
+  assert.deepEqual(chat.of('plan')[0].steps, [{ text: 'Look', status: 'done' }, { text: 'Answer', status: 'active' }]);
+  assert.deepEqual(chat.of('usage')[0], { type: 'usage', used: 120, size: 1000 });
+  const reported = { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: own.sandboxPolicy };
+  assert.deepEqual(chat.of('session'), [{ type: 'session', id: 'thread-1', model: 'some-model', own: reported }]);
+  assert.deepEqual(chat.of('turn'), [{ type: 'turn', status: 'done' }]);
+  assert.deepEqual(chat.of('busy').map((event) => event.busy), [true, false]);
+});
+
+test('normal work sends no sandbox or approval policy', async (t) => {
+  const chat = start(t);
+  await chat.next('session');
+  assert.deepEqual(chat.records()[0].thread, { cwd: chat.folder, model: 'some-model' });
+  assert.deepEqual(chat.records()[0].args, ['app-server']);
+});
+
+test('a review is read-only, also when resumed', async (t) => {
+  const chat = start(t, { isReview: true, resume: 'earlier' });
+  assert.equal((await chat.next('session')).id, 'earlier');
+  assert.deepEqual(chat.records()[0].thread, { threadId: 'earlier', excludeTurns: true, cwd: chat.folder, model: 'some-model', sandbox: 'read-only' });
+});
+
+test('an API key sends nothing and ends', async (t) => {
+  const chat = start(t, { env: { CODEX_FAKE_API_KEY: '1' } });
+  chat.session.send('hello');
+  assert.match((await chat.next('end')).error, /not signed in with your ChatGPT plan/);
+  assert.deepEqual(chat.records(), []);
+  assert.deepEqual(chat.of('turn'), []);
+  assert.equal(chat.of('busy').at(-1).busy, false);
+});
+
+for (const [resume, message] of [[undefined, /could not start a conversation: no such thread/], ['gone', /could not continue the earlier conversation: no such thread/]]) {
+  test(`a failed thread/${resume ? 'resume' : 'start'} ends with a clear message`, async (t) => {
+    const chat = start(t, { resume, env: { CODEX_FAKE_NO_THREAD: '1' } });
+    chat.session.send('hello');
+    assert.match((await chat.next('end')).error, message);
+  });
+}
+
+test('a message sent while busy is handed to the running turn', async (t) => {
+  const chat = start(t);
+  chat.session.send('hold');
+  chat.session.send('hello');
+  assert.deepEqual(await idle(chat), ['steered: hello']);
+  await chat.next('busy', 2);
+  assert.equal(chat.received('turn/start').length, 1);
+  assert.equal(chat.received('turn/steer')[0].expectedTurnId, 'turn-1');
+  assert.deepEqual(chat.of('busy').map((event) => event.busy), [true, false]);
+});
+
+for (const [first, turns] of [['closing', 'the turn just ended'], ['run', 'the turn cannot take it']]) {
+  test(`a message is not lost or sent twice when ${turns}`, async (t) => {
+    const chat = start(t);
+    chat.session.send(first);
+    chat.session.send('one');
+    chat.session.send('two');
+    if (first === 'run') chat.session.answer((await chat.next('ask')).id, 'allow');
+    await chat.next('turn', 3);
+    await chat.next('busy', 2);
+    const texts = chat.received('turn/start').map((params) => params.input[0].text);
+    assert.deepEqual(texts, [first, 'one', 'two']);
+    assert.deepEqual(chat.of('busy').map((event) => event.busy), [true, false]);
+  });
+}
+
+for (const [choice, decision, status] of [['allow', 'accept', 'done'], ['allowSession', 'acceptForSession', 'done'], ['deny', 'decline', 'declined']]) {
+  test(`command: ${choice}, answered once`, async (t) => {
+    const chat = start(t);
+    chat.session.send('run');
+    const ask = await chat.next('ask');
+    assert.equal(ask.title, 'Run echo hello');
+    assert.match(ask.detail, /\/bin\/zsh -lc 'echo hello'/);
+    assert.equal(ask.reason, 'To say hello');
+    assert.deepEqual(ask.choices.map((one) => one.label), ['Allow', 'Allow for this conversation', 'Deny']);
+    chat.session.answer(ask.id, 'nonsense');
+    chat.session.answer(ask.id, choice);
+    chat.session.answer(ask.id, 'deny');
+    chat.session.answer('unheard of', 'allow');
+    assert.deepEqual(await idle(chat), [`{"decision":"${decision}"}`]);
+    assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: ask.id, choice }]);
+    const tool = chat.of('tool').at(-1);
+    assert.equal(tool.status, status);
+    assert.equal(tool.output, choice === 'deny' ? undefined : 'hello\n');
+    assert.equal(chat.of('output').length, choice === 'deny' ? 0 : 1);
+  });
+
+  test(`file change: ${choice}`, async (t) => {
+    const chat = start(t);
+    chat.session.send('edit');
+    const ask = await chat.next('ask');
+    assert.equal(ask.title, 'Add a.txt');
+    assert.deepEqual(ask.files, [{ path: 'a.txt', diff: '@@ -0,0 +1,1 @@\n+new' }]);
+    chat.session.answer(ask.id, choice);
+    assert.deepEqual(await idle(chat), [`{"decision":"${decision}"}`]);
+    assert.equal(chat.of('tool').at(-1).status, status);
+    assert.equal(fs.existsSync(path.join(chat.folder, 'a.txt')), choice !== 'deny');
+  });
+
+  test(`permissions: ${choice}`, async (t) => {
+    const chat = start(t);
+    chat.session.send('permission');
+    const ask = await chat.next('ask');
+    assert.match(ask.detail, /Network access\nWrite: \/somewhere\n/);
+    chat.session.answer(ask.id, choice);
+    const permissions = { network: { enabled: true }, fileSystem: { read: null, write: ['/somewhere'] } };
+    const expected = choice === 'deny' ? { permissions: {} } : { permissions, scope: choice === 'allow' ? 'turn' : 'session' };
+    assert.deepEqual(JSON.parse((await idle(chat))[0]), expected);
+  });
+}
+
+test('a withdrawn question is closed as unanswered', async (t) => {
+  const chat = start(t);
+  chat.session.send('withdraw');
+  await chat.next('turn');
+  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: chat.of('ask')[0].id, choice: 'none' }]);
+});
+
+test('stop while asking denies, and the session stays usable', async (t) => {
+  const chat = start(t);
+  chat.session.send('run');
+  const ask = await chat.next('ask');
+  chat.session.stop();
+  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: ask.id, choice: 'deny' }]);
+  await chat.next('turn');
+  chat.session.send('hello');
+  assert.equal((await idle(chat, 2)).at(-1), '**Hello** from Codex.');
+  assert.equal(chat.of('asked').length, 1);
+});
+
+for (const when of ['while streaming', 'before the turn has an id', 'while starting']) {
+  test(`stop ${when}, then carry on`, async (t) => {
+    const chat = start(t);
+    if (when !== 'while starting') await chat.next('session');
+    chat.session.send('slow');
+    if (when === 'while streaming') await chat.next('text', 2);
+    chat.session.stop();
+    assert.equal((await chat.next('turn')).status, 'stopped');
+    chat.session.send('hello');
+    assert.equal((await idle(chat, 2)).at(-1), '**Hello** from Codex.');
+  });
+}
+
+test('errors, the usage warning and a failed turn', async (t) => {
+  const chat = start(t);
+  chat.session.send('trouble');
+  assert.deepEqual(await chat.next('turn'), { type: 'turn', status: 'failed', error: 'It broke' });
+  assert.deepEqual(chat.of('notice').map((event) => event.level), ['info', 'error', 'warning']);
+  assert.match(chat.of('notice')[2].text, /95% .*It resets /);
+});
+
+test('an unknown request gets an error reply', async (t) => {
+  const chat = start(t);
+  chat.session.send('unknown');
+  assert.deepEqual(await idle(chat), ['{"code":-32601,"message":"Not supported"}']);
+});
+
+test('a crash ends the session with what the program said', async (t) => {
+  const chat = start(t);
+  chat.session.send('crash');
+  assert.match((await chat.next('end')).error, /codex fell over/);
+  const count = chat.events.length;
+  chat.session.send('hello');
+  chat.session.stop();
+  assert.equal(chat.events.length, count);
+});
+
+test('a program that is not there ends the session', async (t) => {
+  const chat = start(t, { program: '/no/such/codex' });
+  assert.match((await chat.next('end')).error, /ENOENT/);
+});
+
+test('nothing is emitted after dispose', async (t) => {
+  const chat = start(t);
+  chat.session.send('slow');
+  await chat.next('text');
+  chat.session.dispose();
+  const count = chat.events.length;
+  chat.session.send('hello');
+  chat.session.stop();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(chat.events.length, count);
+});
+
+test('a turn that ends before the answer closes the question as unanswered', async (t) => {
+  const chat = start(t);
+  chat.session.send('abandon');
+  await chat.next('turn');
+  assert.deepEqual(chat.of('asked'), [{ type: 'asked', id: chat.of('ask')[0].id, choice: 'none' }]);
+});
+
+test('refuses by itself what does not say what it wants', async (t) => {
+  const chat = start(t);
+  chat.session.send('blind');
+  assert.deepEqual(JSON.parse((await idle(chat))[0]), [{ decision: 'decline' }, { decision: 'decline' }]);
+  assert.deepEqual(chat.of('ask'), []);
+  assert.deepEqual(chat.of('notice').map((n) => n.level), ['warning', 'warning']);
+  assert.match(chat.of('notice')[0].text, /refused because Codex did not say what it wanted/);
+});
+
+test('names input to a running terminal as such', async (t) => {
+  const chat = start(t);
+  chat.session.send('stdin');
+  assert.equal((await chat.next('ask')).title, 'Terminal input: yes');
+});
+
+test('a move names both files, and one outside the folder is noted', async (t) => {
+  const chat = start(t);
+  chat.session.send('movefile');
+  const ask = await chat.next('ask');
+  const target = path.join(path.dirname(fs.realpathSync(chat.folder)), 'b.txt');
+  assert.equal(ask.title, `Move a.txt to ${target}`);
+  assert.deepEqual(ask.files.map((file) => file.path), ['a.txt', target]);
+  assert.deepEqual(ask.notes, ['Outside the task folder']);
+});
+
+test("a helper's updated patch is known when it asks", async (t) => {
+  const chat = start(t);
+  chat.session.send('helperpatch');
+  assert.equal((await chat.next('ask')).title, 'Add helped.txt');
+  assert.deepEqual(chat.of('tool'), []);
+});
+
+test('warns once when credits are being used', async (t) => {
+  const chat = start(t);
+  chat.session.send('spend');
+  await chat.next('turn');
+  const texts = chat.of('notice').map((n) => n.text);
+  assert.equal(texts.filter((text) => /credits/.test(text)).length, 1);
+});
+
+for (const resume of [undefined, 'earlier']) {
+  test(`another model provider sends nothing (${resume || 'new'})`, async (t) => {
+    const chat = start(t, { resume, env: { CODEX_FAKE_PROVIDER: 'other' } });
+    chat.session.send('hello');
+    assert.match((await chat.next('end')).error, /model provider/);
+    assert.deepEqual(chat.of('session'), []);
+    assert.deepEqual(chat.of('turn'), []);
+  });
+}
+
+const turnSettings = (chat) => chat.received('turn/start').map(({ threadId, input, ...settings }) => settings);
+/** Sends a message and waits for its turn to end. */
+async function say(chat, text) {
+  const turns = chat.of('turn').length;
+  chat.session.send(text);
+  await chat.next('turn', turns + 1);
+}
+const own = {
+  approvalPolicy: 'on-request', approvalsReviewer: 'user',
+  sandboxPolicy: { type: 'workspaceWrite', networkAccess: false, writableRoots: [] },
+};
+
+test('tells what Codex offers and what is in use', async (t) => {
+  const chat = start(t);
+  assert.deepEqual(await chat.next('about'), {
+    type: 'about',
+    models: [{ id: 'fake-astra', label: 'Fake Astra', detail: 'The usual one', efforts: ['low', 'high'], defaultEffort: 'low', images: true }],
+    commands: [{ name: '$tidy', detail: 'Tidy up', hint: '' }],
+    modes: chat.of('about')[0].modes,
+  });
+  assert.deepEqual(chat.of('about')[0].modes.map((m) => m.id), ['ask', 'plan', 'auto']);
+  assert.deepEqual(chat.of('options'), [{ type: 'options', model: 'some-model', effort: 'low', mode: 'ask' }]);
+});
+
+test('a change holds for later turns, and going back sends the original values', async (t) => {
+  const chat = start(t);
+  await say(chat, 'hi');
+  assert.equal(chat.session.setOptions({ mode: 'plan', effort: 'high', model: 'fake-astra' }), true);
+  await say(chat, 'hi');
+  assert.equal(chat.session.setOptions({ mode: 'auto' }), true);
+  await say(chat, 'hi');
+  chat.session.setOptions({ mode: 'ask' });
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [
+    {},
+    { model: 'fake-astra', effort: 'high', approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly' } },
+    { ...own, approvalsReviewer: 'auto_review', model: 'some-model', effort: 'low' },
+    { ...own, model: 'some-model', effort: 'low' },
+  ]);
+  const texts = chat.received('turn/start').map((params) => params.input[0].text);
+  assert.match(texts[1], /^Plan only: .*\n\nhi$/);
+  assert.deepEqual([texts[0], texts[2], texts[3]], ['hi', 'hi', 'hi']);
+  assert.deepEqual(chat.of('options').at(-1), { type: 'options', model: 'some-model', effort: 'low', mode: 'ask' });
+});
+
+test('without its own effort reported, going back needs a new start', async (t) => {
+  const chat = start(t, { env: { CODEX_FAKE_CONFIG: '{"reasoningEffort":null}' }, options: { effort: 'high' } });
+  await say(chat, 'hi');
+  assert.equal(chat.session.setOptions({}), false);
+});
+
+test('never asks for no sandbox or no approvals, even to restore them', async (t) => {
+  const config = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } };
+  const chat = start(t, { env: { CODEX_FAKE_CONFIG: JSON.stringify(config) } });
+  assert.equal((await chat.next('options')).mode, 'other');
+  for (const mode of ['auto', 'plan', 'ask']) {
+    chat.session.setOptions({ mode });
+    await say(chat, 'hi');
+  }
+  assert.doesNotMatch(JSON.stringify(chat.received('turn/start')), /"never"|dangerFullAccess|danger-full/);
+  assert.deepEqual(chat.received('turn/start').at(-1).sandboxPolicy, { type: 'workspaceWrite' });
+  for (const mode of ['edits', 'bypassPermissions', 'other']) assert.throws(() => chat.session.setOptions({ mode }), /cannot use the mode/);
+});
+
+test('shows settings Codex changes to something unsafe as other', async (t) => {
+  const chat = start(t);
+  await say(chat, 'dangerous');
+  assert.equal(chat.of('options').at(-1).mode, 'other');
+});
+
+test('a review sends no approval or sandbox settings', async (t) => {
+  const chat = start(t, { isReview: true, options: { mode: 'auto', effort: 'high' } });
+  await say(chat, 'hi');
+  chat.session.setOptions({ mode: 'plan' });
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [{ effort: 'high' }, { effort: 'low' }]);
+  assert.equal(chat.received('turn/start')[1].input[0].text, 'hi');
+});
+
+test('a fork opens a new thread from the old one', async (t) => {
+  const chat = start(t, { resume: 'earlier', fork: true });
+  assert.equal((await chat.next('session')).id, 'thread-fork');
+  assert.equal(chat.records()[0].method, 'thread/fork');
+  assert.equal(chat.records()[0].thread.threadId, 'earlier');
+});
+
+test('a fork with another provider sends nothing', async (t) => {
+  const chat = start(t, { resume: 'earlier', fork: true, env: { CODEX_FAKE_PROVIDER: 'other' } });
+  chat.session.send('hi');
+  chat.session.refresh();
+  await chat.next('end');
+  for (const method of ['turn/start', 'model/list', 'account/rateLimits/read']) assert.deepEqual(chat.received(method), []);
+});
+
+test('sends images by their path, and refuses what may not be sent', async (t) => {
+  const chat = start(t);
+  const image = path.join(chat.folder, 'a.png');
+  fs.writeFileSync(image, 'png');
+  assert.throws(() => chat.session.send('hi', [{ path: image, mime: 'text/plain' }]), /not a PNG/);
+  chat.session.send('hi', [{ path: image, mime: 'image/png' }]);
+  await chat.next('turn');
+  assert.deepEqual(chat.received('turn/start')[0].input, [{ type: 'text', text: 'hi' }, { type: 'localImage', path: image }]);
+});
+
+test('compacts between turns', async (t) => {
+  const chat = start(t);
+  chat.session.send('run');
+  chat.session.compact();
+  chat.session.answer((await chat.next('ask')).id, 'allow');
+  await chat.next('turn', 2);
+  await chat.next('busy', 2);
+  assert.deepEqual(chat.received('thread/compact/start'), [{ threadId: 'thread-1' }]);
+  assert.equal(chat.of('usage').at(-1).used, 10);
+});
+
+test('refresh gives the limits with labels from their length, merged with updates', async (t) => {
+  const chat = start(t);
+  chat.session.refresh();
+  assert.deepEqual(await chat.next('limits'), { type: 'limits', windows: [
+    { label: '5 hours', usedPercent: 12, resetsAt: 1798015304000 },
+    { label: '7 days', usedPercent: 34 },
+  ] });
+  assert.deepEqual(chat.received('turn/start'), []);
+  await say(chat, 'spend');
+  assert.deepEqual(chat.of('limits').at(-1).windows, [{ label: '7 days', usedPercent: 34 }]);
+});
+
+test('usage data of the wrong types is left out', async (t) => {
+  const rateLimits = { primary: { usedPercent: 'many', windowDurationMins: 300 }, secondary: 7 };
+  const chat = start(t, { env: { CODEX_FAKE_LIMITS: JSON.stringify({ rateLimits }) } });
+  chat.session.refresh();
+  assert.deepEqual(await chat.next('limits'), { type: 'limits', windows: [] });
+});
+
+test('answers a question of Codex', async (t) => {
+  const chat = start(t);
+  chat.session.send('question');
+  const ask = await chat.next('ask');
+  assert.deepEqual(ask.questions, [{ id: 'colour', header: 'Colour', text: 'Which colour?', options: [{ label: 'Red', detail: 'Warm' }], multi: false }]);
+  chat.session.answer(ask.id, 'allow');
+  chat.session.answer(ask.id, 'submit', { answers: { colour: ['Red'] } });
+  assert.deepEqual(JSON.parse((await idle(chat))[0]), { answers: { colour: { answers: ['Red'] } } });
+});
+
+test('the reason for skipping is said to Codex', async (t) => {
+  const chat = start(t);
+  chat.session.send('question');
+  chat.session.answer((await chat.next('ask')).id, 'deny', { text: 'Ask later' });
+  await chat.next('turn', 1);
+  await chat.next('busy', 2);
+  const sent = [...chat.received('turn/steer'), ...chat.received('turn/start').slice(1)];
+  assert.equal(sent.at(-1).input[0].text, 'Ask later');
+});
+
+test('a secret question is refused', async (t) => {
+  const chat = start(t);
+  chat.session.send('secret');
+  assert.match((await idle(chat))[0], /never handles passwords/);
+  assert.deepEqual(chat.of('ask'), []);
+});
+
+/** A conversation that was left in `mode`, then resumed by a new program. */
+async function resumed(t, mode, more) {
+  const first = start(t);
+  first.session.setOptions({ mode });
+  await say(first, 'hi');
+  const { id, own: kept } = first.of('session')[0];
+  await first.session.dispose(true);
+  // The same fake records, so that what the thread kept is found again.
+  const env = { AGENT_BOARD_TEST_OUT: path.join(first.folder, 'out') };
+  return start(t, { env, resume: id, ...more(kept) });
+}
+
+for (const mode of ['auto', 'plan']) {
+  test(`back to Ask after ${mode}: a resumed thread gets the user's own permissions again`, async (t) => {
+    const chat = await resumed(t, mode, (kept) => ({ earlier: { own: kept } }));
+    await say(chat, 'hi');
+    assert.deepEqual(turnSettings(chat), [own]);
+    assert.equal(chat.of('options').at(-1).mode, 'ask');
+    assert.equal(chat.of('session')[0].own, undefined);
+  });
+}
+
+test('without saved settings, Ask after another mode asks the user and may write in the folder', async (t) => {
+  const chat = await resumed(t, 'plan', () => ({ earlier: {} }));
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [{ approvalPolicy: 'on-request', approvalsReviewer: 'user', sandboxPolicy: { type: 'workspaceWrite' } }]);
+});
+
+test('saved settings without approvals or sandbox are still never sent', async (t) => {
+  const saved = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } };
+  const chat = await resumed(t, 'auto', () => ({ earlier: { own: saved } }));
+  await say(chat, 'hi');
+  assert.doesNotMatch(JSON.stringify(turnSettings(chat)), /"never"|dangerFullAccess/);
+});
+
+test('a resumed review stays read-only whatever was saved', async (t) => {
+  const chat = start(t, { isReview: true, resume: 'earlier', earlier: { own: {} } });
+  await say(chat, 'hi');
+  assert.deepEqual(turnSettings(chat), [{}]);
+  assert.equal(chat.records()[0].thread.sandbox, 'read-only');
+});

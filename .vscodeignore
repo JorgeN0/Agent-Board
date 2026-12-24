@@ -3,3 +3,5 @@
 .vscodeignore
 test/**
 *.vsix
+CLAUDE.md
+docs/**

@@ -1,0 +1,1299 @@
+'use strict';
+
+// The chats with the real host code and real child processes, but a stand-in for VS Code and fake
+// agents (test/fakes).
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+const test = require('node:test');
+const { makeRepo, run, write } = require('./helpers');
+const { start, Panel } = require('./stand-in');
+const transcript = require('../media/transcript');
+
+async function until(check, what) {
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(10)) {
+    const result = await check();
+    if (result) return result;
+  }
+  throw new Error(`Waited too long for: ${what}`);
+}
+
+const isAlive = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A fake agent that also writes down its process number and what it is told, and waits to read
+ * anything while the file `hold` exists.
+ */
+function program(root, fake) {
+  const file = path.join(root, `run-${fake}`);
+  const at = (name) => JSON.stringify(path.join(root, name));
+  fs.writeFileSync(file, `#!${process.execPath}
+const fs = require('fs');
+fs.appendFileSync(${at('pids')}, process.pid + '\\n');
+(function begin() {
+  if (fs.existsSync(${at('hold')})) return setTimeout(begin, 10);
+  process.stdin.on('data', (chunk) => fs.appendFileSync(${at('told')}, chunk));
+  require(${JSON.stringify(path.join(__dirname, 'fakes', fake))});
+})();
+`, { mode: 0o755 });
+  return file;
+}
+
+function open(t, settings) {
+  const boards = [];
+  // Before the repository's own clean-up, so that no program writes into it while it is removed.
+  t.after(() => Promise.all(boards.map((b) => b.deactivate())));
+  const { root, main } = makeRepo(t);
+  const out = path.join(root, 'started');
+  fs.mkdirSync(out);
+  process.env.AGENT_BOARD_TEST_OUT = out;
+  process.env.ANTHROPIC_API_KEY = 'must-not-arrive';
+  const options = {
+    settings: { claudePath: program(root, 'claude.js'), codexPath: program(root, 'codex.js'), ...settings },
+    storage: path.join(root, 'storage'),
+    memory: new Map(),
+    global: new Map(),
+  };
+  boards.push(start(main, options));
+  const read = (name) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : '');
+  return {
+    root, main, board: boards[0], settings: options.settings,
+    folder: path.join(root, 'project-fix'),
+    hold: () => fs.writeFileSync(path.join(root, 'hold'), ''),
+    release: () => fs.rmSync(path.join(root, 'hold')),
+    told: () => read('told'),
+    pids: () => read('pids').split('\n').filter(Boolean).map(Number),
+    /** What a window reload does: every program ends and the extension starts again. */
+    async reload() {
+      await boards.at(-1).deactivate();
+      boards.push(start(main, options));
+      return boards.at(-1);
+    },
+    started: () => fs.readdirSync(out).filter((f) => f.endsWith('.json'))
+      .map((f) => ({ at: fs.statSync(path.join(out, f)).mtimeMs, ...JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')) }))
+      .sort((a, b) => a.at - b.at),
+  };
+}
+
+const make = (board, name, label, text) => board.run('newTask', { name, agent: label.toLowerCase(), text });
+
+/** New Task, and the page that then shows its chat says that it is there. */
+async function newTask(board, agent, text, name = 'fix') {
+  await make(board, name, agent, text);
+  assert.deepEqual(board.errors, []);
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  return page;
+}
+
+const chatOf = (agent, folder, isReview) => require('../lib/chat').findChat(agent, folder, isReview);
+const isIdle = (agent, folder, isReview) =>
+  until(() => chatOf(agent, folder, isReview).status() === 'idle', 'the end of the turn');
+const turnEnds = (page, n = 1) => until(() => page.events('turn').length >= n, 'the end of the turn');
+const asked = (page) => until(() => page.events('ask')[0], 'a question');
+const describe = async (board, name) => (await board.shownItems()).find((item) => !name || item.label === name).description;
+const lastInit = (page) => page.posted.findLast((m) => m.type === 'init');
+const rowOf = async (board, name = 'fix') => (await board.rows()).find((r) => r.task.branch.endsWith(`/${name}`));
+
+/** The fake reviewer takes the review's rules for a request to edit, so it asks first. */
+async function refuseEdit(page) {
+  const ask = await until(() => transcript.openAsks(shown(page))[0], 'a question');
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+}
+
+/** What the page shows after everything it was sent. */
+function shown(page) {
+  const state = transcript.create();
+  const init = page.posted.findLastIndex((m) => m.type === 'init');
+  for (const event of page.posted[init].events) transcript.apply(state, event);
+  for (const { event } of page.posted.slice(init + 1)) if (event) transcript.apply(state, event);
+  return state;
+}
+const said = (page) => shown(page).entries.filter((e) => e.type === 'user').map((e) => e.text);
+
+for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Astra']]) {
+  test(`${label}: New Task shows the chat in the side bar, and the agent gets the rules too`, async (t) => {
+    const { board, folder, started, told } = open(t);
+    const page = await newTask(board, label, 'Say hello');
+    assert.equal(page.title, `${label} · fix`);
+    await turnEnds(page);
+    const init = lastInit(page);
+    assert.equal(init.place, 'sideBar');
+    assert.equal(init.task.agentLabel, label);
+    assert.equal(init.chat.task.folder, folder);
+    assert.deepEqual(said(page), ['Say hello']);
+    assert.ok(shown(page).entries.some((e) => e.type === 'text' && e.text));
+    assert.match(told(), /Task: fix\\n\\nSay hello\\n\\nRules:/);
+    assert.equal(started().length, 1);
+    assert.equal(started()[0].cwd, folder);
+    if (agent === 'claude') assert.equal(started()[0].key, null);
+    assert.equal(board.panels.length, 0);
+    assert.equal(board.terminals.length, 0);
+    await isIdle(agent, folder);
+    assert.equal(await describe(board), `${label} · 0 files changed`);
+
+    await page.tell({ type: 'send', text: 'And again' });
+    await turnEnds(page, 2);
+    assert.equal(told().split('Rules:').length, 2, 'the rules are sent once');
+  });
+
+  test(`${label}: a reload brings the picked chat back, which starts nothing until a message`, async (t) => {
+    const { board, folder, reload, started } = open(t);
+    const before = await newTask(board, label, 'slow please');
+    await until(() => before.events('text').length, 'the first word');
+    const { id } = shown(before).session;
+
+    const after = await reload();
+    after.focusChat();
+    const page = after.sideBar;
+    await page.tell({ type: 'ready' });
+    const state = shown(page);
+    assert.deepEqual(said(page), ['slow please']);
+    assert.equal(state.busy, false);
+    assert.match(state.entries.at(-1).text, /stopped because VS Code was closed or reloaded/);
+    await sleep(100);
+    assert.equal(started().length, 1);
+    assert.equal(await describe(after), `${label} · 0 files changed`);
+    await page.tell({ type: 'send', text: 'go on' });
+    await turnEnds(page);
+    assert.equal(started().length, 2);
+    assert.equal(started()[1].cwd, folder);
+    if (agent === 'claude') assert.deepEqual(started()[1].args.slice(-2), ['--resume', id]);
+    else assert.equal(started()[1].thread.threadId, id);
+  });
+}
+
+test('without a description the chat shows the task, and the agent is told to ask', async (t) => {
+  const { board, told } = open(t);
+  const page = await newTask(board, 'Claude', '');
+  await turnEnds(page);
+  assert.deepEqual(said(page), ['Task: fix']);
+  assert.match(told(), /No description was given/);
+});
+
+test('picking another task switches the page while the first agent goes on and asks', async (t) => {
+  const { board, root, hold, release } = open(t);
+  const one = path.join(root, 'project-one');
+  hold();
+  const page = await newTask(board, 'Claude', 'run it', 'one');
+  const oldKey = lastInit(page).key;
+  await newTask(board, 'Claude', 'slow please', 'two');
+  assert.equal(page.title, 'Claude · two');
+  assert.deepEqual(said(page), ['slow please']);
+  assert.equal(await describe(board), 'Claude · 0 files changed · working');
+  fs.writeFileSync(path.join(one, 'x.txt'), 'x\n');
+  release();
+
+  await until(() => board.view.badge, 'the badge');
+  assert.deepEqual(board.view.badge, { value: 1, tooltip: '1 question for you' });
+  assert.ok(board.infos.includes('Claude needs your answer in "one": Run echo hello'));
+  assert.equal(page.events('ask').length, 0);
+  // Only the turn's end may have changed files, so the list was not read from Git again.
+  assert.equal(await describe(board), 'Claude · 0 files changed · needs you');
+
+  await until(() => page.events('text').length, 'the first word');
+  for (const message of [{ type: 'send', text: 'stray' }, { type: 'stop' }, { type: 'action', name: 'newChat' }]) {
+    await page.tell({ ...message, key: oldKey });
+  }
+  assert.deepEqual(said(page), ['slow please']);
+  assert.equal(chatOf('claude', one).status(), 'needs you');
+
+  await board.run('openAgent', await rowOf(board, 'one'));
+  assert.equal(page.title, 'Claude · one');
+  const [ask] = transcript.openAsks(shown(page));
+  for (const answer of [{ id: ask.id, choice: 'everything' }, { id: 'other', choice: 'allow' }]) {
+    await page.tell({ type: 'answer', ...answer });
+  }
+  assert.equal(page.events('asked').length, 0);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await turnEnds(page);
+  await isIdle('claude', one);
+  assert.equal(shown(page).entries.find((e) => e.type === 'tool').output, 'hello\n');
+  assert.equal(board.view.badge, undefined);
+  assert.equal(await describe(board, 'one'), 'Claude · 1 file changed');
+  assert.equal(board.panels.length, 0);
+});
+
+test('a hidden chat tells the user about a question', async (t) => {
+  const { board, hold, release } = open(t);
+  hold();
+  const page = await newTask(board, 'Claude', 'run it');
+  page.visible = false;
+  page.viewChanged();
+  release();
+  await until(() => board.infos.some((m) => m === 'Claude needs your answer in "fix": Run echo hello'), 'the message');
+  assert.equal(page.events('ask').length, 0);
+  // VS Code makes a new page when the view is shown again.
+  page.visible = true;
+  await page.tell({ type: 'ready' });
+  assert.equal(transcript.openAsks(shown(page)).length, 1);
+});
+
+test('Open in tab shows the same chat twice, and closing the tab stops nothing', async (t) => {
+  const { board, started } = open(t);
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  await page.tell({ type: 'action', name: 'openInTab' });
+  await page.tell({ type: 'action', name: 'openInTab' });
+  assert.equal(board.panels.length, 1);
+  const [tab] = board.panels;
+  assert.equal(tab.shown, 1);
+  await tab.tell({ type: 'ready' });
+  assert.equal(lastInit(tab).place, 'tab');
+  const from = [page.posted.length, tab.posted.length];
+  await tab.tell({ type: 'send', text: 'more' });
+  await turnEnds(tab);
+  await turnEnds(page, 2);
+  assert.deepEqual(page.posted.slice(from[0]), tab.posted.slice(from[1]));
+  tab.dispose();
+  await page.tell({ type: 'send', text: 'still there?' });
+  await turnEnds(page, 3);
+  assert.equal(started().length, 1);
+});
+
+test('with openIn set to tab, two chats are side by side; a tab comes back after a reload', async (t) => {
+  const { board, reload } = open(t, { openIn: 'tab' });
+  for (const name of ['one', 'two']) await make(board, name, 'Claude', 'Say hello');
+  assert.deepEqual(board.panels.map((p) => p.title), ['Claude: one', 'Claude: two']);
+  assert.equal(board.sideBar, undefined);
+  const [first] = board.panels;
+  await first.tell({ type: 'ready' });
+  await board.run('openAgent', await rowOf(board, 'one'));
+  assert.equal(first.shown, 1);
+  assert.equal(board.panels.length, 2);
+  const { chat } = lastInit(first);
+
+  const after = await reload();
+  const tab = new Panel('agentBoard.chatTab', first.title, 1);
+  await after.serializer.deserializeWebviewPanel(tab, { chat, draft: 'x' });
+  await tab.tell({ type: 'ready' });
+  assert.deepEqual(said(tab), ['Say hello']);
+  for (const odd of [undefined, {}, { chat: { task: { folder: '/x' }, agent: 'constructor' } }]) {
+    const copy = new Panel('agentBoard.chatTab', first.title, 1);
+    await after.serializer.deserializeWebviewPanel(copy, odd);
+    assert.equal(copy.closed, true);
+  }
+});
+
+test('the other agent gets its tab beside one that VS Code does not list yet', async (t) => {
+  const { board } = open(t, { openIn: 'tab' }); // The stand-in never lists a chat's tab.
+  await make(board, 'one', 'Claude', 'Say hello');
+  await make(board, 'two', 'Astra', 'Say hello');
+  assert.deepEqual(board.panels.map((p) => p.column), [-1, -2]);
+});
+
+test('New conversation asks, ends the program and begins empty, also after a reload', async (t) => {
+  const { board, reload, pids } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  board.answers = [undefined];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.equal(isAlive(pids()[0]), true);
+  assert.deepEqual(said(page), ['slow please']);
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.equal(isAlive(pids()[0]), false);
+  assert.deepEqual(shown(page).entries, []);
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.deepEqual(shown(after.sideBar).entries, []);
+});
+
+test('Hand Over starts a review beside the work, shows it again, or reviews again', async (t) => {
+  const { board, folder, started, hold, release } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x\n');
+  hold();
+  await page.tell({ type: 'action', name: 'handOver' });
+  assert.deepEqual(board.errors, []);
+  await page.tell({ type: 'ready' });
+  assert.equal(page.title, 'Astra review · fix');
+  assert.equal(lastInit(page).task.isReview, true);
+  assert.deepEqual(said(page), ['Review the changes in this task.']);
+  assert.equal(chatOf('claude', folder).status(), 'working');
+
+  const row = await rowOf(board);
+  await board.run('handOver', row); // Still working, so it is shown without a question.
+  release();
+  await refuseEdit(page);
+  await isIdle('astra', folder, true);
+  assert.equal(started().length, 2);
+  assert.equal(started()[1].thread.sandbox, 'read-only');
+
+  await board.run('handOver', row, 'Show the last review');
+  assert.equal(board.asked.at(-1).title, 'Astra review: fix');
+  await board.run('handOver', row, undefined);
+  assert.equal(started().length, 2);
+  await board.run('handOver', row, 'Review again');
+  await page.tell({ type: 'ready' });
+  await until(() => started().length === 3, 'the second review');
+  assert.deepEqual(said(page), ['Review the changes in this task.']);
+  await refuseEdit(page);
+  await isIdle('astra', folder, true);
+  await page.tell({ type: 'action', name: 'workChat' });
+  assert.equal(page.title, 'Claude · fix');
+  assert.deepEqual(board.errors, []);
+});
+
+test('Move to terminal asks while the agent works, and ends its program first', async (t) => {
+  const { board, folder, pids } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  const { id } = shown(page).session;
+  board.answers = [undefined];
+  await page.tell({ type: 'action', name: 'openInTerminal' });
+  assert.equal(board.terminals.length, 0);
+
+  let aliveAtStart;
+  board.terminals.push = (terminal) => {
+    aliveAtStart = isAlive(pids()[0]);
+    return Array.prototype.push.call(board.terminals, terminal);
+  };
+  board.answers = ['Stop and Move'];
+  const moving = page.tell({ type: 'action', name: 'openInTerminal' });
+  await sleep(0); // The question has been answered; the program is still ending.
+  await page.tell({ type: 'send', text: 'too late' });
+  await moving;
+  assert.equal(aliveAtStart, false);
+  const [terminal] = board.terminals;
+  assert.equal(terminal.options.cwd, folder);
+  assert.deepEqual(terminal.options.shellArgs, ['--resume', id]);
+  assert.equal(terminal.options.env.ANTHROPIC_API_KEY, null);
+
+  await page.tell({ type: 'send', text: 'while it is open' });
+  assert.deepEqual(page.posted.filter((m) => m.type === 'notSent').map((m) => m.text), ['too late', 'while it is open']);
+  assert.match(board.errors.at(-1), /open in a terminal tab/);
+  assert.deepEqual(said(page), ['slow please']);
+  assert.equal(pids().length, 1);
+  await board.run('openAgent', await rowOf(board));
+  assert.equal(terminal.shown, 2);
+});
+
+test('a running chat keeps a terminal and the other agent out of its folder', async (t) => {
+  const { board, main, folder, settings, pids } = open(t);
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [claudeTab] = board.panels;
+  await claudeTab.tell({ type: 'ready' });
+
+  run(main, 'config', 'branch.claude/fix.agentBoardAgent', 'astra');
+  settings.openIn = 'terminal';
+  await board.run('openAgent', await rowOf(board));
+  assert.equal(claudeTab.shown, 1);
+  assert.equal(board.terminals.length, 0);
+  delete settings.openIn;
+
+  board.answers = ['New Conversation']; // Ends Claude's program.
+  await page.tell({ type: 'action', name: 'newChat' });
+  await board.run('openAgent', await rowOf(board));
+  assert.equal(page.title, 'Astra · fix');
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => pids().length === 2, 'the second program');
+  await claudeTab.tell({ type: 'send', text: 'me too' });
+  assert.match(board.errors[0], /Astra is already working/);
+  assert.equal(claudeTab.posted.at(-1).type, 'notSent');
+  assert.equal(pids().length, 2);
+});
+
+test('a terminal that appears while a question is open is shown, not joined', async (t) => {
+  const { board, main } = open(t, { openIn: 'terminal' });
+  await make(board, 'fix', 'Claude', '');
+  const row = await rowOf(board);
+  board.terminals.length = 0;
+  const other = { name: 'Astra: project-fix', shown: 0, show() { this.shown += 1; } };
+  board.answers = ['Continue last conversation'];
+  board.answers.shift = () => {
+    board.terminals.push(other);
+    return Array.prototype.shift.call(board.answers);
+  };
+  await board.commands['agentBoard.openAgent'](row);
+  assert.deepEqual(board.terminals, [other]);
+  assert.equal(other.shown, 1);
+  assert.equal(run(main, 'status', '--porcelain'), '');
+});
+
+test('another window at work in the folder is left alone, and keeps its review too', async (t) => {
+  const { board, root, folder, pids } = open(t);
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x\n');
+  await page.tell({ type: 'action', name: 'handOver' });
+  await page.tell({ type: 'ready' });
+  await refuseEdit(page);
+  await isIdle('astra', folder, true);
+  board.answers = ['New Conversation']; // No program of this window is left working.
+  await board.run('openAgent', await rowOf(board));
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'action', name: 'newChat' });
+
+  const lock = JSON.stringify(require.resolve('../lib/folder-lock'));
+  const storage = JSON.stringify(path.join(root, 'storage', 'chats'));
+  const other = spawn(process.execPath, ['-e', `const lock = require(${lock});
+    for (const isReview of [false, true]) lock.take(${storage}, { folder: ${JSON.stringify(folder)}, isReview });
+    console.log('taken'); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => other.kill('SIGKILL'));
+  await once(other.stdout, 'data');
+
+  const count = pids().length;
+  await page.tell({ type: 'send', text: 'me too' });
+  assert.match(board.errors.at(-1), /Another VS Code window/);
+  assert.equal(page.posted.at(-1).type, 'notSent');
+  await board.run('handOver', await rowOf(board), 'Review again');
+  assert.match(board.errors.at(-1), /Another VS Code window/);
+  assert.equal(chatOf('astra', folder, true).log().events().filter((e) => e.type === 'user').length, 1);
+  assert.equal(pids().length, count);
+});
+
+test('after a crash the chat is shown again, and the next message starts the program', async (t) => {
+  const { board, started } = open(t);
+  const page = await newTask(board, 'Claude', 'crash now');
+  await until(() => page.events('end').length, 'the crash');
+  assert.match(page.events('end')[0].error, /crashed/);
+  await board.run('openAgent', await rowOf(board));
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'send', text: 'hello' });
+  await turnEnds(page, 2);
+  assert.equal(started().length, 2);
+  assert.equal(shown(page).ended, false);
+  assert.equal(board.panels.length, 0);
+});
+
+test('closing VS Code ends every program', async (t) => {
+  const { board, pids } = open(t);
+  await newTask(board, 'Claude', 'slow please', 'one');
+  await newTask(board, 'Astra', 'slow please', 'two');
+  await newTask(board, 'Claude', 'run it', 'three');
+  await until(() => board.view.badge && pids().length === 3, 'three programs');
+  assert.deepEqual(pids().map(isAlive), [true, true, true]);
+  await board.deactivate();
+  assert.deepEqual(pids().map(isAlive), [false, false, false]);
+});
+
+test('the page cannot make the host do anything else', async (t) => {
+  const { board, folder, started } = open(t);
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'command:workbench.action.quit', 'vscode://x/y', '']) {
+    await page.tell({ type: 'openLink', url });
+  }
+  assert.deepEqual(board.opened, []);
+  await page.tell({ type: 'openLink', url: 'https://example.com/a' });
+  assert.deepEqual(board.opened, ['https://example.com/a']);
+  board.errors.length = 0;
+  const questions = board.asked.length;
+  for (const odd of [undefined, null, 'x', {}, { type: 'constructor' }, { type: '__proto__' }, { type: 'send' },
+    { type: 'send', text: 5 }, { type: 'send', text: '  ' }, { type: 'action' },
+    ...['openAgent', 'refresh', 'constructor'].map((name) => ({ type: 'action', name }))]) {
+    await page.tell(odd);
+  }
+  assert.deepEqual(said(page), ['Say hello']);
+  assert.equal(started().length, 1);
+  assert.equal(board.asked.length, questions);
+  assert.deepEqual(board.errors, []);
+  const { html, options } = page.webview;
+  assert.match(html, /default-src 'none'; style-src self-source; script-src 'nonce-[\w+/=]+'; img-src data:"/);
+  assert.doesNotMatch(html, /unsafe|<script(?! nonce=)|style="|\son\w+=/);
+  assert.equal(options.localResourceRoots.length, 1);
+  assert.match(options.localResourceRoots[0].path, /media$/);
+});
+
+test('a chat view without a chat offers only a new task', async (t) => {
+  const { board } = open(t);
+  board.focusChat();
+  await board.sideBar.tell({ type: 'ready' });
+  assert.equal(lastInit(board.sideBar).task, undefined);
+  await board.sideBar.tell({ type: 'action', name: 'handOver' });
+  await board.sideBar.tell({ type: 'action', name: 'newTask' });
+  assert.deepEqual([board.asked, board.errors], [[], []]);
+  assert.equal(board.sideBar.posted.at(-1).type, 'insert', 'the cursor goes into the box');
+});
+
+test('a missing program is reported before a chat opens', async (t) => {
+  const { board } = open(t, { claudePath: '/not/there' });
+  await make(board, 'fix', 'Claude', 'x');
+  assert.equal(board.errors.length, 1);
+  assert.equal(board.sideBar, undefined);
+});
+
+// ---------------------------------------------------------------------------------------------
+
+const chatLib = () => require('../lib/chat');
+const lastEvent = (page, type) => page.events(type).at(-1);
+const userEvents = (page) => shown(page).entries.filter((e) => e.type === 'user');
+const PNG = Buffer.from('89504e470d0a1a0a0000000d', 'hex').toString('base64');
+
+/** A chat with one finished turn. */
+async function oneTurn(board, folder, text = 'Say hello', agent = 'Claude') {
+  const page = await newTask(board, agent, text);
+  await turnEnds(page);
+  await isIdle(agent.toLowerCase(), folder);
+  return page;
+}
+
+test('messages wait while the agent works, go out one at a time, and wait after Stop', async (t) => {
+  const { board, folder, told, started } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  for (const text of ['second', 'third', 'fourth']) await page.tell({ type: 'send', text });
+  const waits = () => lastEvent(page, 'queue').items;
+  assert.deepEqual(waits().map((i) => i.text), ['second', 'third', 'fourth']);
+  assert.deepEqual(said(page), ['slow please']);
+  // A page that is made again is told what waits.
+  await page.tell({ type: 'ready' });
+  assert.equal(lastInit(page).events.at(-1).type, 'queue');
+
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  await sleep(100);
+  assert.equal(waits().length, 3, 'after Stop the queue waits');
+  await page.tell({ type: 'queue', name: 'remove', id: waits()[2].id });
+  await page.tell({ type: 'queue', name: 'edit', id: waits()[1].id });
+  assert.deepEqual(page.posted.findLast((m) => m.type === 'insert').text, 'third');
+  await page.tell({ type: 'queue', name: 'sendNow', id: waits()[0].id });
+  await until(() => said(page).length === 2, 'the waiting message');
+  await isIdle('claude', folder);
+  assert.deepEqual(waits(), []);
+  assert.equal(told().split('"second"').length, 2, 'sent once');
+
+  await page.tell({ type: 'send', text: 'run it' });
+  const ask = await until(() => transcript.openAsks(shown(page))[0], 'a question');
+  await page.tell({ type: 'send', text: 'after that' });
+  page.visible = false; // Hiding the page stops nothing.
+  page.viewChanged();
+  page.visible = true;
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await until(() => said(page).includes('after that'), 'the waiting message');
+  await isIdle('claude', folder);
+  assert.equal(told().split('"after that"').length, 2);
+  assert.equal(started().length, 1);
+});
+
+test('a copy of the files is saved before each message, and Undo goes back to it and there again', async (t) => {
+  const { board, folder, main, told } = open(t);
+  const page = await oneTurn(board, folder);
+  const [first] = userEvents(page);
+  assert.ok(first.id && first.checkpoint);
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'changed by the agent\n');
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'new\n');
+
+  await page.tell({ type: 'changesSince', id: first.id });
+  assert.equal(board.diffs.length, 1);
+
+  board.answers = [undefined];
+  await page.tell({ type: 'undo', id: first.id });
+  assert.equal(fs.readFileSync(path.join(folder, 'a.txt'), 'utf8'), 'changed by the agent\n');
+  assert.match(board.asked.at(-1).detail, /how they were before that message.*saved first.*Commits stay/);
+  board.answers = ['Change Files Back'];
+  await page.tell({ type: 'undo', id: first.id });
+  assert.equal(fs.readFileSync(path.join(folder, 'a.txt'), 'utf8'), 'one\n');
+  assert.equal(fs.existsSync(path.join(folder, 'new.txt')), false);
+  assert.equal(run(main, 'status', '--porcelain'), '');
+  const note = shown(page).entries.findLast((e) => e.type === 'notice');
+  assert.match(note.text, /changed back \(2 files\)/);
+  assert.ok(note.undo);
+
+  await page.tell({ type: 'send', text: 'go on' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  assert.equal(said(page).at(-1), 'go on');
+  assert.match(told(), /Note: the files[^"]*go on\./);
+  assert.match(note.text, /told with your next message/);
+  await page.tell({ type: 'send', text: 'and on' });
+  await turnEnds(page, 3);
+  await isIdle('claude', folder);
+  assert.equal(said(page).at(-1), 'and on');
+
+  board.answers = ['Get Files Back'];
+  await page.tell({ type: 'undo', id: note.undo });
+  assert.equal(board.asked.at(-1).message, 'Get the files back that the last undo changed?');
+  assert.equal(fs.readFileSync(path.join(folder, 'new.txt'), 'utf8'), 'new\n');
+  await page.tell({ type: 'undo', id: 'f'.repeat(40) });
+  assert.match(board.errors.at(-1), /No copy of the files/);
+});
+
+test('Undo is refused while an agent works in the folder, here or elsewhere', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await oneTurn(board, folder);
+  const [{ id }] = userEvents(page);
+  const refused = async (pattern) => {
+    board.errors.length = 0;
+    await page.tell({ type: 'undo', id });
+    assert.match(board.errors[0], pattern);
+  };
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => page.events('text').length > 1, 'the next turn');
+  await refused(/Claude is working/);
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+
+  board.terminals.push({ name: 'Astra review: project-fix' });
+  await refused(/terminal tab/);
+  board.terminals.length = 0;
+
+  const lock = JSON.stringify(require.resolve('../lib/folder-lock'));
+  const storage = JSON.stringify(path.join(root, 'storage', 'chats'));
+  const other = spawn(process.execPath, ['-e', `require(${lock}).take(${storage}, { folder: ${JSON.stringify(folder)}, isReview: true });
+    console.log('taken'); setInterval(() => {}, 1000);`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => other.kill('SIGKILL'));
+  await once(other.stdout, 'data');
+  await refused(/Another VS Code window/);
+});
+
+test('while files are changed back nothing starts in the folder', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await oneTurn(board, folder);
+  const chat = chatOf('claude', folder);
+  const release = folderLock.reserve(storageOf(root), folder);
+  const review = chatLib().getChat(chat.task, 'astra', true);
+  assert.throws(() => review.check(), /being changed/);
+  await page.tell({ type: 'send', text: 'now' });
+  assert.match(board.errors.at(-1), /being changed/);
+  release();
+});
+
+test('a copy that cannot be saved never stops a message, and is mentioned once', async (t) => {
+  const gitLib = require('../lib/git');
+  t.mock.method(gitLib, 'checkpoint', async () => ({ skipped: 'too large' }));
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'again' });
+  await turnEnds(page, 2);
+  assert.deepEqual(userEvents(page).map((e) => e.checkpoint), [undefined, undefined]);
+  assert.equal(shown(page).entries.filter((e) => /too large/.test(e.text)).length, 1);
+});
+
+test('Stop before a message has left gives it back', async (t) => {
+  const gitLib = require('../lib/git');
+  const { board, folder, told, started } = open(t);
+  const page = await oneTurn(board, folder);
+  let release;
+  t.mock.method(gitLib, 'checkpoint', () => new Promise((resolve) => { release = resolve; }));
+  const sending = page.tell({ type: 'send', text: 'never' });
+  await until(() => release, 'the copy');
+  assert.equal(chatOf('claude', folder).status(), 'working');
+  await page.tell({ type: 'stop' });
+  release({ id: 'a'.repeat(40) });
+  await sending;
+  assert.deepEqual(page.posted.filter((m) => m.type === 'notSent').map((m) => m.text), ['never']);
+  assert.doesNotMatch(told(), /never/);
+  assert.equal(chatOf('claude', folder).status(), 'idle');
+  assert.equal(started().length, 1);
+});
+
+test('options: asked for per chat, never a mode for the next one, model and effort remembered', async (t) => {
+  const { board, folder, started } = open(t);
+  const page = await oneTurn(board, folder);
+  assert.equal(lastInit(page).options.mode, 'ask');
+  await page.tell({ type: 'setOptions', options: { model: 'opus', mode: 'plan', effort: null, other: 1 } });
+  const chat = chatOf('claude', folder);
+  const choice = () => (({ model, effort, mode }) => ({ model, effort, mode }))(chat.options());
+  assert.deepEqual(choice(), { model: 'opus', effort: null, mode: 'plan' });
+  await page.tell({ type: 'setOptions', options: { model: '--dangerously-skip-permissions', mode: 'bypass' } });
+  await page.tell({ type: 'setOptions', options: { effort: 'enormous' } });
+  assert.match(board.errors.at(-1), /cannot use the effort/);
+  assert.deepEqual(choice(), { model: 'opus', effort: null, mode: 'plan' });
+
+  await page.tell({ type: 'setOptions', options: { effort: 'high' } }); // Claude needs a new start for this.
+  await page.tell({ type: 'send', text: 'again' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  assert.equal(started().length, 2);
+  const { args } = started()[1];
+  for (const [flag, value] of [['--effort', 'high'], ['--model', 'opus'], ['--permission-mode', 'plan']]) {
+    assert.equal(args[args.indexOf(flag) + 1], value);
+  }
+  assert.ok(args.includes('--resume'));
+
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.deepEqual(choice(), { model: 'opus', effort: 'high', mode: 'ask' });
+});
+
+test('pictures are checked by their first bytes, kept under new names and shown to their chat', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await oneTurn(board, folder);
+  for (const [images, why] of [
+    [[{ name: 'a.png', mime: 'image/png', data: Buffer.from('<svg/>').toString('base64') }], /Only PNG/],
+    [Array(6).fill({ name: 'a.png', data: PNG }), /at most 5/],
+    [[{ name: 'a.png', data: Buffer.alloc(6 * 1024 * 1024).toString('base64') }], /larger than 5 MB/],
+  ]) {
+    await page.tell({ type: 'send', text: 'look', images });
+    assert.match(board.errors.at(-1), why);
+  }
+  const saved = path.join(root, 'storage', 'chats', 'images');
+  assert.equal(fs.existsSync(saved), false);
+  await page.tell({ type: 'send', text: 'look', images: [{ name: '../../x.jpg', mime: 'image/jpeg', data: PNG }] });
+  await until(() => userEvents(page).length === 2, 'the message');
+  const [file] = fs.readdirSync(saved);
+  assert.match(file, /^[0-9a-f]{32}\.png$/);
+  assert.deepEqual(userEvents(page)[1].images, [{ name: '../../x.jpg', src: `data:image/png;base64,${PNG}` }]);
+  assert.doesNotMatch(JSON.stringify(chatOf('claude', folder).log().events()), /data:/);
+});
+
+test('earlier conversations can be opened again, copied and exported', async (t) => {
+  const { board, folder, root, started } = open(t);
+  const page = await oneTurn(board, folder, 'first talk');
+  const firstId = shown(page).session.id;
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  await page.tell({ type: 'send', text: 'second talk' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+
+  board.answers = ['first talk'];
+  await page.tell({ type: 'action', name: 'history' });
+  assert.deepEqual(said(page), ['first talk']);
+  assert.deepEqual(board.asked.at(-1).labels, ['first talk']);
+  assert.equal(shown(page).session.id, firstId);
+
+  await page.tell({ type: 'action', name: 'fork' });
+  assert.deepEqual(said(page), ['first talk']);
+  await page.tell({ type: 'send', text: 'another way' });
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  assert.ok(started().at(-1).args.includes('--fork-session'));
+  assert.equal(started().at(-1).args[started().at(-1).args.indexOf('--resume') + 1], firstId);
+
+  const file = path.join(root, 'out.md');
+  board.answers = [undefined];
+  await page.tell({ type: 'action', name: 'export' });
+  assert.equal(fs.existsSync(file), false);
+  board.answers = [file];
+  await page.tell({ type: 'action', name: 'export' });
+  assert.match(fs.readFileSync(file, 'utf8'), /^# Claude: fix\n\n## You\n\nfirst talk\n\n## Claude\n\n/);
+});
+
+test('a chat is unread when a turn ends out of sight, and its summary says how it went', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  const chat = chatOf('claude', folder);
+  assert.equal(chat.summary().unread, false);
+  assert.equal(chat.summary().failed, false);
+  assert.match(chat.summary().lastText, /Markdown/);
+  page.visible = false;
+  page.viewChanged();
+  await chat.send('crash now');
+  await until(() => chat.summary().unread, 'unread');
+  assert.equal(chat.summary().failed, true);
+  page.visible = true;
+  await page.tell({ type: 'ready' });
+  assert.equal(chat.summary().unread, false);
+  chat.markUnread();
+  assert.equal(chat.summary().unread, true);
+});
+
+test('side by side, insert, and ending a task', async (t) => {
+  const { board, folder, pids } = open(t);
+  const page = await oneTurn(board, folder);
+  const { task } = chatOf('claude', folder);
+  assert.equal(await chatLib().insert('for you '), true);
+  assert.equal(page.posted.at(-1).text, 'for you ');
+
+  await chatLib().openSideBySide(['claude', 'astra', 'claude', 'astra', 'claude'].map((agent, i) => ({ task, agent, isReview: i > 1 })));
+  assert.ok(board.executed.some(([id]) => id === 'vscode.setEditorLayout'));
+  assert.deepEqual(board.panels.map((p) => p.column), [1, 2, 3, 4]);
+  await chatLib().insert('later ');
+  const tab = board.panels.at(-1);
+  assert.equal(tab.posted.length, 0);
+  await tab.tell({ type: 'ready' });
+  assert.deepEqual([tab.posted[0].type, tab.posted[1].type, tab.posted[1].text], ['init', 'insert', 'later ']);
+
+  await chatLib().endTask(folder);
+  assert.ok(board.panels.every((p) => p.closed));
+  assert.equal(chatOf('claude', folder), undefined);
+  assert.equal(pids().some(isAlive), false);
+  assert.equal(lastInit(page).task, undefined);
+});
+
+test('an answer can be handed to the other agent, and is never sent by that', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x\n');
+  await page.tell({ type: 'toOther', text: 'What do you make of this?' });
+  await page.tell({ type: 'ready' });
+  assert.equal(page.title, 'Astra review · fix');
+  assert.equal(page.posted.findLast((m) => m.type === 'insert').text, 'What do you make of this?');
+  assert.deepEqual(said(page), [], 'no review was started');
+  assert.doesNotMatch(told(), /What do you make/);
+});
+
+test('@ offers files of the task by the parts of their path', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  for (const name of ['src/app/main.js', 'src/main.test.js', 'docs/domain.md']) write(folder, name, 'x\n');
+  await page.tell({ type: 'complete', seq: 4, query: 'main' });
+  const reply = page.posted.at(-1);
+  assert.deepEqual([reply.type, reply.seq, reply.key], ['completions', 4, lastInit(page).key]);
+  assert.deepEqual(reply.items.map((i) => i.detail), ['src/app/main.js', 'src/main.test.js', 'docs/domain.md']);
+  assert.deepEqual(reply.items[0], { label: 'main.js', insert: '@src/app/main.js ', detail: 'src/app/main.js' });
+  assert.deepEqual(require('../lib/chat-content').findFiles(['src/app/main.js', 'app/x.js'], 'src/ma'), ['src/app/main.js']);
+});
+
+test('the start page asks for a new task, and checks what it was given first', async (t) => {
+  const { board, root } = open(t);
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  const init = lastInit(page);
+  assert.equal(init.task, undefined);
+  assert.deepEqual(init.agents.map((a) => a.label), ['Claude', 'Astra']);
+  assert.deepEqual(Object.keys(init.limits), ['claude', 'astra']);
+  await page.tell({ type: 'newTask', text: 'do it', agent: 'nobody' });
+  await page.tell({ type: 'newTask', text: 'do it', agent: 'claude', images: [{ data: 'bm8=' }] });
+  assert.match(board.errors.at(-1), /Only PNG/);
+  assert.equal(page.posted.at(-1).type, 'notSent');
+  assert.equal(board.asked.length, 0);
+  await page.tell({ type: 'newTask', text: 'say hello to me', agent: 'claude', options: { mode: 'plan' }, images: [] });
+  assert.equal(chatOf('claude', path.join(root, 'project-say-hello-to-me')).options().mode, 'plan');
+});
+
+test('limits and what a program offers are kept per agent; a program is asked without a message', async (t) => {
+  const { createKnowledge } = require('../lib/chat-agents');
+  const { startSession } = require('../lib/conversation');
+  const real = startSession.claude;
+  t.after(() => { startSession.claude = real; });
+  const calls = [];
+  startSession.claude = ({ cwd, onEvent }) => {
+    calls.push(['start', cwd]);
+    setImmediate(() => onEvent({ type: 'about', models: [{ id: 'm' }], modes: [], commands: [] }));
+    return {
+      send: () => calls.push(['send']),
+      refresh: () => onEvent({ type: 'limits', windows: [{ label: '5 hours', usedPercent: 3 }] }),
+      dispose: async () => calls.push(['dispose']),
+    };
+  };
+  const { root } = makeRepo(t);
+  const memory = new Map();
+  const told = [];
+  const host = {
+    memory: { get: (k) => memory.get(k), update: (k, v) => memory.set(k, structuredClone(v)) },
+    folder: path.join(root, 'storage'),
+    settings: () => ({ claudePath: process.execPath }),
+    onLearn: (agent, event) => told.push(event.type),
+  };
+  const knowledge = createKnowledge(host);
+  await Promise.all([knowledge.probe('claude'), knowledge.probe('claude')]);
+  await knowledge.probe('claude'); // Not again within a minute.
+  assert.deepEqual(calls, [['start', host.folder], ['dispose']]);
+  assert.deepEqual(told, ['about', 'limits']);
+  const next = createKnowledge(host);
+  assert.equal(next.about('claude').models[0].id, 'm');
+  assert.equal(next.limits().claude.windows[0].usedPercent, 3);
+  assert.equal(next.limits().astra, null);
+});
+
+test('an undo can be taken back from the note about it, with no popup', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'new\n');
+  board.answers = ['Change Files Back'];
+  await page.tell({ type: 'undo', id: userEvents(page)[0].id });
+  assert.deepEqual(board.infos, []);
+  board.answers = ['Get Files Back'];
+  await page.tell({ type: 'undo', id: shown(page).entries.findLast((e) => e.undo).undo });
+  await until(() => shown(page).entries.filter((e) => e.undo).length === 2, 'both changes');
+  assert.equal(fs.readFileSync(path.join(folder, 'new.txt'), 'utf8'), 'new\n');
+});
+
+test('the answers to a question reach the agent, and the limits can be asked for', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await newTask(board, 'Claude', 'a question');
+  const ask = await asked(page);
+  const answers = { [ask.questions[0].id]: ['my own words'], odd: 'x' };
+  await page.tell({ type: 'answer', id: ask.id, choice: 'submit', answers });
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  assert.match(told(), /my own words/);
+
+  await chatLib().refreshLimits();
+  await until(() => chatLib().limits().claude?.windows.length, 'the limits');
+  await until(() => page.events('limits').length, 'the limits on the page');
+  await page.tell({ type: 'action', name: 'compact' });
+  await turnEnds(page, 2);
+  assert.match(told(), /\/compact/);
+});
+
+/** The settings of each turn Codex was told to start. */
+const turnsOf = (told) => told().split('\n').filter((line) => line.includes('"turn/start"')).map((line) => JSON.parse(line).params);
+const inQueue = (page) => lastEvent(page, 'queue')?.items ?? [];
+
+test('a waiting message that is edited comes back with its pictures', async (t) => {
+  const { board } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'look', images: [{ name: 'a.png', data: PNG }] });
+  await page.tell({ type: 'queue', name: 'edit', id: inQueue(page)[0].id });
+  const insert = page.posted.findLast((m) => m.type === 'insert');
+  assert.deepEqual([insert.text, insert.images], ['look', [{ name: 'a.png', mime: 'image/png', data: PNG }]]);
+  assert.deepEqual(inQueue(page), []);
+});
+
+test('every page hears of both subscriptions, and only of what its own agent offers', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  const { task } = chatOf('claude', folder);
+  await chatLib().openSideBySide([{ task, agent: 'astra', isReview: true }]);
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await chatLib().refreshLimits();
+  await until(() => tab.events('limits').some((e) => e.agent === 'claude'), 'the limits on the other page');
+  await until(() => page.events('limits').some((e) => e.agent === 'astra'), 'the limits on this page');
+  assert.ok(tab.events('about').every((e) => e.agent === 'astra'));
+  assert.ok(page.events('about').every((e) => e.agent === 'claude'));
+});
+
+test('Codex: a mode is taken back after the program was ended and started again', async (t) => {
+  const { board, folder, told, reload } = open(t);
+  const page = await oneTurn(board, folder, 'hi', 'Astra');
+  const [first] = turnsOf(told);
+  assert.equal(first.approvalsReviewer, undefined);
+  for (const [n, mode] of [[2, 'auto'], [3, 'plan']]) {
+    await page.tell({ type: 'setOptions', options: { mode } });
+    await page.tell({ type: 'send', text: 'hi' });
+    await turnEnds(page, n);
+    await isIdle('astra', folder);
+  }
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await after.sideBar.tell({ type: 'setOptions', options: { mode: 'ask' } });
+  await after.sideBar.tell({ type: 'send', text: 'hi' });
+  await turnEnds(after.sideBar);
+  const last = turnsOf(told).at(-1);
+  assert.equal(last.approvalsReviewer, 'user');
+  assert.equal(last.sandboxPolicy.type, 'workspaceWrite');
+});
+
+test('a mode chosen while the agent works holds for the waiting message', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await newTask(board, 'Astra', 'run it');
+  const ask = await asked(page);
+  await page.tell({ type: 'send', text: 'next' });
+  await page.tell({ type: 'setOptions', options: { mode: 'plan' } });
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await turnEnds(page, 2);
+  await isIdle('astra', folder);
+  const turns = turnsOf(told);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[1].sandboxPolicy.type, 'readOnly');
+  assert.equal(chatOf('astra', folder).log().modeUsed, true);
+});
+
+test('a change that needs a new start reaches the waiting message too', async (t) => {
+  const { board, folder, told, started } = open(t);
+  const page = await newTask(board, 'Claude', 'run it');
+  const ask = await asked(page);
+  await page.tell({ type: 'send', text: 'next one' });
+  await page.tell({ type: 'setOptions', options: { effort: 'high', mode: 'auto' } });
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  assert.equal(told().split('"next one"').length, 2);
+  assert.equal(started().length, 2);
+  assert.ok(started()[1].args.includes('high'));
+});
+
+test('a change that needs a new start, followed at once by a message: sent once', async (t) => {
+  const { board, folder, told, started } = open(t);
+  const page = await oneTurn(board, folder);
+  const changing = page.tell({ type: 'setOptions', options: { effort: 'high' } });
+  const sending = page.tell({ type: 'send', text: 'right away' });
+  await Promise.all([changing, sending]);
+  await turnEnds(page, 2);
+  assert.equal(told().split('"right away"').length, 2);
+  assert.equal(started().length, 2);
+  assert.ok(started()[1].args.includes('high'));
+});
+
+test('Undo with a message waiting: it is not sent meanwhile, and says so afterwards', async (t) => {
+  const gitLib = require('../lib/git');
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => page.events('text').length > 1, 'the next turn');
+  await page.tell({ type: 'send', text: 'waiting one' });
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  const { restore } = gitLib;
+  let release;
+  t.mock.method(gitLib, 'restore', async (...args) => {
+    await new Promise((resolve) => { release = resolve; });
+    return restore(...args);
+  });
+  board.answers = ['Change Files Back'];
+  const undoing = page.tell({ type: 'undo', id: userEvents(page)[0].id });
+  await until(() => release, 'the undo');
+  await page.tell({ type: 'queue', name: 'sendNow', id: inQueue(page)[0].id });
+  assert.doesNotMatch(told(), /waiting one/);
+  assert.equal(inQueue(page).length, 1);
+  release();
+  await undoing;
+  await sleep(100);
+  assert.doesNotMatch(told(), /waiting one/);
+  await page.tell({ type: 'queue', name: 'sendNow', id: inQueue(page)[0].id });
+  await until(() => /Note: the files[^"]*waiting one/.test(told()), 'the message with the note');
+});
+
+test('two pages that send the same waiting message send it once', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await page.tell({ type: 'send', text: 'only once' });
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  const press = { type: 'queue', name: 'sendNow', id: inQueue(page)[0].id };
+  await Promise.all([page.tell(press), tab.tell(press)]);
+  await turnEnds(page, 2);
+  assert.equal(told().split('"only once"').length, 2);
+  assert.equal(said(page).filter((text) => text === 'only once').length, 1);
+});
+
+test('closing VS Code while a copy is made starts nothing afterwards', async (t) => {
+  const gitLib = require('../lib/git');
+  const { board, folder, pids } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'setOptions', options: { effort: 'high' } }); // Ends the program.
+  let release;
+  t.mock.method(gitLib, 'checkpoint', () => new Promise((resolve) => { release = resolve; }));
+  const sending = page.tell({ type: 'send', text: 'too late' });
+  await until(() => release, 'the copy');
+  const chat = chatOf('claude', folder);
+  await board.deactivate();
+  release({ id: 'a'.repeat(40) });
+  await sending;
+  assert.equal(await chat.send('later still'), false);
+  await sleep(100);
+  assert.equal(pids().length, 1);
+  assert.equal(pids().some(isAlive), false);
+});
+
+test('Stop also holds back a waiting message that was about to leave', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'too late' });
+  const leaving = page.tell({ type: 'queue', name: 'sendNow', id: inQueue(page)[0].id });
+  await page.tell({ type: 'stop' });
+  await leaving;
+  await isIdle('claude', folder);
+  assert.equal(told().includes('"too late"'), false);
+  assert.deepEqual(inQueue(page).map((item) => item.text), ['too late']);
+});
+
+// ---------------------------------------------------------------------------------------------
+
+const folderLock = require('../lib/folder-lock');
+const storageOf = (root) => path.join(root, 'storage', 'chats');
+const starting = (page) => page.posted.filter((m) => m.type === 'notSent').map((m) => [m.key, m.text]);
+
+/** The start page, ready to be told things. */
+async function startPage(board) {
+  await chatLib().showStart();
+  await board.sideBar.tell({ type: 'ready' });
+  return board.sideBar;
+}
+
+test('waiting messages are kept over a reload, and wait for the user', async (t) => {
+  const { board, told, reload } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'kept one', images: [{ name: 'a.png', data: PNG }] });
+  const after = await reload();
+  after.focusChat();
+  const next = after.sideBar;
+  await next.tell({ type: 'ready' });
+  const { items } = lastInit(next).events.at(-1);
+  assert.deepEqual([items.length, items[0].text, items[0].images[0].src], [1, 'kept one', `data:image/png;base64,${PNG}`]);
+  await sleep(150);
+  assert.doesNotMatch(told(), /kept one/);
+  await next.tell({ type: 'queue', name: 'sendNow', id: items[0].id });
+  await until(() => told().includes('"kept one"'), 'the message');
+  await sleep(100);
+  assert.equal(told().split('"kept one"').length, 2);
+  assert.deepEqual(lastEvent(next, 'queue').items, []);
+});
+
+test('a message that had not left when VS Code closed is waiting afterwards', async (t) => {
+  const gitLib = require('../lib/git');
+  const { board, folder, reload } = open(t);
+  const page = await oneTurn(board, folder);
+  let release;
+  t.mock.method(gitLib, 'checkpoint', () => new Promise((resolve) => { release = resolve; }));
+  const sending = page.tell({ type: 'send', text: 'on its way' });
+  await until(() => release, 'the copy');
+  await board.deactivate();
+  release({ id: 'a'.repeat(40) });
+  await sending;
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.deepEqual(lastInit(after.sideBar).events.at(-1).items.map((i) => i.text), ['on its way']);
+});
+
+test('the choice of model stays none while the page is told what is in use', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  const chat = chatOf('claude', folder);
+  assert.deepEqual(chat.options(), { model: null, effort: null, mode: 'ask', modelInUse: 'fake-model', effortInUse: null });
+  assert.equal(lastEvent(page, 'options').model, null);
+  assert.equal(lastEvent(page, 'options').modelInUse, 'fake-model');
+  await page.tell({ type: 'ready' });
+  assert.equal(lastInit(page).options.modelInUse, 'fake-model');
+  await page.tell({ type: 'setOptions', options: { model: 'small', effort: null, mode: 'ask' } });
+  await until(() => chat.options().modelInUse === 'claude-fake-2' || chat.options().modelInUse === 'small', 'the model');
+  await page.tell({ type: 'setOptions', options: { model: null } });
+  assert.equal(chat.options().model, null);
+});
+
+test('the export has plans, questions with their answers and decisions', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await newTask(board, 'Claude', 'a question');
+  const ask = await asked(page);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'submit', answers: { [ask.questions[0].id]: ['Teal'] } });
+  await turnEnds(page);
+  await isIdle('claude', folder);
+  await page.tell({ type: 'send', text: 'run it' });
+  const next = await until(() => page.events('ask')[1], 'a question');
+  await page.tell({ type: 'answer', id: next.id, choice: 'deny', text: 'not now' });
+  await turnEnds(page, 2);
+  await page.tell({ type: 'setOptions', options: { mode: 'plan' } });
+  await page.tell({ type: 'send', text: 'make a plan' });
+  const plan = await until(() => page.events('ask')[2], 'the plan');
+  await page.tell({ type: 'answer', id: plan.id, choice: 'planAsk' });
+  await turnEnds(page, 3);
+  const file = path.join(root, 'out.md');
+  board.answers = [file];
+  await page.tell({ type: 'action', name: 'export' });
+  const out = fs.readFileSync(file, 'utf8');
+  assert.match(out, /Which colour\? Teal\n- Which others\? \(not answered\)/);
+  assert.match(out, /Asked: Run echo hello\. Answer: Deny\n\nReason: not now/);
+  assert.match(out, /# The plan\n\nDo it\.\n\nAnswer: Approve, ask before edits/);
+});
+
+test('a copy says that it is one', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'action', name: 'fork' });
+  assert.equal(shown(page).entries.at(-1).text, 'This is a copy. The original conversation is in the history.');
+});
+
+test('only files of the task, or ones the conversation names, are opened', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await oneTurn(board, folder);
+  fs.writeFileSync(path.join(root, 'secret'), 'x\n');
+  fs.symlinkSync(path.join(root, 'secret'), path.join(folder, 'link'));
+  for (const file of ['../secret', path.join(root, 'secret'), 'link']) {
+    await page.tell({ type: 'openFile', path: file });
+    assert.match(board.errors.at(-1), /outside the task folder/);
+  }
+  assert.deepEqual(board.opened, []);
+  await page.tell({ type: 'openFile', path: 'a.txt' });
+  chatOf('claude', folder).note({ type: 'tool', id: 'x', title: 'Edit', status: 'done', files: [{ path: path.join(root, 'secret'), diff: '' }] });
+  await page.tell({ type: 'openFile', path: path.join(root, 'secret') });
+  assert.deepEqual(board.opened, [path.join(folder, 'a.txt'), path.join(root, 'secret')]);
+});
+
+test('the limits fill in by themselves, once', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await until(() => chatLib().limits().claude?.windows.length, 'the limits');
+  await page.tell({ type: 'send', text: 'again' });
+  await turnEnds(page, 2);
+  await sleep(100);
+  assert.equal(told().split('"get_usage"').length, 2);
+});
+
+test('a renamed task shows its title', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await board.run('rename', await rowOf(board), 'Nice name');
+  assert.equal(page.title, 'Claude · Nice name');
+  assert.equal(tab.title, 'Claude: Nice name');
+  assert.equal(lastInit(tab).task.name, 'Nice name');
+});
+
+test("a single tab leaves the layout alone, and side by side leaves the user's files where they are", async (t) => {
+  const { board, folder } = open(t);
+  await oneTurn(board, folder);
+  const { task } = chatOf('claude', folder);
+  await chatLib().openInTab(task, 'claude', false);
+  assert.equal(board.panels.length, 1);
+  const layouts = () => board.executed.filter(([id]) => id === 'vscode.setEditorLayout').length;
+  assert.equal(layouts(), 0);
+  board.window.tabGroups.all.push({ viewColumn: 1, tabs: [{ label: 'a.js' }] }, { viewColumn: 2, tabs: [{ label: 'b.js' }] });
+  await chatLib().openSideBySide([{ task, agent: 'astra' }, { task, agent: 'claude', isReview: true }]);
+  assert.equal(layouts(), 0);
+  assert.deepEqual(board.panels.slice(1).map((p) => p.column), [3, 4]);
+});
+
+test('the page loads the scripts that scripts.json lists', async (t) => {
+  const { board } = open(t);
+  board.focusChat();
+  const listed = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'media', 'scripts.json'), 'utf8'));
+  const loaded = [...board.sideBar.webview.html.matchAll(/<script nonce="[^"]+" src="([^"]+)"/g)].map((m) => path.basename(m[1]));
+  assert.deepEqual(loaded, listed);
+});
+
+test('Enter twice on the start page makes one task, under the given name', async (t) => {
+  const { board, root } = open(t);
+  const page = await startPage(board);
+  const message = { type: 'newTask', text: 'do it', name: 'chosen', agent: 'claude', images: [] };
+  await Promise.all([page.tell(message), page.tell({ ...message, key: '' })]);
+  assert.deepEqual([board.errors, starting(page)], [[], []]);
+  assert.ok(fs.existsSync(path.join(root, 'project-chosen')));
+  assert.equal(fs.readdirSync(root).filter((name) => name.startsWith('project-')).length, 1);
+});
+
+test('a "no" while a task is made gives the text back without an error', async (t) => {
+  const { board, main } = open(t);
+  fs.writeFileSync(path.join(main, 'loose.txt'), 'x\n');
+  const page = await startPage(board);
+  board.answers = [undefined];
+  await page.tell({ type: 'newTask', text: 'do it', agent: 'claude', images: [] });
+  assert.deepEqual([board.errors, starting(page)], [[], [['', 'do it']]]);
+});
+
+test('the start page takes the cursor and leaves running chats alone; a chat menu reaches it', async (t) => {
+  const { board, folder, pids } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'action', name: 'newTask' });
+  assert.equal(lastInit(page).task, undefined);
+  assert.deepEqual(page.posted.at(-1), { type: 'insert', key: '', text: '' });
+  assert.equal(chatOf('claude', folder).status(), 'working');
+  assert.equal(isAlive(pids()[0]), true);
+  assert.deepEqual(board.asked, []);
+});
+
+test('nothing starts in a reserved folder', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await oneTurn(board, folder);
+  const release = folderLock.reserve(storageOf(root), folder);
+  await page.tell({ type: 'send', text: 'now' });
+  assert.match(board.errors.at(-1), /being changed/);
+  release();
+});

@@ -12,12 +12,14 @@ const { STEPS } = require('./suite');
 const LIMIT = 60_000;
 const repo = path.resolve(__dirname, '../..');
 
+const fakes = path.join(repo, 'test', 'fakes');
+
 const cleanups = [];
-const { root, main } = makeRepo({ after: (fn) => cleanups.push(fn) }, {
+const newRepo = () => makeRepo({ after: (fn) => cleanups.push(fn) }, {
   'a.txt': 'one\n', 'gone.txt': 'bye\n', 'utf16.txt': Buffer.from('\ufeffcafé\n', 'utf16le'),
 });
 
-function setUp() {
+function setUp(root, group) {
   const out = path.join(root, 'out');
   const user = path.join(root, 'user');
   const agent = path.join(root, 'fake-agent');
@@ -35,8 +37,9 @@ for (const signal of ['SIGHUP', 'SIGTERM']) process.on(signal, () => process.exi
 setTimeout(() => process.exit(0), 90_000);
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(user, 'User', 'settings.json'), JSON.stringify({
-    'agentBoard.claudePath': agent,
-    'agentBoard.codexPath': agent,
+    ...(group === 'terminals'
+      ? { 'agentBoard.openIn': 'terminal', 'agentBoard.claudePath': agent, 'agentBoard.codexPath': agent }
+      : { 'agentBoard.claudePath': path.join(fakes, 'claude.js'), 'agentBoard.codexPath': path.join(fakes, 'codex.js') }),
     'workbench.startupEditor': 'none',
     'telemetry.telemetryLevel': 'off',
     'update.mode': 'none',
@@ -47,11 +50,12 @@ setTimeout(() => process.exit(0), 90_000);
 }
 
 /** Starts VS Code and resolves with its output once it has exited. */
-function launch({ out, user }, report) {
+function launch({ root, main, group, out, user }, report) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(VSCODE|ELECTRON)_/.test(name)));
   Object.assign(env, {
     AGENT_BOARD_TEST_OUT: out,
     AGENT_BOARD_TEST_REPORT: report,
+    AGENT_BOARD_TEST_GROUP: group,
     ANTHROPIC_API_KEY: 'must-not-arrive',
   });
   const child = spawn(process.env.VSCODE_BINARY || '/usr/share/code/code', [
@@ -91,26 +95,27 @@ function launch({ out, user }, report) {
   });
 }
 
-async function test() {
+async function test(group) {
+  const { root, main } = newRepo();
+  if (process.env.KEEP === '1') console.log(`Keeps ${root}`);
   const report = path.join(root, 'report.json');
-  const output = await launch(setUp(), report);
+  const output = await launch({ root, main, group, ...setUp(root, group) }, report);
   if (!fs.existsSync(report)) {
-    console.log('VS Code never wrote a report. The last lines of its output:');
+    console.log(`VS Code never wrote a report about ${group}. The last lines of its output:`);
     console.log(output.trimEnd().split('\n').slice(-30).join('\n'));
     return false;
   }
   const results = JSON.parse(fs.readFileSync(report, 'utf8'));
-  return STEPS.map((name) => {
+  return STEPS[group].map((name) => {
     const result = results.find((r) => r.name === name);
     console.log(result?.ok ? `ok      ${name}` : `FAILED  ${name}: ${result ? result.error : 'did not run'}`);
     return Boolean(result?.ok);
   }).every(Boolean);
 }
 
-test()
-  .then((passed) => { process.exitCode = passed ? 0 : 1; })
+Promise.all(Object.keys(STEPS).map(test))
+  .then((passed) => { process.exitCode = passed.every(Boolean) ? 0 : 1; })
   .catch((error) => { console.error(error); process.exitCode = 1; })
   .finally(() => {
-    if (process.env.KEEP === '1') console.log(`Kept ${root}`);
-    else cleanups.forEach((fn) => fn());
+    if (process.env.KEEP !== '1') cleanups.forEach((fn) => fn());
   });

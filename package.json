@@ -2,7 +2,7 @@
   "name": "agent-board",
   "displayName": "Agent Board",
   "description": "Run two coding agents on one Git project, each in its own folder and branch.",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "publisher": "local",
   "private": true,
   "license": "MIT",
@@ -14,7 +14,8 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onFileSystem:agent-board-original"
+    "onFileSystem:agent-board-original",
+    "onWebviewPanel:agentBoard.chatTab"
   ],
   "extensionKind": [
     "workspace"
@@ -34,6 +35,13 @@
           "title": "Agent Board",
           "icon": "media/icon.svg"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "agentBoardChat",
+          "title": "Agent Board",
+          "icon": "media/icon.svg"
+        }
       ]
     },
     "views": {
@@ -42,6 +50,13 @@
           "id": "agentBoard.tasks",
           "name": "Tasks",
           "icon": "media/icon.svg"
+        }
+      ],
+      "agentBoardChat": [
+        {
+          "type": "webview",
+          "id": "agentBoard.chat",
+          "name": "Chat"
         }
       ]
     },
@@ -57,7 +72,8 @@
         "command": "agentBoard.newTask",
         "title": "New Task",
         "category": "Agent Board",
-        "icon": "$(add)"
+        "icon": "$(add)",
+        "enablement": "workspaceFolderCount > 0"
       },
       {
         "command": "agentBoard.refresh",
@@ -66,10 +82,22 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "agentBoard.toggleGroups",
+        "title": "Group Tasks by State",
+        "category": "Agent Board",
+        "icon": "$(list-tree)"
+      },
+      {
         "command": "agentBoard.openAgent",
         "title": "Open Agent",
         "category": "Agent Board",
         "icon": "$(terminal)"
+      },
+      {
+        "command": "agentBoard.openInTab",
+        "title": "Open in a Tab",
+        "category": "Agent Board",
+        "icon": "$(multiple-windows)"
       },
       {
         "command": "agentBoard.reviewChanges",
@@ -82,6 +110,108 @@
         "title": "Hand Over for Review",
         "category": "Agent Board",
         "icon": "$(eye)"
+      },
+      {
+        "command": "agentBoard.stop",
+        "title": "Stop",
+        "category": "Agent Board",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "agentBoard.rename",
+        "title": "Rename",
+        "category": "Agent Board",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "agentBoard.pin",
+        "title": "Pin",
+        "category": "Agent Board",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "agentBoard.unpin",
+        "title": "Unpin",
+        "category": "Agent Board",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "agentBoard.markUnread",
+        "title": "Mark as Unread",
+        "category": "Agent Board",
+        "icon": "$(circle-filled)"
+      },
+      {
+        "command": "agentBoard.markDone",
+        "title": "Mark as Done",
+        "category": "Agent Board",
+        "icon": "$(check)"
+      },
+      {
+        "command": "agentBoard.restore",
+        "title": "Restore from Done",
+        "category": "Agent Board",
+        "icon": "$(history)"
+      },
+      {
+        "command": "agentBoard.compare",
+        "title": "Compare Tasks",
+        "category": "Agent Board",
+        "icon": "$(compare-changes)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.finish",
+        "title": "Finish Task",
+        "category": "Agent Board",
+        "icon": "$(git-merge)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.removeTask",
+        "title": "Remove Folder and Branch",
+        "category": "Agent Board",
+        "icon": "$(trash)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.openTerminal",
+        "title": "Open Terminal Here",
+        "category": "Agent Board",
+        "icon": "$(terminal-bash)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.openFolder",
+        "title": "Open Folder in New Window",
+        "category": "Agent Board",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "agentBoard.sideBySide",
+        "title": "Show Agents Side by Side",
+        "category": "Agent Board",
+        "icon": "$(split-horizontal)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.nextQuestion",
+        "title": "Next Question",
+        "category": "Agent Board",
+        "icon": "$(bell-dot)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.addToChat",
+        "title": "Add to Chat",
+        "category": "Agent Board",
+        "icon": "$(mention)"
+      },
+      {
+        "command": "agentBoard.usage",
+        "title": "Plan Usage",
+        "category": "Agent Board",
+        "icon": "$(dashboard)"
       }
     ],
     "menus": {
@@ -92,41 +222,145 @@
           "group": "navigation@1"
         },
         {
-          "command": "agentBoard.refresh",
+          "command": "agentBoard.sideBySide",
           "when": "view == agentBoard.tasks",
           "group": "navigation@2"
+        },
+        {
+          "command": "agentBoard.refresh",
+          "when": "view == agentBoard.tasks",
+          "group": "navigation@3"
+        },
+        {
+          "command": "agentBoard.toggleGroups",
+          "when": "view == agentBoard.tasks",
+          "group": "1_view@1"
+        },
+        {
+          "command": "agentBoard.nextQuestion",
+          "when": "view == agentBoard.tasks",
+          "group": "1_view@2"
+        },
+        {
+          "command": "agentBoard.compare",
+          "when": "view == agentBoard.tasks",
+          "group": "1_view@3"
+        },
+        {
+          "command": "agentBoard.usage",
+          "when": "view == agentBoard.tasks",
+          "group": "1_view@4"
         }
       ],
       "view/item/context": [
         {
           "command": "agentBoard.openAgent",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
           "group": "inline@1"
         },
         {
           "command": "agentBoard.reviewChanges",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
           "group": "inline@2"
         },
         {
           "command": "agentBoard.handOver",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
           "group": "inline@3"
         },
         {
           "command": "agentBoard.openAgent",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
           "group": "1_task@1"
         },
         {
-          "command": "agentBoard.reviewChanges",
-          "when": "view == agentBoard.tasks",
+          "command": "agentBoard.openInTab",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
           "group": "1_task@2"
         },
         {
-          "command": "agentBoard.handOver",
-          "when": "view == agentBoard.tasks",
+          "command": "agentBoard.reviewChanges",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
           "group": "1_task@3"
+        },
+        {
+          "command": "agentBoard.handOver",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "1_task@4"
+        },
+        {
+          "command": "agentBoard.stop",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bbusy\\b/",
+          "group": "1_task@5"
+        },
+        {
+          "command": "agentBoard.rename",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "2_list@1"
+        },
+        {
+          "command": "agentBoard.pin",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && !(viewItem =~ /\\bpinned\\b/)",
+          "group": "2_list@2"
+        },
+        {
+          "command": "agentBoard.unpin",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bpinned\\b/",
+          "group": "2_list@2"
+        },
+        {
+          "command": "agentBoard.markUnread",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "2_list@3"
+        },
+        {
+          "command": "agentBoard.markDone",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && !(viewItem =~ /\\bdone\\b/)",
+          "group": "2_list@4"
+        },
+        {
+          "command": "agentBoard.restore",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bdone\\b/",
+          "group": "2_list@4"
+        },
+        {
+          "command": "agentBoard.compare",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "3_finish@1"
+        },
+        {
+          "command": "agentBoard.finish",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "3_finish@2"
+        },
+        {
+          "command": "agentBoard.removeTask",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bmerged\\b/",
+          "group": "3_finish@3"
+        },
+        {
+          "command": "agentBoard.openTerminal",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "4_folder@1"
+        },
+        {
+          "command": "agentBoard.openFolder",
+          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
+          "group": "4_folder@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "agentBoard.addToChat",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "1_modification@9"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "agentBoard.addToChat",
+          "when": "resourceScheme == file",
+          "group": "5_chat@1"
         }
       ],
       "commandPalette": [
@@ -135,18 +369,74 @@
           "when": "false"
         },
         {
+          "command": "agentBoard.openInTab",
+          "when": "false"
+        },
+        {
           "command": "agentBoard.reviewChanges",
           "when": "false"
         },
         {
           "command": "agentBoard.handOver",
           "when": "false"
+        },
+        {
+          "command": "agentBoard.stop",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.rename",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.pin",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.unpin",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.markUnread",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.markDone",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.restore",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.openFolder",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.addToChat",
+          "when": "editorIsOpen && resourceScheme == file"
         }
       ]
     },
     "configuration": {
       "title": "Agent Board",
       "properties": {
+        "agentBoard.openIn": {
+          "type": "string",
+          "enum": [
+            "sideBar",
+            "tab",
+            "terminal"
+          ],
+          "enumDescriptions": [
+            "In the Agent Board side bar.",
+            "In an editor tab, so that two chats can be side by side.",
+            "The agent's own program in a terminal tab."
+          ],
+          "default": "sideBar",
+          "scope": "machine",
+          "description": "Where agents open."
+        },
         "agentBoard.claudePath": {
           "type": "string",
           "default": "claude",
@@ -164,9 +454,38 @@
           "default": "gpt-6.3-astra",
           "scope": "machine",
           "description": "The model Codex is asked to use."
+        },
+        "agentBoard.groupTasks": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Sort the tasks into groups by what they are doing."
+        },
+        "agentBoard.notifyWhenDone": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Show a message when a chat you are not looking at finishes or fails."
         }
       }
-    }
+    },
+    "keybindings": [
+      {
+        "command": "agentBoard.addToChat",
+        "key": "alt+shift+k",
+        "when": "editorTextFocus && editorHasSelection && resourceScheme == file"
+      },
+      {
+        "command": "agentBoard.newTask",
+        "key": "alt+shift+n",
+        "when": "agentBoard.ready && !terminalFocus"
+      },
+      {
+        "command": "agentBoard.nextQuestion",
+        "key": "alt+shift+q",
+        "when": "agentBoard.ready && !terminalFocus"
+      }
+    ]
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",

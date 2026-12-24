@@ -8,17 +8,31 @@ const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const gitLib = require('../../lib/git');
 const agentsLib = require('../../lib/agents');
+const { run: git } = require('../helpers');
 
-const STEPS = [
-  'the commands are registered',
-  'New Task starts Claude and Astra in their task folders',
-  'the two tabs are side by side in the editor area',
-  'a hostile description arrives unchanged and runs nothing',
-  'Review Changes opens the diff with the original text',
-  'Hand Over opens a read-only review beside the first tab',
-  'Open Agent does not start a second tab',
-  'Review Changes stays quick with 20,000 new files',
-];
+// Each group runs in a VS Code of its own, at the same time as the other.
+const STEPS = {
+  terminals: [
+    'the commands are registered',
+    'New Task starts Claude and Astra in their task folders',
+    'the two tabs are side by side in the editor area',
+    'a hostile description arrives unchanged and runs nothing',
+    'Review Changes opens the diff with the original text',
+    'Hand Over opens a read-only review beside the first tab',
+    'Open Agent does not start a second tab',
+    'Review Changes stays quick with 20,000 new files',
+    'Finish Task merges the work and removes the folder and branch',
+  ],
+  chats: [
+    'New Task shows the chats of Claude and Astra in the side bar',
+    'Open in tab puts two chats side by side',
+    'an answer in the chat reaches the agent',
+    'Hand Over shows a review chat in the side bar',
+    'closing a tab stops nothing, and the chat goes on in the side bar',
+    'the list takes groups and a pin',
+    'Show Agents Side by Side opens two chats in two columns',
+  ],
+};
 
 /** Waits up to 10 seconds for `check` to return something truthy. */
 async function until(check, what) {
@@ -33,7 +47,7 @@ async function until(check, what) {
 
 async function run() {
   const vscode = require('vscode');
-  const { AGENT_BOARD_TEST_OUT: out, AGENT_BOARD_TEST_REPORT: report } = process.env;
+  const { AGENT_BOARD_TEST_OUT: out, AGENT_BOARD_TEST_REPORT: report, AGENT_BOARD_TEST_GROUP: group } = process.env;
   const root = path.dirname(report);
   const project = vscode.workspace.workspaceFolders[0].uri.fsPath;
   const before = new Set(vscode.window.terminals);
@@ -49,6 +63,7 @@ async function run() {
     showInputBox: async (options) => answer(options.title),
     showQuickPick: async (items, options) => {
       const label = answer(options.title);
+      if (options.canPickMany) return (await items).filter((item) => label.includes(item.label));
       return (await items).find((item) => item.label === label);
     },
     showWarningMessage: async (message, options) => (options?.modal ? answer(message) : void notices.push(message)),
@@ -111,7 +126,32 @@ async function run() {
     return got;
   }
 
-  const steps = [
+  // The extension loaded this same module, so these are its own chats.
+  const findChat = (...args) => require('../../lib/chat').findChat(...args);
+  const eventsOf = (chat, type) => chat.log().events().filter((e) => e.type === type);
+  const chatTabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs)
+    .filter((tab) => tab.input instanceof vscode.TabInputWebview);
+  const chatColumn = (label) => until(() => vscode.window.tabGroups.all.find((group) =>
+    group.tabs.some((tab) => tab.label === label && tab.input instanceof vscode.TabInputWebview),
+  )?.viewColumn, `a chat tab "${label}"`);
+  const openIn = (place) =>
+    vscode.workspace.getConfiguration('agentBoard').update('openIn', place, vscode.ConfigurationTarget.Global);
+
+  async function newChat(name, agent, description) {
+    await command('newTask', { name, agent, text: description });
+    const { task } = await rowFor(name);
+    const chat = findChat(agent, task.folder);
+    assert.ok(chat, 'no chat opened');
+    await until(() => chat.isReady(), 'the page in the chat');
+    return chat;
+  }
+
+  const answered = async (chat) => {
+    await until(() => chat.status() === 'idle' && eventsOf(chat, 'text').length, 'an answer');
+    assert.deepEqual(eventsOf(chat, 'end'), []);
+  };
+
+  const terminals = [
     async () => {
       await vscode.extensions.getExtension('local.agent-board').activate();
       const commands = await vscode.commands.getCommands(true);
@@ -188,17 +228,96 @@ async function run() {
       assert.match(notices.join(), /first 300 of 20000 changed files/);
       assert.ok(seconds < 10, `took ${seconds} seconds`);
     },
+    async () => {
+      await newTask('done', 'claude', 'finish me');
+      const row = await rowFor('done');
+      const { folder, branch } = row.task;
+      // Its tab has to go first: an agent at work blocks finishing.
+      terminal('Claude: project-done').dispose();
+      await until(() => !terminal('Claude: project-done'), 'the tab to close');
+      fs.writeFileSync(path.join(folder, 'finished.txt'), 'x\n');
+      git(folder, 'add', '-A');
+      git(folder, 'commit', '-q', '-m', 'finished');
+      await command('finish', row, 'Merge', 'Remove Folder and Branch');
+      assert.equal(fs.existsSync(path.join(project, 'finished.txt')), true);
+      assert.equal(fs.existsSync(folder), false);
+      assert.equal(git(project, 'branch', '--list', branch), '');
+    },
   ];
 
+  const chats = [
+    async () => {
+      await vscode.extensions.getExtension('local.agent-board').activate();
+      const count = vscode.window.terminals.length;
+      await answered(await newChat('three', 'claude', 'say hello'));
+      await answered(await newChat('four', 'astra', 'say hello'));
+      assert.equal(vscode.window.terminals.length, count);
+      assert.deepEqual(chatTabs(), []);
+    },
+    async () => {
+      await openIn('tab');
+      try {
+        for (const name of ['three', 'four']) await command('openAgent', await rowFor(name));
+        const columns = [await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four')];
+        assert.notEqual(...columns);
+      } finally {
+        await openIn(undefined);
+      }
+    },
+    async () => {
+      const chat = await newChat('five', 'claude', 'run it');
+      await until(() => chat.status() === 'needs you', 'a question');
+      const [ask] = chat.log().openAsks();
+      chat.answer(ask.id, 'allow');
+      await until(() => chat.status() === 'idle', 'the end of the turn');
+      assert.equal(eventsOf(chat, 'tool')[0].output, 'hello\n');
+    },
+    async () => {
+      const row = await rowFor('five');
+      fs.writeFileSync(path.join(row.task.folder, 'new.txt'), 'new\n');
+      await command('handOver', row);
+      const review = findChat('astra', row.task.folder, true);
+      assert.ok(review);
+      await until(() => review.isReady(), 'the page in the review');
+    },
+    async () => {
+      const row = await rowFor('four');
+      const chat = findChat('astra', row.task.folder);
+      await vscode.window.tabGroups.close(chatTabs().find((tab) => tab.label === 'Astra: project-four'));
+      await command('openAgent', row);
+      assert.equal(findChat('astra', row.task.folder), chat);
+      await until(() => chat.isReady(), 'the page in the side bar');
+      await chat.send('and again');
+      await until(() => chat.status() === 'idle' && eventsOf(chat, 'user').length === 2, 'the second answer');
+    },
+    async () => {
+      // VS Code refuses items it does not understand; the list is shown to make it build them.
+      await vscode.commands.executeCommand('agentBoard.tasks.focus');
+      await command('pin', await rowFor('three'));
+      await command('markDone', await rowFor('four'));
+      await command('toggleGroups');
+      await command('toggleGroups');
+      await command('restore', await rowFor('four'));
+      await command('unpin', await rowFor('three'));
+    },
+    async () => {
+      await vscode.window.tabGroups.close(chatTabs());
+      await command('sideBySide', undefined, ['three', 'four']);
+      assert.notEqual(await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four'));
+    },
+  ];
+
+  const steps = { terminals, chats }[group];
+  const names = STEPS[group];
   const results = [];
   try {
     for (const [index, step] of steps.entries()) {
       try {
         await step();
-        results.push({ name: STEPS[index], ok: true });
+        results.push({ name: names[index], ok: true });
       } catch (error) {
         const asked = errors.length ? ` (${errors.join('; ')})` : '';
-        results.push({ name: STEPS[index], ok: false, error: `${error.message}${asked}` });
+        results.push({ name: names[index], ok: false, error: `${error.message}${asked}` });
       }
       // Written after every step, so a run that is stopped for taking too long still says how far it got.
       fs.writeFileSync(report, JSON.stringify(results, null, 2));

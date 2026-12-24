@@ -1,0 +1,273 @@
+'use strict';
+
+// A stand-in for VS Code. It records which tabs, chats and diffs the extension asks for.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
+
+// Programs called `claude` and `codex` that only have to exist: these tests never start them.
+const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-bin-'));
+for (const name of ['claude', 'codex']) fs.writeFileSync(path.join(bin, name), '#!/bin/sh\n', { mode: 0o755 });
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+process.on('exit', () => fs.rmSync(bin, { recursive: true, force: true }));
+
+let vscode; // The stand-in for the running test. The extension asks for it with require('vscode').
+const realLoad = Module._load;
+Module._load = (request, ...rest) => (request === 'vscode' ? vscode : realLoad(request, ...rest));
+
+class Uri {
+  constructor(parts) { Object.assign(this, { scheme: '', path: '', query: '' }, parts); }
+  static file(p) { return new Uri({ scheme: 'file', path: p }); }
+  static from(parts) { return new Uri(parts); }
+  static joinPath(base, ...parts) { return new Uri({ ...base, path: path.join(base.path, ...parts) }); }
+  static parse(text) { return new Uri({ scheme: /^([a-z][\w+.-]*):/i.exec(text)?.[1].toLowerCase(), text }); }
+  get fsPath() { return this.path; }
+}
+
+/**
+ * A chat's tab, or the chat view in the side bar. `tell` does what the page in it would do, with
+ * the key of the chat it was last told to draw; `posted` is what the page was sent.
+ */
+class Panel {
+  constructor(type, title, column) {
+    Object.assign(this, { type, title, column, visible: true, shown: 0, posted: [], closed: false });
+    this.webview = {
+      cspSource: 'self-source',
+      asWebviewUri: (uri) => uri.path,
+      postMessage: (message) => { this.posted.push(structuredClone(message)); },
+      onDidReceiveMessage: (handler) => { this.receive = handler; },
+    };
+  }
+  tell(message) {
+    if (!message || typeof message !== 'object' || message.type === 'ready') return this.receive(message);
+    return this.receive({ key: this.posted.findLast((m) => m.type === 'init')?.key, ...message });
+  }
+  onDidChangeVisibility(handler) { this.viewChanged = handler; }
+  show() {
+    this.shown += 1;
+    this.visible = true;
+  }
+  onDidChangeViewState(handler) { this.viewChanged = handler; }
+  onDidDispose(handler) { this.disposed = handler; }
+  reveal() { this.shown += 1; }
+  dispose() {
+    if (this.closed) return;
+    this.closed = true;
+    this.disposed?.();
+  }
+  events(type) { return this.posted.filter((m) => m.type === 'event' && m.event.type === type).map((m) => m.event); }
+}
+
+/** Starts the extension on `folder`. `answers` are given, in order, to whatever it asks. */
+function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map(), global = new Map(), chats } = {}) {
+  const board = {
+    terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], commands: {},
+    refreshes: 0, executed: [], settings, memory, global,
+    press: undefined, // The button clicked on the next message that is not modal.
+  };
+  const closed = [];
+  const state = (map) => ({
+    get: (key) => structuredClone(map.get(key)),
+    update: (key, value) => { map.set(key, structuredClone(value)); },
+  });
+  const button = (message, items) => {
+    board.infos.push(message);
+    return Promise.resolve(items.includes(board.press) ? board.press : undefined);
+  };
+  const answer = (kind, detail) => {
+    board.asked.push({ kind, ...detail });
+    assert.ok(board.answers.length, `unexpected question: ${JSON.stringify(detail)}`);
+    return board.answers.shift();
+  };
+  const listen = () => ({ dispose() {} });
+  board.view = { selection: [], message: undefined, onDidChangeVisibility: listen, dispose() {} };
+  vscode = {
+    Uri,
+    Disposable: { from: (...parts) => ({ dispose: () => parts.forEach((part) => part.dispose()) }) },
+    ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2 },
+    FileType: { File: 1 },
+    RelativePattern: class { constructor(base, pattern) { Object.assign(this, { base, pattern }); } },
+    env: { openExternal: (uri) => board.opened.push(uri.text), clipboard: { writeText: async (text) => { board.clipboard = text; } } },
+    ThemeIcon: class { constructor(id, color) { Object.assign(this, { id, color }); } },
+    ThemeColor: class { constructor(id) { this.id = id; } },
+    TreeItem: class { constructor(label, collapsibleState = 0) { Object.assign(this, { label, collapsibleState }); } },
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    ConfigurationTarget: { Global: 1 },
+    ProgressLocation: { Notification: 15 },
+    EventEmitter: class { event = listen; fire() { board.refreshes += 1; } dispose() {} },
+    window: {
+      terminals: board.terminals,
+      tabGroups: { all: tabGroups },
+      createTreeView: (id, options) => { board.provider = options.treeDataProvider; return board.view; },
+      createStatusBarItem: () => {
+        board.status = { visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, dispose() {} };
+        return board.status;
+      },
+      createTerminal: (options) => {
+        const terminal = {
+          name: options.name, options, shown: 0, state: { isInteractedWith: false },
+          show() { this.shown += 1; }, dispose() { this.disposed = true; },
+        };
+        board.terminals.push(terminal);
+        return terminal;
+      },
+      createWebviewPanel: (type, title, column) => {
+        const panel = new Panel(type, title, column);
+        board.panels.push(panel);
+        return panel;
+      },
+      registerWebviewViewProvider: (id, provider) => { board.viewProvider = provider; return listen(); },
+      registerWebviewPanelSerializer: (type, serializer) => { board.serializer = serializer; return listen(); },
+      showSaveDialog: async () => {
+        const file = answer('save', {});
+        return file && Uri.file(file);
+      },
+      showTextDocument: (uri) => board.opened.push(uri.path),
+      showInputBox: async (options) => answer('input', { title: options.title, value: options.value }),
+      showQuickPick: async (items, options) => {
+        const label = answer('pick', { title: options.title, labels: items.map((i) => i.label), items });
+        if (options.canPickMany) return label && items.filter((i) => label.includes(i.label));
+        return items.find((i) => i.label === label);
+      },
+      showWarningMessage: async (message, options, ...items) => {
+        if (options?.modal) return answer('warning', { message, detail: options.detail, buttons: items });
+        return button(message, [options, ...items]);
+      },
+      showErrorMessage: (message) => board.errors.push(message),
+      showInformationMessage: (message, ...items) => button(message, items),
+      withProgress: (options, work) => work(),
+      onDidOpenTerminal: listen,
+      onDidCloseTerminal: (handler) => {
+        closed.push(handler);
+        board.closed = (terminal) => closed.forEach((each) => each(terminal));
+        return listen();
+      },
+      onDidStartTerminalShellExecution: (handler) => { board.shellStarted = (terminal) => handler({ terminal }); return listen(); },
+      onDidEndTerminalShellExecution: (handler) => { board.shellEnded = (terminal) => handler({ terminal }); return listen(); },
+    },
+    workspace: {
+      workspaceFolders: folder ? [{ uri: Uri.file(folder) }] : undefined,
+      getConfiguration: () => ({ get: (key) => settings[key], update: async (key, value) => { settings[key] = value; } }),
+      onDidChangeConfiguration: listen,
+      registerFileSystemProvider: (scheme, provider) => {
+        for (const name of ['stat', 'readFile', 'readDirectory', 'createDirectory', 'writeFile', 'delete', 'rename']) {
+          assert.equal(typeof provider[name], 'function', `VS Code needs ${name}`);
+        }
+        board.originals = provider;
+        return listen();
+      },
+      onDidChangeWorkspaceFolders: listen,
+    },
+    commands: {
+      registerCommand: (id, handler) => { board.commands[id] = handler; return listen(); },
+      executeCommand: async (id, ...args) => {
+        board.executed.push([id, ...args]);
+        if (id === 'vscode.changes') board.diffs.push(args);
+        if (id === 'agentBoard.chat.focus') board.focusChat();
+        return board.commands[id]?.(...args);
+      },
+    },
+  };
+  // Every file that asks for `vscode` is loaded again, so that it gets this stand-in.
+  for (const file of ['extension', 'lib/tabs', 'lib/chat', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
+    delete require.cache[require.resolve(`../${file}.js`)];
+  }
+  if (chats) {
+    const file = require.resolve('../lib/chat.js');
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: chats };
+  }
+  const extension = require('../extension.js');
+  extension.activate({
+    subscriptions: [],
+    extensionUri: Uri.file(path.join(__dirname, '..')),
+    globalStorageUri: Uri.file(storage),
+    workspaceState: state(memory),
+    globalState: state(global),
+  });
+  /** Shows the chat view in the side bar, which VS Code makes the first time. */
+  board.focusChat = () => {
+    if (board.sideBar) return board.sideBar.show();
+    board.sideBar = new Panel('agentBoard.chat', 'Chat');
+    board.viewProvider.resolveWebviewView(board.sideBar);
+  };
+  board.window = vscode.window;
+  board.deactivate = extension.deactivate;
+  // What the list shows now; `rows` and `items` are as after Refresh.
+  const flat = async () => (await board.provider.getChildren()).flatMap((row) => row.rows || [row]);
+  board.shownItems = async () => (await flat()).map((row) => board.provider.getTreeItem(row));
+  board.rows = async () => {
+    await board.commands['agentBoard.refresh']();
+    return flat();
+  };
+  /** The headings, each with the titles under it. */
+  board.groups = async () => {
+    await board.commands['agentBoard.refresh']();
+    return (await board.provider.getChildren()).map((group) =>
+      [group.label, group.rows.map((row) => board.provider.getTreeItem(row).label)]);
+  };
+  board.items = async () => (await board.rows()).map((row) => board.provider.getTreeItem(row));
+  board.run = (name, row, ...answers) => {
+    board.answers = answers;
+    return board.commands[`agentBoard.${name}`](row);
+  };
+  return board;
+}
+
+/**
+ * Stands in for lib/chat.js where a test is about the list: it holds chats in the state the test
+ * puts them in, and records what the board asks of them.
+ */
+function fakeChats() {
+  const all = new Map();
+  const key = (agent, folder, isReview = false) => JSON.stringify([folder, agent, isReview]);
+  const fake = {
+    calls: [],
+    handlers: {},
+    known: { claude: null, astra: null },
+    /** A chat of `task` in the state `about`: status, unread, failed, lastText, running. */
+    add(task, agent, about = {}, isReview = false) {
+      const chat = {
+        task, agent, isReview,
+        state: { status: 'idle', unread: false, failed: false, running: true, ...about },
+        status: () => chat.state.status,
+        summary: () => ({ unread: chat.state.unread, failed: chat.state.failed, lastText: chat.state.lastText, at: chat.state.at }),
+        stop: () => fake.calls.push(['stop', agent]),
+        show: () => fake.calls.push(['show', agent, task.branch]),
+        markUnread: () => { chat.state.unread = true; },
+      };
+      all.set(key(agent, task.folder, isReview), chat);
+      return chat;
+    },
+    /** As when a chat's state changes while the extension runs. */
+    change(chat, about) {
+      Object.assign(chat.state, about);
+      fake.handlers.onChange(chat);
+    },
+    setUp: (context, handlers) => { fake.handlers = handlers; return { dispose() {} }; },
+    findChat: (agent, folder, isReview) => all.get(key(agent, folder, isReview)),
+    getChat: (task, agent, isReview) => fake.findChat(agent, task.folder, isReview) || fake.add(task, agent, { running: false }, isReview),
+    workingChat: (folder) => [...all.values()].find((c) => c.task.folder === folder && !c.isReview && c.state.running),
+    waiting: () => [...all.values()].filter((c) => c.status() === 'needs you').length,
+    showChat: (task, agent) => fake.calls.push(['showChat', agent, task.branch]),
+    showStart: () => fake.calls.push(['showStart']),
+    openInTab: (task, agent, isReview) => fake.calls.push(['openInTab', agent, task.branch, isReview]),
+    redrawTitles: () => fake.calls.push(['redrawTitles']),
+    startChat: (task, agent, isReview, what) => fake.calls.push(['startChat', agent, task.branch, what]),
+    openSideBySide: (list) => fake.calls.push(['sideBySide', list.map((c) => `${c.agent} ${c.task.branch}`)]),
+    insert: (text) => fake.calls.push(['insert', text]),
+    endTask: (folder) => {
+      fake.calls.push(['endTask', folder]);
+      for (const [id, chat] of all) if (chat.task.folder === folder) all.delete(id);
+    },
+    limits: () => fake.known,
+    refreshLimits: async () => fake.calls.push(['refreshLimits']),
+    closeAll: async () => {},
+  };
+  return fake;
+}
+
+module.exports = { start, Panel, fakeChats };

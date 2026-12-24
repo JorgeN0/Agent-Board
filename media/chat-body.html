@@ -1,0 +1,75 @@
+<header class="head" id="head">
+  <span class="state" id="state" data-state="idle"><span class="dot" aria-hidden="true"></span><span id="state-word">Idle</span></span>
+  <div class="who">
+    <span class="title" id="title"></span>
+    <span class="branch" id="branch"></span>
+    <span class="badge" id="review" title="read-only review" hidden>read-only review</span>
+  </div>
+  <nav class="actions" aria-label="Task actions">
+    <button type="button" class="quiet" data-action="reviewChanges" data-icon="changes" title="Changes" aria-label="Changes"><span class="label">Changes</span></button>
+    <button type="button" class="quiet" data-action="handOver" data-icon="handover" title="Hand over for review" aria-label="Hand over"><span class="label">Hand over</span></button>
+    <button type="button" class="quiet" data-action="workChat" data-icon="back" title="Back to the chat that does the work" aria-label="Back to the chat that does the work"><span class="label">Back to work</span></button>
+    <button type="button" class="quiet" data-action="newChat" data-icon="plus" title="New conversation" aria-label="New conversation"><span class="label">New conversation</span></button>
+    <button type="button" class="quiet" id="more" data-icon="more" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"></button>
+  </nav>
+</header>
+<div class="find" id="find" role="search" hidden>
+  <input type="text" id="find-input" aria-label="Find in this chat" placeholder="Find in this chat">
+  <span class="muted" id="find-count" aria-live="polite"></span>
+  <button type="button" class="quiet small" id="find-previous" data-icon="up" title="Previous match (Shift+Enter)" aria-label="Previous match"></button>
+  <button type="button" class="quiet small" id="find-next" data-icon="down" title="Next match (Enter)" aria-label="Next match"></button>
+  <button type="button" class="quiet small" id="find-close" data-icon="close" title="Close (Escape)" aria-label="Close find"></button>
+</div>
+<div class="view">
+  <main class="scroll" id="scroll" tabindex="-1" aria-label="Conversation">
+    <div class="empty" id="empty" hidden>
+      <p id="empty-text"></p>
+    </div>
+    <div class="start" id="start" hidden>
+      <label class="startlabel" for="start-input">What should be done?</label>
+      <textarea id="start-input" rows="4" placeholder="Fix the total in the shopping cart"></textarea>
+      <label for="start-name">Short name (optional)</label>
+      <input type="text" id="start-name" maxlength="40">
+      <div class="thumbs" id="start-thumbs" hidden></div>
+      <p class="refused" id="start-refused" role="status" hidden></p>
+      <fieldset class="whom">
+        <legend>Who should do it?</legend>
+        <label><input type="radio" name="whom" id="who-claude" value="claude" checked> Claude</label>
+        <label><input type="radio" name="whom" id="who-astra" value="astra"> Astra</label>
+        <label><input type="radio" name="whom" id="who-both" value="both"> Both</label>
+      </fieldset>
+      <div class="tools">
+        <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+        <button type="button" class="quiet pick" id="start-model" aria-haspopup="menu" aria-expanded="false"></button>
+        <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
+      </div>
+      <p class="refused" id="start-note" role="status" hidden></p>
+      <div id="start-menu"></div>
+      <button type="button" class="primary" id="start-go">Start</button>
+      <div class="limits" id="start-limits"></div>
+      <input type="file" id="start-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+    </div>
+    <div class="log" id="log"></div>
+  </main>
+  <button type="button" class="jump" id="jump" data-icon="down" hidden>Jump to latest</button>
+</div>
+<footer class="bottom">
+  <div class="queue" id="queue" role="region" aria-label="Messages waiting to be sent" hidden></div>
+  <div class="pinned" id="pinned" role="region" aria-label="Waiting for your answer" hidden></div>
+  <div class="popup" id="popup"></div>
+  <div class="composer" id="composer">
+    <div class="thumbs" id="thumbs" hidden></div>
+    <textarea id="input" rows="1" aria-label="Message" aria-describedby="hint"></textarea>
+    <div class="tools">
+      <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+      <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
+      <button type="button" class="quiet pick" id="model" aria-haspopup="menu" aria-expanded="false" hidden></button>
+      <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
+      <button type="button" class="primary send" id="send"></button>
+    </div>
+  </div>
+  <input type="file" id="picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+  <p class="refused" id="refused" role="status" hidden></p>
+  <div class="foot"><span id="hint"></span><span class="meters"><span id="context"></span><span class="limits" id="limits"></span></span></div>
+</footer>
+<div class="sr" id="live" aria-live="assertive"></div>

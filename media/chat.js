@@ -1,0 +1,385 @@
+'use strict';
+
+// Puts the page together: draws the conversation and sends what the user does to the host.
+
+(() => {
+  const ui = window.AgentBoardUI;
+  const { vscode, h, icon, post, menu, visible, askCard, createView } = ui;
+  const transcript = window.AgentBoardTranscript;
+  const byId = (id) => document.getElementById(id);
+  const scroller = byId('scroll');
+  const log = byId('log');
+  const pinned = byId('pinned');
+  const input = byId('input');
+  const send = byId('send');
+  const jump = byId('jump');
+  const bottom = byId('popup');
+
+  const NO_TASK = { name: '', agentLabel: 'the agent', isReview: false };
+  const AGENTS = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }];
+  let task = NO_TASK;
+  let agents = AGENTS;
+  let about = {}; // agent -> what its program offers
+  let limits = {}; // agent -> use of its subscription
+  let inited = false;
+  const drafts = { ...vscode.getState()?.drafts };
+  const sentImages = new Map(); // key -> the images of the last message, in case it was not sent
+  let state = transcript.create();
+  const views = new Map(); // entry -> its node and the function that brings it up to date
+  let pin; // The first open question, shown above the message box: { entry, node }
+  const dirty = new Set();
+  let frame = 0;
+  let follow = true;
+  let queueShown; // The list the queue was drawn from.
+  let limitsShown = '';
+
+  ui.holdStill = () => { follow = false; };
+  ui.otherLabel = () => agents.find((a) => a.id !== task.agent)?.label || 'the other agent';
+
+  // ---------------------------------------------------------------- The page around them
+
+  function draw(entry) {
+    let view = views.get(entry);
+    if (!view) {
+      view = createView(entry);
+      view.node.classList.add('entry');
+      views.set(entry, view);
+      log.append(view.node);
+    }
+    view.update();
+  }
+
+  function drawPins() {
+    const open = transcript.openAsks(state);
+    const [first] = open;
+    const before = pin;
+    if (pin && pin.entry !== first) {
+      const hadFocus = pin.node.contains(document.activeElement);
+      pin.node.remove();
+      pin = undefined;
+      if (hadFocus) input.focus();
+    }
+    if (first && !pin) {
+      pin = { entry: first, node: askCard(first) };
+      pinned.append(pin.node);
+      const word = { plan: 'A plan to approve', question: 'A question for you' }[first.kind] || 'Permission needed';
+      byId('live').textContent = `${word}: ${visible(first.title || '')}`;
+    }
+    if (pin) pin.node.querySelector('.count').textContent = open.length > 1 ? `1 of ${open.length}` : '';
+    pinned.hidden = !first;
+    if (!first) byId('live').textContent = '';
+    if (pin !== before) fit();
+  }
+
+  function drawChrome() {
+    const none = task === NO_TASK;
+    const [name, word] = state.ended ? ['ended', 'Ended'] : pin ? ['ask', 'Needs you']
+      : state.busy ? ['working', 'Working'] : ['idle', 'Idle'];
+    byId('state').title = word;
+    byId('state').dataset.state = name;
+    byId('state-word').textContent = word;
+
+    byId('empty').hidden = !inited || none || !!state.entries.length;
+    byId('empty-text').textContent = task.isReview ? `Ask ${task.agentLabel} what to look at in these changes.`
+      : `Tell ${task.agentLabel} what to do in this task.`;
+
+    const text = input.value.trim();
+    input.placeholder = `Message ${task.agentLabel}`;
+    const stop = state.busy && !text && !images.count();
+    const action = stop ? 'Stop' : 'Send';
+    if (send.dataset.mode !== action) {
+      send.dataset.mode = action;
+      send.replaceChildren(icon(stop ? 'stop' : 'send'));
+      send.setAttribute('aria-label', action);
+      send.title = stop ? 'Stop (Esc)' : 'Send (Enter)';
+    }
+    send.disabled = !stop && !text;
+
+    byId('hint').textContent = state.ended ? `${task.agentLabel}'s program has stopped. A message starts it again.`
+      : !text && images.count() ? 'Write a few words to go with the images.'
+        : !state.busy ? 'Enter to send · Shift+Enter for a new line'
+          : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
+    const { used, size } = state.usage || {};
+    const context = byId('context');
+    context.replaceChildren(...(size ? [h('span', 'context-word', 'Context '), `${Math.min(100, Math.round((used / size) * 100))}%`] : []));
+    context.title = size ? `How full ${task.agentLabel}'s memory of this conversation is: ${used} of ${size} tokens` : '';
+
+    picks.draw();
+    byId('composer').dataset.mode = task.isReview ? '' : state.options?.mode || 'ask';
+    if (queueShown !== state.queue) {
+      queueShown = state.queue;
+      ui.drawQueue(byId('queue'), state.queue);
+    }
+    const next = JSON.stringify([agents, limits]);
+    if (next !== limitsShown) {
+      limitsShown = next;
+      ui.drawLimits(byId('limits'), agents, limits);
+      ui.drawLimits(byId('start-limits'), agents, limits);
+    }
+  }
+
+  const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; };
+
+  function flush() {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    for (const entry of dirty) draw(entry);
+    const added = dirty.size > 0;
+    dirty.clear();
+    drawPins();
+    drawChrome();
+    if (follow) toBottom();
+    else if (added) jump.hidden = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+  }
+
+  const schedule = () => { frame ||= requestAnimationFrame(flush); };
+
+  function receive(event) {
+    for (const entry of transcript.apply(state, event)) dirty.add(entry);
+    // News of either agent can reach any page, also the start page.
+    const of = event.agent || task.agent;
+    if (event.type === 'about') {
+      about[of] = state.about;
+      if (task === NO_TASK) start.draw();
+    }
+    if (event.type === 'limits') limits[of] = state.limits;
+  }
+
+  function init(message) {
+    inited = true;
+    if (message.key !== ui.key) ui.closeMenu(); // The same page is also drawn again, as news arrives.
+    task = message.task || NO_TASK;
+    ui.key = message.key;
+    vscode.setState({ chat: message.chat, drafts });
+    state = transcript.create();
+    views.clear();
+    ui.forgetHeld();
+    ui.forgetAnswers();
+    suggest.close();
+    find.close();
+    pin = undefined;
+    queueShown = undefined;
+    dirty.clear();
+    log.replaceChildren();
+    pinned.replaceChildren();
+    if (message.agents?.length) agents = message.agents;
+    // For a chat, what its program offers; without one, that of each agent.
+    const offers = message.about;
+    if (offers?.models || offers?.modes || offers?.commands) about[task.agent] = offers;
+    else Object.assign(about, offers);
+    Object.assign(limits, message.limits);
+    const sideBar = message.place === 'sideBar';
+    document.body.classList.toggle('sideBar', sideBar);
+    document.body.classList.toggle('none', !message.task);
+    byId('title').textContent = `${task.agentLabel}${sideBar && task.isReview ? ' review' : ''} · ${task.name}`;
+    byId('title').title = byId('title').textContent;
+    byId('branch').textContent = task.branch || '';
+    byId('branch').title = task.branch || '';
+    byId('review').hidden = !task.isReview;
+    const action = (name) => document.querySelector(`[data-action="${name}"]`);
+    action('handOver').hidden = task.isReview;
+    action('workChat').hidden = !task.isReview;
+    const again = task.isReview ? 'Review again' : 'New conversation';
+    action('newChat').title = again;
+    action('newChat').setAttribute('aria-label', again);
+    action('newChat').querySelector('.label').textContent = again;
+    for (const event of message.events || []) receive(event);
+    if (message.options) receive({ type: 'options', ...message.options });
+    images.show(ui.key);
+    input.value = drafts[ui.key] || '';
+    if (message.task) start.hide();
+    else start.show();
+    fit();
+    follow = true;
+    jump.hidden = true;
+    flush();
+  }
+
+  // ---------------------------------------------------------------- What the user does
+
+  function fit() {
+    input.style.height = 'auto';
+    const style = getComputedStyle(input);
+    const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const line = parseFloat(style.lineHeight);
+    // Ten lines, or 30% of the height if that is less, but always one. A question in a low view
+    // needs the room more than a long draft does.
+    const most = pin && innerHeight <= 420 ? line + extra
+      : Math.max(line + extra, Math.min(line * 10 + extra, innerHeight * 0.3));
+    input.style.height = `${Math.min(input.scrollHeight, most)}px`;
+    input.style.overflowY = input.scrollHeight > most ? 'auto' : 'hidden';
+  }
+
+  function keepDraft(of, text) {
+    if (text) drafts[of] = text;
+    else delete drafts[of];
+    vscode.setState({ ...vscode.getState(), drafts });
+  }
+
+  function edited() {
+    keepDraft(ui.key, input.value);
+    fit();
+    drawChrome();
+  }
+
+  function submit() {
+    const text = input.value.trim();
+    const attached = images.message();
+    if (!text || !attached) return;
+    suggest.close();
+    post('send', { text, images: attached });
+    sentImages.set(ui.key, images.take());
+    input.value = '';
+    follow = true;
+    edited();
+    toBottom();
+  }
+
+  const action = (name) => post('action', { name });
+
+  const images = ui.attachments({
+    thumbs: byId('thumbs'), refused: byId('refused'), attach: byId('attach'), file: byId('picker'),
+    target: byId('composer'),
+    allowed: () => ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false,
+    changed: () => drawChrome(),
+  });
+  const picks = ui.pickers({
+    model: byId('model'), mode: byId('mode'), container: bottom,
+    get: () => ({ agent: task.agent || 'claude', about, options: state.options || {}, noMode: task.isReview }),
+    set(options) {
+      state.options = options;
+      post('setOptions', { options: { model: options.model, effort: options.effort, mode: options.mode } });
+      drawChrome();
+    },
+  });
+  const suggest = ui.suggestions({
+    input,
+    container: bottom,
+    commands: () => about[task.agent]?.commands,
+    edited,
+    run(name) {
+      if (name === 'model') picks.openModels();
+      else if (name === 'plan') picks.setMode('plan');
+      else action({ new: 'newChat', review: task.isReview ? 'newChat' : 'handOver' }[name] || name);
+    },
+  });
+  const start = ui.startPage({
+    about: () => about,
+    draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
+  });
+  const find = ui.findBar({ log, onShow: () => { follow = false; } });
+
+  function moreMenu() {
+    const item = (label, name) => ({ label, run: () => action(name) });
+    menu(byId('more'), byId('head'), 'More actions', [{
+      items: [
+        item('New task', 'newTask'),
+        ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
+        item('Past conversations', 'history'),
+        item('Continue in a copy of this conversation', 'fork'),
+        item('Summarize to free up memory', 'compact'),
+        item('Save as a file', 'export'),
+        { label: 'Find in this chat', run: () => find.open() },
+        item('Agents side by side', 'sideBySide'),
+        ...(document.body.classList.contains('sideBar') ? [item('Open in an editor tab', 'openInTab')] : []),
+        item('Open in terminal', 'openInTerminal'),
+      ],
+    }]);
+  }
+
+  input.addEventListener('input', () => {
+    edited();
+    suggest.update();
+  });
+  input.addEventListener('keydown', (event) => {
+    if (suggest.key(event)) return;
+    if (event.key === 'Tab' && event.shiftKey) {
+      if (picks.nextMode()) event.preventDefault();
+      return;
+    }
+    // keyCode 229: the Enter that only finishes composing a character in an input method.
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    submit();
+  });
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && task !== NO_TASK) {
+      event.preventDefault();
+      find.open();
+    } else if (event.key === 'Escape' && !event.defaultPrevented && state.busy && !event.isComposing && !event.repeat) {
+      post('stop');
+    }
+  });
+  send.addEventListener('click', (event) => {
+    // After sending, this button becomes Stop: the second click of a double click must not stop.
+    if (event.detail > 1) return;
+    if (send.dataset.mode === 'Stop') post('stop');
+    else submit();
+    input.focus();
+  });
+  // The same list as for a typed "@".
+  byId('file').addEventListener('click', () => {
+    const { selectionStart: from, selectionEnd: to } = input;
+    const space = from && !/\s/.test(input.value[from - 1]) ? ' ' : '';
+    input.setRangeText(`${space}@`, from, to, 'end');
+    input.focus();
+    edited();
+    suggest.update();
+  });
+  byId('more').addEventListener('click', moreMenu);
+  for (const node of document.querySelectorAll('[data-action]')) {
+    node.addEventListener('click', () => action(node.dataset.action));
+  }
+  for (const node of document.querySelectorAll('[data-icon]')) node.prepend(icon(node.dataset.icon));
+
+  scroller.addEventListener('scroll', () => {
+    follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    if (follow) jump.hidden = true;
+  });
+  jump.addEventListener('click', () => {
+    follow = true;
+    jump.hidden = true;
+    toBottom();
+  });
+  // The message box growing or a question appearing must not hide the newest text.
+  const resized = new ResizeObserver(() => { if (follow) toBottom(); });
+  resized.observe(scroller);
+  resized.observe(log);
+  window.addEventListener('resize', fit);
+
+  window.addEventListener('message', ({ data }) => {
+    if (data.type === 'init') init(data);
+    else if (data.type === 'event') {
+      receive(data.event);
+      schedule();
+    } else if (data.type === 'completions') {
+      if (data.key === ui.key) suggest.completions(data);
+    } else if (data.type === 'notSent' && !data.key) {
+      start.failed(data.text); // No task was made: the start page still has the text and the images.
+    } else if (data.type === 'notSent') {
+      images.restore(data.key, sentImages.get(data.key));
+      if (data.key !== ui.key) {
+        if (!drafts[data.key]) keepDraft(data.key, data.text);
+      } else if (!input.value) {
+        input.value = data.text;
+        edited();
+      }
+    } else if (data.type === 'insert' && data.key === ui.key) {
+      const box = task === NO_TASK ? start.input : input;
+      box.setRangeText(data.text, box.selectionStart, box.selectionEnd, 'end');
+      box.focus();
+      if (box === input) {
+        images.put(data.images || []);
+        edited();
+      } else {
+        start.put(data.images || []);
+        start.edited();
+      }
+    }
+  });
+
+  document.body.classList.add('none');
+  fit();
+  drawChrome();
+  post('ready');
+})();

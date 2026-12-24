@@ -1,0 +1,160 @@
+# How the chats work
+
+A chat is a conversation with one agent about one task, in the side bar or in editor tabs. It runs the unmodified `claude` or `codex` program over stdin and stdout.
+
+```
+claude  <->  lib/claude-session.js  \
+                                      >  events  >  lib/conversation.js  >  lib/chat.js  <->  media/ (the page)
+codex   <->  lib/codex-session.js   /
+```
+
+The rules in CLAUDE.md apply everywhere.
+
+| File | Does |
+|---|---|
+| `lib/claude-session.js`, `lib/codex-session.js` | One program's protocol. No other file knows it |
+| `lib/conversation.js` | Keeps and saves the events, starts and ends the program, queues messages, takes checkpoints |
+| `lib/chat.js` | The set of chats, `mayStart`, what a page is told, what the board may ask for |
+| `lib/chat-actions.js` | What the user does in a page |
+| `lib/chat-agents.js` | What is true per agent and not per chat: what its program offers, and the limits |
+| `lib/chat-content.js` | Pictures, `@` file search, export as Markdown |
+| `lib/chat-pages.js` | The side bar page and the tabs, side by side, the content security policy |
+| `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
+| `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
+| `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
+
+A conversation goes on whether or not a page shows it. A program starts with the first message. An idle program that no page shows is ended after 10 minutes, and the next message continues the conversation.
+
+## Sessions
+
+```js
+startClaudeSession({ program, args, env, cwd, isReview, options, onEvent })          // resume and fork are in args
+startCodexSession({ program, args, env, cwd, model, isReview, resume, fork, options, earlier, onEvent })
+// both return { send(text, images), answer(id, choice, more), setOptions(options), stop(), compact(), refresh(), dispose(now) }
+```
+
+- `send`: before the program is ready, the message waits. During a turn it goes to that turn (Claude: written at once; Codex: `turn/steer`, or the next turn if that fails). `images` is `[{path, mime}]`.
+- `answer`: unknown ids and choices are ignored. `more` is `{answers?, text?}`: `answers` maps a question id to a list of strings, `text` is the reason for `deny` (Codex has no field for it, so it is sent as a message).
+- `stop`: answers open questions with `deny` and interrupts the turn.
+- `compact`: Claude gets `/compact`, Codex `thread/compact/start`.
+- `refresh`: asks for limits and context. It never sends anything to a model.
+- `dispose(now)`: ends the program. No events follow. Resolves when it is gone.
+
+**Plan check.** Nothing is sent before it has passed. Claude: `account` in the reply to `initialize` has a `subscriptionType`, no `apiKeySource`, and `apiProvider` is `firstParty` or missing. Codex: `account/read` gives `type: "chatgpt"`, and the thread's `modelProvider` is `openai` or missing. Read only those fields. Never log, store or emit anything else from `account`.
+
+Unknown messages are ignored. An unknown request gets an error or a refusal, never an approval.
+
+## Options and modes
+
+`options` is `{model, effort, mode}`. `null` means the program's default. `setOptions` returns `false` if the program must be started again. The host then ends it once idle and resumes.
+
+| Mode | Claude | Codex |
+|---|---|---|
+| `ask` (default) | `manual` | The user's own Codex settings |
+| `plan` | `plan` | Read-only sandbox, approvals by the user, and a first line that asks for a plan only |
+| `edits` | `acceptEdits` | Not offered |
+| `auto` | `auto` | `approvalPolicy: 'on-request'`, `approvalsReviewer: 'auto_review'`, own sandbox |
+
+- Claude takes `--permission-mode` at the start, always. While running: `set_model` and `set_permission_mode` (`ask` is called `default` there). Effort needs a new start.
+- Codex takes everything with the next `turn/start`, and **it sticks to later turns**. So model, effort and mode that were changed are sent back as the values `thread/start` reported (the model: the `astraModel` setting if there is one). Without a known effort, only a new start gets back to it.
+- A resumed or forked Codex conversation may report a mode as the user's own. So the log keeps `own` (the settings of a new conversation) and `modeUsed`. With `modeUsed` the host passes `earlier`, and those values count.
+- `never ask` and `no sandbox` are never sent. If the user's settings have them, the mode shows as `other` until a mode is chosen. `other` is never asked of a program.
+- A review ignores the mode and stays read-only. Claude: plan mode, `--disallowedTools`, and `ExitPlanMode` is refused. Codex: a read-only sandbox.
+
+## Events
+
+Plain JSON. A later event with the same `type` and `id` updates the earlier one: `delta` is added to the text so far, other fields replace the old value.
+
+| Event | Meaning |
+|---|---|
+| `{type:'session', id, model, own?}` | The id to continue with. `own` (new Codex conversations) stays in the host |
+| `{type:'busy', busy}` | Whether the agent is working |
+| `{type:'user', id, text, images?, checkpoint?}` | Added by the host. `images`: `[{name, file, mime}]` in the log, `[{name, src?}]` for a page |
+| `{type:'text', id, delta}` or `{type:'text', id, text}` | The answer, in Markdown |
+| `{type:'thinking', id, delta}` or `{type:'thinking', id, text}` | The reasoning |
+| `{type:'tool', id, kind, title, detail?, notes?, status, output?, files?}` | Something the agent does. `kind`: `command`, `edit`, `read`, `other`. `status`: `running`, `done`, `failed`, `declined`. An update may have only some fields |
+| `{type:'output', id, delta}` | More output for a tool |
+| `{type:'plan', steps:[{text, status}]}` | The to-do list, one per turn. `status`: `pending`, `active`, `done` |
+| `{type:'ask', id, kind, title, detail?, notes?, reason?, files?, markdown?, questions?, choices:[{id, label}]}` | A question to the user, see below |
+| `{type:'asked', id, choice, answers?, text?}` | Answered, or withdrawn (`'none'`). `answers` of a question, `text`: the reason for `deny` |
+| `{type:'usage', used, size?}` | Tokens in the conversation, and how many fit |
+| `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
+| `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
+| `{type:'end', error?}` | The program ended. The next message starts it again |
+| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |
+| `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
+| `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
+| `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
+
+`about` and `limits` are not part of a conversation. `lib/chat-agents.js` keeps them in global state and pages get them with `agent` added (`limits` also with `at`). If `about` is not known when a page opens, a program is started without a message to ask, in the extension's storage folder.
+
+| `ask` kind | Carries | Choices |
+|---|---|---|
+| `command`, `edit`, `read`, `other` | | `allow`, `allowSession` (Claude: only with a suggestion its label can state), `deny` |
+| `plan` (Claude) | `markdown` | `planAsk` (then mode `ask`), `planEdits` (then `edits`), `deny` |
+| `question` | `questions:[{id, header, text, options:[{label, detail}], multi}]` | `submit`, `deny` |
+
+- `files` is `[{path, diff}]`: a path relative to the task folder when inside it, and a unified diff without file headers.
+- A question shows all it allows. What the title and detail do not show goes in `notes`, such as `Outside the task folder`. The `detail` of an `ask` is never cut.
+- A secret question from Codex is refused: Agent Board never handles passwords.
+- A question or a plan is shown as its card only, with no tool row. A `Write` whose old file cannot be compared (not text, too large) says `Replaces the whole file`.
+- Every `ask` gets exactly one `asked`. `output` is cut to its last 20,000 characters.
+
+## The page
+
+Host to page:
+
+| Message | Meaning |
+|---|---|
+| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}`. `agents`: `[{id, label}]` |
+| `{type:'event', event}` | One new event |
+| `{type:'insert', key, text, images?}` | Put this into the message box. `images`: `[{name, mime, data}]` |
+| `{type:'notSent', key, text}` | The box gets the message back |
+| `{type:'completions', key, seq, items:[{label, insert, detail}]}` | Files for `@` |
+
+Page to host. All but `ready` carry the `key` of their chat. A message with another key is dropped.
+
+| Message | Meaning |
+|---|---|
+| `{type:'ready'}` | Send `init` |
+| `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content |
+| `{type:'stop'}`, `{type:'answer', id, choice, answers?, text?}` | |
+| `{type:'setOptions', options}` | Changed model and effort become the agent's default for new chats. The mode does not |
+| `{type:'complete', seq, query}` | Ask for files |
+| `{type:'queue', name, id}` | `remove`, `edit` (answered with `insert`), `sendNow` |
+| `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
+| `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
+| `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
+| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `newTask` (from a chat: show the start page, running chats go on) |
+| `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back |
+
+VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
+
+## Rules in the conversation
+
+- **One agent per folder** (`mayStart`): no other work chat with a running program, even an idle one, no terminal tab, and the folder not reserved (`reserve` and `isReserved` in `folder-lock.js`: the files are being changed). `folder-lock.js` also covers other windows. Reviews are read-only and counted apart.
+- **Nothing is sent twice.** A message waits in the host's queue while the agent works, and leaves the queue before it is sent. The next goes when a turn is done. After Stop or a failure the queue waits for the user. The queue is saved with the conversation; after a reload it waits for the user too.
+- **A mode never carries over to another chat.** New and copied conversations start in `ask`, unless the user picked a mode on the start page. Only model and effort are remembered as defaults.
+- **A terminal and a chat never share a conversation.** Moving to a terminal ends the program first.
+- A task's first message is wrapped in the task prompt (`Task:`), but not a `/` or `$` command and not in a review.
+- The limits are asked for after the plan check and after each turn, at most once in 5 minutes per agent and window.
+- `openInTab` moves only that chat. Side by side opens new columns when the open ones hold other things.
+- Pages, tabs, popups and the export use the task's title; `redrawTitles()` follows a rename.
+- History: `newChat` keeps the old conversation. A saved one is tied to the folder's creation time, so a new task of the same name does not get it.
+
+## Checkpoints, undo, merge and removal
+
+All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no shell, four at a time. Commands that touch an index only get a copy (`withIndexCopy`).
+
+- **Checkpoint** (`lib/checkpoints.js`): taken before each message of a work chat. A commit on no branch, under `refs/agent-board/`, of all files that are not ignored. No hooks run. The last 50 per folder are kept. Skipped when the new files are over 200 MB. A failure never stops the message.
+- **Undo** asks first, needs every agent in the folder to be idle, and saves a checkpoint of the present files (a note offers to get them back). It refuses to overwrite an ignored file. HEAD, branches, the index and ignored files stay. No popup afterwards. The agent, not the chat bubble, gets a sentence about it with the next message.
+- **Merge** (`lib/finish.js`): checks that both folders are on the expected branches, nothing is uncommitted or half done, and `merge-tree` finds no conflict. After the user agrees it checks again, then merges that commit with `--no-ff`. A failed merge is aborted.
+- **Removal**: only a task whose commits are all in the base branch. The user sees the ignored files that will be lost. After checking again: `worktree remove` and `branch -d`, without force, then the checkpoint refs.
+
+## The board
+
+`lib/board.js` draws the list, `lib/commands.js` does its commands.
+
+- Groups, the first that fits: Needs you; Working; Done (marked by the user); Working, for a task with an open terminal; Ready for review (changed files or unread); Idle. Pinned tasks come first.
+- `lib/task-notes.js` keeps `{title, pinned, done, repo}` per task folder in global state. Which tasks exist comes only from Git. `done` is cleared when the work chat starts again or a terminal is opened.
+- A chat is **unread** when a turn ends, or the program ends with an error, while no page shows it, or when the user marks it. Showing it reads it.

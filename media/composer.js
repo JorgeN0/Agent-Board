@@ -1,0 +1,214 @@
+'use strict';
+
+// Around the message box: the / and @ lists, the messages that wait, and how full things are.
+
+(() => {
+  const ui = window.AgentBoardUI;
+  const { h, button, iconButton, post, visible } = ui;
+
+  const OWN = [
+    ['new', 'Start a new conversation'],
+    ['model', 'Choose the model'],
+    ['plan', 'Plan first, change nothing'],
+    ['compact', 'Summarize, to free up the agent\'s memory'],
+    ['history', 'Past conversations'],
+    ['export', 'Save this conversation as a file'],
+    ['review', 'Hand over for review'],
+  ];
+  const MOST = 50;
+
+  /**
+   * The list that opens while a command or a file name is typed. The focus stays in the box.
+   * `commands()` returns the agent's own; `run(name)` does one of Agent Board's.
+   */
+  function suggestions({ input, container, commands, run, edited }) {
+    let node;
+    let items = [];
+    let index = 0;
+    let range; // What a picked item replaces.
+    let seq = 0;
+    let timer;
+
+    function close() {
+      clearTimeout(timer);
+      seq += 1; // An answer still on its way is not wanted any more.
+      node?.remove();
+      node = undefined;
+      items = [];
+      input.removeAttribute('aria-activedescendant');
+      input.setAttribute('aria-expanded', 'false');
+    }
+
+    function mark() {
+      [...node.children].forEach((child, i) => child.setAttribute('aria-selected', String(i === index)));
+      input.setAttribute('aria-activedescendant', `suggestion-${index}`);
+      node.children[index].scrollIntoView({ block: 'nearest' });
+    }
+
+    function show(list, label) {
+      node?.remove();
+      node = undefined;
+      items = list;
+      index = 0;
+      if (!list.length) return input.setAttribute('aria-expanded', 'false');
+      node = h('div', 'menu suggestions');
+      node.id = 'suggestions';
+      node.setAttribute('role', 'listbox');
+      node.setAttribute('aria-label', label);
+      node.addEventListener('mousedown', (event) => event.preventDefault()); // The box keeps the focus.
+      list.forEach((item, i) => {
+        const row = h('div', 'menuitem');
+        row.id = `suggestion-${i}`;
+        row.setAttribute('role', 'option');
+        row.append(h('span', 'itemlabel', visible(item.label)));
+        if (item.detail) row.append(h('span', 'itemdetail muted', visible(item.detail)));
+        row.addEventListener('click', () => pick(i));
+        node.append(row);
+      });
+      container.append(node);
+      input.setAttribute('aria-expanded', 'true');
+      mark();
+    }
+
+    function matching(typed) {
+      const word = typed.toLowerCase();
+      const all = [
+        ...OWN.map(([name, detail]) => ({ label: `/${name}`, name, detail, own: true })),
+        // One of Agent Board's own stands in for the program's command of the same name.
+        ...(commands() || []).filter(({ name }) => !OWN.some(([own]) => own === name)).map(({ name, detail, hint }) => {
+          const label = name.startsWith('$') ? name : `/${name}`;
+          return { label, name: name.replace(/^\$/, ''), detail: detail || hint, insert: `${label} ` };
+        }),
+      ];
+      const starts = [];
+      const holds = [];
+      for (const item of all) {
+        const name = item.name.toLowerCase();
+        if (name.startsWith(word)) starts.push(item);
+        else if (name.includes(word)) holds.push(item);
+        if (starts.length === MOST) break;
+      }
+      return [...starts, ...holds].slice(0, MOST);
+    }
+
+    function update() {
+      const { value, selectionStart: caret } = input;
+      const command = /^\/(\S*)$/.exec(value);
+      const file = /(?:^|\s)@([^\s@]*)$/.exec(value.slice(0, caret));
+      close();
+      if (command) {
+        range = [0, value.length];
+        show(matching(command[1]), 'Commands');
+      } else if (file) {
+        range = [caret - file[1].length - 1, caret];
+        const mine = seq;
+        timer = setTimeout(() => post('complete', { seq: mine, query: file[1] }), 150);
+      }
+    }
+
+    function pick(i) {
+      const item = items[i];
+      const [from, to] = range;
+      close();
+      if (item.own) {
+        input.value = '';
+        edited();
+        run(item.name);
+      } else {
+        input.setRangeText(item.insert, from, to, 'end');
+        input.focus();
+        edited();
+      }
+    }
+
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.addEventListener('blur', close);
+
+    return {
+      update,
+      close,
+      completions(message) {
+        if (message.seq !== seq) return;
+        show((message.items || []).slice(0, MOST).map(({ label, insert, detail }) => {
+          const text = String(insert ?? label);
+          return { label: String(label), detail, insert: `${text.startsWith('@') ? '' : '@'}${text.replace(/ $/, '')} ` };
+        }), 'Files');
+      },
+      /** True when the key was for the list. */
+      key(event) {
+        if (!node) return false;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          index = (index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+          mark();
+        } else if (event.key === 'Enter' || event.key === 'Tab') {
+          if (event.shiftKey || event.isComposing) return false;
+          if (!event.repeat) pick(index);
+        } else if (event.key === 'Escape') {
+          close();
+        } else return false;
+        event.preventDefault();
+        return true;
+      },
+    };
+  }
+
+  /** The messages that wait until the agent is done. */
+  function drawQueue(node, items) {
+    node.hidden = !items.length;
+    if (!items.length) return node.replaceChildren();
+    const list = h('ul');
+    items.forEach((item, i) => {
+      const row = h('li');
+      const count = item.images?.length;
+      const words = h('span', 'words', visible(item.text || ''));
+      words.title = words.textContent;
+      row.append(words);
+      if (count) row.append(h('span', 'muted', count === 1 ? '1 image' : `${count} images`));
+      const act = (name) => () => post('queue', { name, id: item.id });
+      const which = `waiting message ${i + 1}`;
+      row.append(
+        iconButton('edit', `Edit ${which}`, act('edit')),
+        iconButton('close', `Remove ${which}`, act('remove')),
+        button('quiet small sendnow', 'Send now', act('sendNow')),
+      );
+      list.append(row);
+    });
+    node.replaceChildren(h('div', 'queuehead muted', 'Waiting to be sent'), list);
+  }
+
+  function when(time) {
+    const date = new Date(time);
+    const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return time - Date.now() < 86_400_000 ? clock : `${date.toLocaleDateString([], { weekday: 'short' })} ${clock}`;
+  }
+
+  /** One small bar for each subscription, with the numbers in the tooltip. */
+  function drawLimits(node, agents, limits) {
+    node.replaceChildren(...agents.map(({ id, label }) => {
+      const windows = (limits[id]?.windows || []).filter((w) => Number.isFinite(w.usedPercent));
+      const note = limits[id]?.note;
+      const parts = windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%`);
+      if (windows[0]?.resetsAt) parts.push(`resets ${when(windows[0].resetsAt)}`);
+      if (!windows.length) parts.push(`use not known yet. It is filled in once ${label} has worked`);
+      if (note) parts.push(note);
+      const meter = h('span', 'limit');
+      meter.tabIndex = 0;
+      meter.title = `${label}: ${parts.join(', ')}`;
+      meter.setAttribute('role', 'img');
+      meter.setAttribute('aria-label', meter.title);
+      meter.append(h('span', '', label));
+      if (windows.length) {
+        const most = Math.min(100, Math.max(0, ...windows.map((w) => w.usedPercent)));
+        const bar = h('span', `bar${most >= 90 ? ' full' : ''}`);
+        const fill = h('span', 'fill');
+        fill.style.width = `${most}%`;
+        bar.append(fill);
+        meter.append(bar);
+      } else meter.append(h('span', '', '–'));
+      return meter;
+    }));
+  }
+
+  Object.assign(ui, { suggestions, drawQueue, drawLimits });
+})();
