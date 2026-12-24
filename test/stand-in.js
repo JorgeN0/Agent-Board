@@ -161,7 +161,7 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     },
   };
   // Every file that asks for `vscode` is loaded again, so that it gets this stand-in.
-  for (const file of ['extension', 'lib/dialogs', 'lib/tabs', 'lib/chat', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
+  for (const file of ['extension', 'lib/dialogs', 'lib/tabs', 'lib/chat', 'lib/team-chats', 'lib/chat-actions', 'lib/chat-pages', 'lib/board', 'lib/commands']) {
     delete require.cache[require.resolve(`../${file}.js`)];
   }
   if (chats) {
@@ -301,6 +301,9 @@ function fakeChats() {
     limits: () => fake.known,
     refreshLimits: async () => fake.calls.push(['refreshLimits']),
     closeAll: async () => {},
+    teamLabel: () => undefined,
+    isTeamStep: () => false,
+    teamRemoved: () => {},
   };
   return fake;
 }

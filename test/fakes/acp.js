@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const script = require('./script');
 
 const variants = new Set((process.env.FAKE_ACP || '').split(','));
 const is = (name) => variants.has(name);
@@ -224,8 +225,17 @@ function handle({ id, method, params, result, error }) {
     promptId = id;
     messages += 1;
     const { text } = params.prompt[0];
+    const step = script('gemini');
     const kind = Object.keys(kinds).find((word) => text.includes(word)) || 'answer';
-    kinds[kind](text);
+    if (!step) kinds[kind](text);
+    else if (step.ask) kinds.run();
+    else if (step.slow) kinds.slow();
+    else {
+      for (const one of step.say || []) chunk(one);
+      if (step.fail) send({ id: promptId, error: { code: -32603, message: 'it failed' } });
+      else finish();
+      promptId = undefined;
+    }
   } else if (method === 'session/cancel') {
     finish('cancelled');
   }

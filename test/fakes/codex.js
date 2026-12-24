@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const script = require('./script');
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const waiting = new Map(); // Our requests to the client.
@@ -274,8 +275,15 @@ function handle({ id, method, params, result, error }) {
     const { text } = params.input[0];
     send({ id, result: { turn: { id: turnId } } });
     notify('turn/started', { turn: { id: turnId } });
+    const step = script('astra');
     const kind = Object.keys(turnKinds).find((word) => text.includes(word)) || 'answer';
-    turnKinds[kind]();
+    if (!step) turnKinds[kind]();
+    else if (step.ask) turnKinds.run();
+    else if (step.slow) turnKinds.slow();
+    else {
+      for (const one of step.say || []) say([one]);
+      finish(step.fail ? 'failed' : 'completed');
+    }
   } else if (method === 'turn/interrupt') {
     send({ id, result: {} });
     if (params.turnId === turnId) finish('interrupted');
