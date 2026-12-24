@@ -374,3 +374,43 @@ test('Compare: one that cannot start does not stop the others', async (t) => {
   assert.deepEqual(at.board.errors, ['Claude could not start: it broke']);
   await until(() => at.chat('astra')?.outcome() === 'done', 'the other one');
 });
+
+/** A new team whose first messages are still on their way: the copies of the files are being saved. */
+async function leavingTeam(at, more) {
+  await require('../lib/chat').showStart();
+  const page = await at.page();
+  const made = page.tell({
+    type: 'newTask', text: 'Add a button', name: 'fix', agents: ['claude', 'astra'], together: true, lead: 'claude', ...more,
+  });
+  await until(() => at.chat('claude')?.status() === 'working', 'sending');
+  return { page, made };
+}
+
+test('a step that had not left when VS Code closed does not wait in line, and its chat keeps the mode', async (t) => {
+  const at = open(t);
+  await leavingTeam(at, { options: { mode: 'plan' } });
+  await at.reload();
+  const chat = require('../lib/chat').getChat(at.team().members[0].task, 'claude');
+  assert.deepEqual([chat.queue(), chat.options().mode], [[], 'plan']);
+});
+
+test('nothing leaves any more once the team is ended', async (t) => {
+  const at = open(t);
+  const { page, made } = await leavingTeam(at);
+  await at.chat('claude').show();
+  await page.tell({ type: 'team', name: 'end' });
+  await made;
+  assert.deepEqual([at.team().status, at.prompts()], ['ended', []]);
+  assert.equal(at.chat('claude').status(), 'idle');
+});
+
+test('a step that has not left yet does not go to the agent the chat is switched to', async (t) => {
+  const at = open(t);
+  const { page, made } = await leavingTeam(at);
+  await at.chat('claude').show();
+  at.board.answers = ['Stop and Switch'];
+  await page.tell({ type: 'switchAgent', agent: 'gemini', model: null });
+  await made;
+  assert.deepEqual(at.chat('gemini', 'claude').queue(), []);
+  await at.reaches('work', 'paused');
+});
