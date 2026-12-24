@@ -63,6 +63,8 @@ class Panel {
 
 /** Starts the extension on `folder`. `answers` are given, in order, to whatever it asks. */
 function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', memory = new Map(), global = new Map(), chats, realDialogs } = {}) {
+  // The other agents' programs may be installed on this computer. No test starts a real one.
+  settings.programs ??= Object.fromEntries(['gemini', 'grok', 'copilot', 'cursor', 'qwen', 'kimi', 'vibe'].map((id) => [id, `/nowhere/${id}`]));
   const board = {
     terminals: [], panels: [], opened: [], errors: [], infos: [], asked: [], diffs: [], answers: [], popups: [], commands: {},
     executed: [], settings, memory, global,
@@ -239,8 +241,7 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
   };
   board.run = (name, row, ...answers) => {
     board.answers = answers;
-    // The page has no menu entry for a tab of its own, so that one is run as a command.
-    return row?.task && name !== 'openInTab' ? board.onRow(name, row) : board.commands[`agentBoard.${name}`](row);
+    return row?.task ? board.onRow(name, row) : board.commands[`agentBoard.${name}`](row);
   };
   return board;
 }
@@ -285,7 +286,8 @@ function fakeChats() {
     showStart: () => fake.calls.push(['showStart']),
     openConnect: () => fake.calls.push(['openConnect']),
     setBadge: () => {},
-    openInTab: (task, agent, isReview) => fake.calls.push(['openInTab', agent, task.branch, isReview]),
+    available: () => ['claude', 'astra'],
+    PLANS: ['claude', 'astra'],
     redrawTitles: () => fake.calls.push(['redrawTitles']),
     redrawTasks: () => { fake.redraws += 1; },
     showChanges: (view) => fake.calls.push(['showChanges', view]),

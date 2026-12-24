@@ -13,14 +13,14 @@ const { openNotes } = require('./lib/task-notes');
 
 // Run on a row, and do nothing without one.
 const ON_ROW = [
-  'openAgent', 'openInTab', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
+  'openAgent', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
   'restore', 'openFolder',
 ];
 // These ask which task when they are not run on a row, so they also work from the command palette.
 const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
 const ALONE = ['sideBySide', 'nextQuestion', 'usage'];
 // What the list in the panel may run: on a task, and without one.
-const FROM_PANEL = [...ON_ROW.filter((name) => name !== 'openInTab'), ...ASKS];
+const FROM_PANEL = [...ON_ROW, ...ASKS];
 const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect'];
 
 function activate(context) {
@@ -104,7 +104,7 @@ function activate(context) {
     chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, runOnTask, onShown: refresh }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
     // Only what names an agent says which task to make.
-    command('newTask', (data) => commands.newTask(data?.agent ? data : undefined)),
+    command('newTask', (data) => commands.newTask(data?.agents ? data : undefined)),
     command('refresh', () => {}),
     command('toggleGroups', () => {
       const config = vscode.workspace.getConfiguration('agentBoard');

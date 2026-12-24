@@ -169,7 +169,7 @@ async function run() {
     vscode.workspace.getConfiguration('agentBoard').update('openIn', place, vscode.ConfigurationTarget.Global);
 
   async function newChat(name, agent, description) {
-    await command('newTask', { name, agent, text: description });
+    await command('newTask', { name, agents: [agent], text: description });
     const { task } = await rowFor(name);
     const chat = findChat(agent, task.folder);
     assert.ok(chat, 'no chat opened');
@@ -299,7 +299,7 @@ async function run() {
     async () => {
       const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).map((tab) => tab.label);
       const had = tabs();
-      await command('newTask', { name: 'pair', agent: 'both', text: 'say hello' });
+      await command('newTask', { name: 'pair', agents: ['claude', 'astra'], text: 'say hello' });
       for (const [agent, name] of [['claude', 'pair-claude'], ['astra', 'pair-astra']]) {
         await answered(findChat(agent, (await rowFor(name)).task.folder));
       }

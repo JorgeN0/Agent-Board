@@ -73,12 +73,6 @@
         "icon": "$(comment-discussion)"
       },
       {
-        "command": "agentBoard.openInTab",
-        "title": "Open in a Tab",
-        "category": "Agent Board",
-        "icon": "$(multiple-windows)"
-      },
-      {
         "command": "agentBoard.reviewChanges",
         "title": "Review Changes",
         "category": "Agent Board",
@@ -262,10 +256,6 @@
           "when": "false"
         },
         {
-          "command": "agentBoard.openInTab",
-          "when": "false"
-        },
-        {
           "command": "agentBoard.reviewChanges",
           "when": "false"
         },
@@ -342,6 +332,15 @@
           "scope": "machine",
           "description": "The Codex program to start: a name on your PATH, or a full path."
         },
+        "agentBoard.programs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "scope": "machine",
+          "markdownDescription": "Where the programs of the other agents are, if they are not on your PATH: the agent's name (`gemini`, `grok`, `copilot`, `cursor`, `qwen`, `kimi` or `vibe`) and the full path of its program."
+        },
         "agentBoard.astraModel": {
           "type": "string",
           "default": "gpt-6.3-astra",
@@ -381,7 +380,7 @@
     ]
   },
   "scripts": {
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --test --test-timeout=60000 \"test/*.test.js\"",
     "test:vscode": "node test/vscode/run.js",
     "package": "npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository"
   }

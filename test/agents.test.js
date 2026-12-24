@@ -197,3 +197,9 @@ test('the other agents start without anything that looks like a key', (t) => {
   for (const name of keys) assert.equal(env[name], null, name);
   for (const name of others) assert.equal(name in env, false, name);
 });
+
+test('a local model is never the one that decides what is safe', () => {
+  assert.throws(() => checkOptions('local', { mode: 'auto' }), /mode/i);
+  assert.equal(checkOptions('local', { mode: 'plan' }).mode, 'plan');
+  assert.equal(checkOptions('astra', { mode: 'auto' }).mode, 'auto');
+});

@@ -85,7 +85,7 @@ function open(t, settings, more) {
   };
 }
 
-const make = (board, name, label, text) => board.run('newTask', { name, agent: label.toLowerCase(), text });
+const make = (board, name, label, text) => board.run('newTask', { name, agents: [label.toLowerCase()], text });
 
 /** New Task, and the page that then shows its chat says that it is there. */
 async function newTask(board, agent, text, name = 'fix') {
@@ -259,7 +259,8 @@ test('Open in tab shows the same chat twice, and closing the tab stops nothing',
   await tab.tell({ type: 'send', text: 'more' });
   await turnEnds(tab);
   await turnEnds(page, 2);
-  assert.deepEqual(page.posted.slice(from[0]), tab.posted.slice(from[1]));
+  // The page in the side bar also gets the list now and then.
+  assert.deepEqual(aboutChat({ posted: page.posted.slice(from[0]) }), tab.posted.slice(from[1]));
   tab.dispose();
   await page.tell({ type: 'send', text: 'still there?' });
   await turnEnds(page, 3);
@@ -556,10 +557,146 @@ test('a view made after a question came in has the badge, until it is answered',
   assert.equal(board.sideBar.badge, undefined);
 });
 
-test('Connect AI Models shows the panel', async (t) => {
+test('Connect AI Models shows the panel, also when its page is not there yet', async (t) => {
   const { board } = open(t);
   await board.run('connect');
-  assert.ok(board.sideBar);
+  const page = board.sideBar;
+  assert.deepEqual(ofType(page, 'connect'), []);
+  await page.tell({ type: 'ready' });
+  const [first] = ofType(page, 'connect');
+  assert.equal(first.open, true);
+  assert.deepEqual(first.programs.map((p) => p.id), ['claude', 'astra', 'gemini', 'grok', 'local']);
+  await page.tell({ type: 'connect', name: 'close' });
+});
+
+test('only the page in the side bar can connect', async (t) => {
+  const { board } = open(t, undefined, { global: new Map() });
+  const { page, tab } = await withTab(board);
+  await tab.tell({ type: 'connect', name: 'open' });
+  await sleep(50);
+  assert.deepEqual([ofType(tab, 'connect'), ofType(page, 'connect')], [[], []]);
+  await page.tell({ type: 'connect', name: 'open' });
+  assert.deepEqual(ofType(tab, 'connect'), []);
+  assert.ok(ofType(page, 'connect').length);
+});
+
+test('switching one on, after a yes, offers it for new tasks', async (t) => {
+  // One of the local kind, so that the check is the fake Codex. Gemini has a fake of its own.
+  const { board, root } = open(t);
+  const agy = path.join(root, 'agy');
+  fs.writeFileSync(agy, `#!${process.execPath}
+require(${JSON.stringify(path.join(__dirname, 'fakes', 'acp.js'))});
+`, { mode: 0o755 });
+  board.settings.programs = { ...board.settings.programs, gemini: agy };
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'connect', name: 'open' });
+  const gemini = () => ofType(page, 'connect').at(-1).programs.find((p) => p.id === 'gemini');
+  await until(() => gemini().state === 'ready', 'Gemini to be checked');
+  board.answers = ['Use Gemini'];
+  await page.tell({ type: 'connect', name: 'on', id: 'gemini' });
+  assert.equal(gemini().isOn, true);
+  assert.deepEqual(lastInit(page).agents.map((a) => a.id), ['claude', 'astra', 'gemini']);
+});
+
+/** A chat in the side bar and the same one in a tab. */
+async function withTab(board) {
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  await page.tell({ type: 'action', name: 'openInTab' });
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  return { page, tab };
+}
+
+/** As after the user has connected Gemini, with a fake program that is never asked anything here. */
+const withGemini = (t, settings) => open(t, { programs: { gemini: process.execPath }, ...settings }, {
+  global: new Map([['agentBoard.connected', ['gemini']]]),
+});
+
+test('a connected agent is offered, has no terminal and no copy, and opens in a chat', async (t) => {
+  const { board, main } = withGemini(t, { openIn: 'terminal' });
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  assert.deepEqual(lastInit(page).agents, [
+    { id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }, { id: 'gemini', label: 'Gemini' },
+  ]);
+  assert.deepEqual(Object.keys(lastInit(page).about), ['claude', 'astra', 'gemini']);
+  run(main, 'worktree', 'add', '-q', '-b', 'gemini/g', path.join(main, '..', 'project-g'));
+  await board.run('openAgent', await rowOf(board, 'g'));
+  await page.tell({ type: 'ready' });
+  const { task } = lastInit(page);
+  assert.deepEqual([task.agent, task.canTerminal, task.canCopy], ['gemini', false, false]);
+  await page.tell({ type: 'action', name: 'openInTerminal' });
+  assert.match(board.errors.at(-1), /Gemini can only be used in a chat/);
+  await page.tell({ type: 'action', name: 'fork' });
+  assert.match(board.errors.at(-1), /copy of a conversation/);
+  assert.equal(board.terminals.length, 0);
+});
+
+test('New Task takes 1 to 4 different agents that can be picked', async (t) => {
+  const { board, main } = withGemini(t);
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  for (const agents of [undefined, 'claude', [], ['claude', 'claude'], ['grok'], ['constructor'], ['claude', 'astra', 'gemini', 'grok', 'local']]) {
+    await page.tell({ type: 'newTask', text: 'do it', agents, images: [], key: '' });
+    assert.match(board.errors.at(-1), /Choose 1 to 4 different agents from: Claude, Astra, Gemini\./, JSON.stringify(agents));
+  }
+  assert.equal(run(main, 'branch', '--list', '*/*'), '');
+});
+
+test('Gemini does the work, Claude reviews it, and the answer goes back to Gemini', async (t) => {
+  const { board, main } = withGemini(t);
+  const folder = path.join(main, '..', 'project-g');
+  run(main, 'worktree', 'add', '-q', '-b', 'gemini/g', folder);
+  write(folder, 'x.txt', 'x\n');
+  const row = await rowOf(board, 'g');
+  await board.run('openAgent', row);
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'action', name: 'handOver' });
+  await page.tell({ type: 'ready' });
+  assert.equal(page.title, 'Claude review · g');
+  await refuseEdit(page);
+  await isIdle('claude', row.task.folder, true);
+  await page.tell({ type: 'toOther', text: 'Please fix this' });
+  await page.tell({ type: 'ready' });
+  assert.equal(page.title, 'Gemini · g');
+  assert.equal(page.posted.findLast((m) => m.type === 'insert').text, 'Please fix this');
+  await page.tell({ type: 'action', name: 'handOver' });
+  await page.tell({ type: 'ready' });
+  await page.tell({ type: 'action', name: 'workChat' });
+  assert.equal(page.title, 'Gemini · g');
+});
+
+test('a program that is not found names the setting to change', async (t) => {
+  const { board } = withGemini(t, { programs: { gemini: '/not/there' } });
+  await board.run('newTask', { name: 'fix', agents: ['gemini'] });
+  assert.match(board.errors.at(-1), /agentBoard\.programs, under "gemini"/);
+});
+
+test('a conversation that ends for want of signing in offers to connect', async (t) => {
+  const { board, root } = open(t);
+  const agy = path.join(root, 'agy');
+  fs.writeFileSync(agy, `#!${process.execPath}
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line);
+  const say = (more) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...more }) + '\\n');
+  if (method === 'initialize') say({ result: { protocolVersion: 1, authMethods: [{ id: 'google', name: 'Google' }] } });
+  else say({ error: { code: -32000, message: 'no' } });
+});
+`, { mode: 0o755 });
+  board.settings.programs = { gemini: agy };
+  board.press = 'Connect';
+  await board.run('newTask', { name: 'fix', agents: ['claude'] });
+  run(path.join(root, 'project'), 'worktree', 'add', '-q', '-b', 'gemini/g', path.join(root, 'project-g'));
+  await chatLib().startChat({ folder: path.join(root, 'project-g'), branch: 'gemini/g' }, 'gemini', false, { text: 'go' });
+  await until(() => board.infos.includes('Gemini is not signed in.'), 'the warning');
+  await board.sideBar.tell({ type: 'ready' });
+  await until(() => ofType(board.sideBar, 'connect')[0]?.open, 'the Connect page');
 });
 
 test('a missing program is reported before a chat opens', async (t) => {
@@ -898,22 +1035,26 @@ test('the start page asks for a new task, and checks what it was given first', a
   assert.equal(init.task, undefined);
   assert.deepEqual(init.agents.map((a) => a.label), ['Claude', 'Astra']);
   assert.deepEqual(Object.keys(init.limits), ['claude', 'astra']);
-  await page.tell({ type: 'newTask', text: 'do it', agent: 'nobody' });
-  await page.tell({ type: 'newTask', text: 'do it', agent: 'claude', images: [{ data: 'bm8=' }] });
+  await page.tell({ type: 'newTask', text: 'do it', agents: ['nobody'] });
+  await page.tell({ type: 'newTask', text: 'do it', agents: ['claude'], images: [{ data: 'bm8=' }] });
   assert.match(board.errors.at(-1), /Only PNG/);
   assert.equal(page.posted.at(-1).type, 'notSent');
   assert.equal(board.asked.length, 0);
-  await page.tell({ type: 'newTask', text: 'say hello to me', agent: 'claude', options: { mode: 'plan' }, images: [] });
+  await page.tell({ type: 'newTask', text: 'say hello to me', agents: ['claude'], options: { mode: 'plan' }, images: [] });
   assert.equal(chatOf('claude', path.join(root, 'project-say-hello-to-me')).options().mode, 'plan');
 });
 
 test('limits and what a program offers are kept per agent; a program is asked without a message', async (t) => {
-  const { createKnowledge } = require('../lib/chat-agents');
-  const { startSession } = require('../lib/conversation');
-  const real = startSession.claude;
-  t.after(() => { startSession.claude = real; });
+  const sessions = require('../lib/claude-session');
+  const real = sessions.startClaudeSession;
+  // These two take the function when they are loaded.
+  const forget = () => ['conversation', 'chat-agents'].forEach((name) => delete require.cache[require.resolve(`../lib/${name}`)]);
+  t.after(() => {
+    sessions.startClaudeSession = real;
+    forget();
+  });
   const calls = [];
-  startSession.claude = ({ cwd, onEvent }) => {
+  sessions.startClaudeSession = ({ cwd, onEvent }) => {
     calls.push(['start', cwd]);
     setImmediate(() => onEvent({ type: 'about', models: [{ id: 'm' }], modes: [], commands: [] }));
     return {
@@ -922,6 +1063,8 @@ test('limits and what a program offers are kept per agent; a program is asked wi
       dispose: async () => calls.push(['dispose']),
     };
   };
+  forget();
+  const { createKnowledge } = require('../lib/chat-agents');
   const { root } = makeRepo(t);
   const memory = new Map();
   const told = [];
@@ -1297,9 +1440,9 @@ test('a renamed task shows its title', async (t) => {
 
 test("a single tab leaves the layout alone, and side by side leaves the user's files where they are", async (t) => {
   const { board, folder } = open(t);
-  await oneTurn(board, folder);
+  const page = await oneTurn(board, folder);
   const { task } = chatOf('claude', folder);
-  await chatLib().openInTab(task, 'claude', false);
+  await page.tell({ type: 'action', name: 'openInTab' });
   assert.equal(board.panels.length, 1);
   const layouts = () => board.executed.filter(([id]) => id === 'vscode.setEditorLayout').length;
   assert.equal(layouts(), 0);
@@ -1320,7 +1463,7 @@ test('the page loads the scripts that scripts.json lists', async (t) => {
 test('Enter twice on the start page makes one task, under the given name', async (t) => {
   const { board, root } = open(t);
   const page = await startPage(board);
-  const message = { type: 'newTask', text: 'do it', name: 'chosen', agent: 'claude', images: [] };
+  const message = { type: 'newTask', text: 'do it', name: 'chosen', agents: ['claude'], images: [] };
   await Promise.all([page.tell(message), page.tell({ ...message, key: '' })]);
   assert.deepEqual([board.errors, starting(page)], [[], []]);
   assert.ok(fs.existsSync(path.join(root, 'project-chosen')));
@@ -1332,7 +1475,7 @@ test('a "no" while a task is made gives the text back without an error', async (
   fs.writeFileSync(path.join(main, 'loose.txt'), 'x\n');
   const page = await startPage(board);
   board.answers = [undefined];
-  await page.tell({ type: 'newTask', text: 'do it', agent: 'claude', images: [] });
+  await page.tell({ type: 'newTask', text: 'do it', agents: ['claude'], images: [] });
   assert.deepEqual([board.errors, starting(page)], [[], [['', 'do it']]]);
 });
 
