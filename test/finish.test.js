@@ -210,13 +210,15 @@ test('a locked task and one with a submodule stay, branch included', async (t) =
 
 test('says how far a task is from the branch it started from', async (t) => {
   const { main, task } = await makeFinished(t);
-  assert.deepEqual(await lib.health(task), { uncommitted: false, ahead: 1, behind: 0 });
+  assert.deepEqual(await lib.health(task), { uncommitted: 0, ahead: 1, behind: 0 });
   write(main.path, 'a.txt', 'two\n');
   commitAll(main.path, 'main moves on');
   write(task.folder, 'x.txt', 'x\n');
-  assert.deepEqual(await lib.health(task), { uncommitted: true, ahead: 1, behind: 1 });
-  assert.deepEqual(await lib.health({ ...task, base: undefined }), { uncommitted: true, ahead: null, behind: null });
-  assert.deepEqual(await lib.health({ ...task, base: 'gone' }), { uncommitted: true, ahead: null, behind: null });
+  write(task.folder, 'new/y.txt', 'y\n');
+  write(task.folder, 'new/z.txt', 'z\n');
+  assert.deepEqual(await lib.health(task), { uncommitted: 3, ahead: 1, behind: 1 });
+  assert.deepEqual(await lib.health({ ...task, base: undefined }), { uncommitted: 3, ahead: null, behind: null });
+  assert.deepEqual(await lib.health({ ...task, base: 'gone' }), { uncommitted: 3, ahead: null, behind: null });
 });
 
 test('git() refuses everything that pushes, forces or could reach the real index', async (t) => {
