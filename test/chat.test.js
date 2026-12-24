@@ -1734,3 +1734,16 @@ test('several tasks, one of which cannot be made: the message names all that wer
   await board.run('newTask', { name: 'fix', agents: ['claude', 'astra', 'gemini'], text: 'hi' });
   assert.match(board.errors[0], /^Only the Claude and Gemini tasks were created\. The Astra task could not be/);
 });
+
+test('pictures for an agent that is known not to see them: refused before any task is made', async (t) => {
+  const blind = { models: [{ id: 'm', label: 'm', images: false }], modes: [], commands: [] };
+  const { board, main } = open(t, undefined, { global: new Map([['agentBoard.connected', ['gemini']], ['agentBoard.about', { gemini: blind }]]) });
+  board.settings.programs = { ...board.settings.programs, gemini: process.execPath };
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  const data = Buffer.from('89504e470d0a1a0a00', 'hex').toString('base64');
+  await page.tell({ type: 'newTask', text: 'look', agents: ['claude', 'gemini'], images: [{ name: 'p.png', mime: 'image/png', data }], key: '' });
+  assert.deepEqual(board.errors, ['Gemini cannot look at images.']);
+  assert.equal(run(main, 'branch', '--list', '*/*'), '');
+});
