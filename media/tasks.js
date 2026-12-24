@@ -96,7 +96,8 @@
       top.append(mark);
     }
     top.append(h('span', 'taskagent muted', visible(task.agentLabel || '')));
-    view.main.replaceChildren(top, h('span', 'taskdetail muted', visible(task.detail || '')));
+    // Its place in a team comes first: the end of the line is what gets cut off.
+    view.main.replaceChildren(top, h('span', 'taskdetail muted', visible([task.team, task.detail].filter(Boolean).join(' · '))));
     view.main.title = visible([].concat(task.hint || task.branch || '').join('\n'));
     view.line.classList.toggle('current', !!task.current);
     view.more.setAttribute('aria-label', `More for ${visible(task.name || '')}`);
