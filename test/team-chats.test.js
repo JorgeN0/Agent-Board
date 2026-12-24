@@ -132,6 +132,10 @@ test('a team of two goes from the start page to the end, and the panel stays whe
   const rows = await at.board.rows();
   assert.ok(rows.every((row) => !row.team));
   assert.equal(at.clashes(), '');
+  assert.equal(at.chat('claude').isRunning(), true);
+  assert.equal(at.chat('astra').isRunning(), false, 'the program of a helper does not stay in memory');
+  await at.chat('astra').send('And now?');
+  await until(() => at.chat('astra').status() === 'idle', 'the helper to answer again');
 });
 
 test('a team of three with a question: no agent starts where another works, and nothing is said of a step', async (t) => {
