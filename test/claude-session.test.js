@@ -62,7 +62,8 @@ test('streams thinking and text without doubling them', options, async (t) => {
   assert.equal(s.of('usage')[0].used, 100);
   assert.deepEqual(s.of('turn'), [{ type: 'turn', status: 'done' }]);
   assert.deepEqual(s.of('busy').map((e) => e.busy), [true, false]);
-  await s.next('usage', 2);
+  // The reply to get_context_usage is the usage that knows the size.
+  while (!s.of('usage').some((event) => event.size)) await sleep(10);
   assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'user', 'get_context_usage']);
 });
 
@@ -448,7 +449,7 @@ for (const [choice, mode, sent] of [['planAsk', 'ask', 'default'], ['planEdits',
     const ask = await s.next('ask');
     assert.equal(ask.kind, 'plan');
     assert.equal(ask.markdown, '# The plan\n\nDo it.');
-    assert.match(ask.notes[0], /allowedPrompts: .*run tests/);
+    assert.equal(ask.notes, undefined);
     s.session.answer(ask.id, choice);
     await s.idle();
     while (s.of('options').at(-1).mode !== mode) await sleep(10);
@@ -478,4 +479,30 @@ test('a review stays in plan mode and cannot leave it', options, async (t) => {
   s.session.setOptions({ mode: 'edits' });
   assert.deepEqual(controls(s), []);
   assert.equal(s.responses()[0].response.behavior, 'deny');
+});
+
+test('a Write over a file that cannot be compared says that it replaces it', options, async (t) => {
+  for (const content of [Buffer.from([0, 1, 2]), Buffer.from([0xff, 0xfe]), Buffer.alloc(2 * 1024 * 1024, 'a')]) {
+    const { ask } = await asked(t, 'Write', { file_path: 'a', content: 'new\n' }, undefined,
+      (cwd) => fs.writeFileSync(path.join(cwd, 'a'), content));
+    assert.deepEqual(ask.notes, ['Replaces the whole file']);
+  }
+  const { ask } = await asked(t, 'Write', { file_path: 'fresh', content: 'new\n' });
+  assert.equal(ask.notes, undefined);
+});
+
+test('a plan and a question are cards, not rows too, and say what was answered', options, async (t) => {
+  const s = start(t, {}, { args: ['--permission-mode', 'plan'], options: { mode: 'plan' } });
+  s.session.send('plan');
+  const plan = await s.next('ask');
+  assert.equal(plan.notes, undefined);
+  s.session.answer(plan.id, 'deny', { text: 'Smaller' });
+  await s.idle();
+  assert.equal(s.of('asked')[0].text, 'Smaller');
+  s.session.send('question');
+  const question = await s.next('ask', 2);
+  s.session.answer(question.id, 'submit', { answers: { 0: ['Red', ''], odd: ['x'] } });
+  await s.idle(2);
+  assert.deepEqual(s.of('asked')[1], { type: 'asked', id: question.id, choice: 'submit', answers: { 0: ['Red'] } });
+  assert.deepEqual(s.of('tool'), []);
 });

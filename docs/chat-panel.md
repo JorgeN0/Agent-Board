@@ -76,13 +76,13 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'output', id, delta}` | More output for a tool |
 | `{type:'plan', steps:[{text, status}]}` | The to-do list, one per turn. `status`: `pending`, `active`, `done` |
 | `{type:'ask', id, kind, title, detail?, notes?, reason?, files?, markdown?, questions?, choices:[{id, label}]}` | A question to the user, see below |
-| `{type:'asked', id, choice}` | Answered, or withdrawn (`'none'`) |
+| `{type:'asked', id, choice, answers?, text?}` | Answered, or withdrawn (`'none'`). `answers` of a question, `text`: the reason for `deny` |
 | `{type:'usage', used, size?}` | Tokens in the conversation, and how many fit |
 | `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
 | `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |
-| `{type:'options', model, effort, mode}` | What is in use now, also when the program changed it |
+| `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
 | `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
 | `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
 
@@ -97,6 +97,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 - `files` is `[{path, diff}]`: a path relative to the task folder when inside it, and a unified diff without file headers.
 - A question shows all it allows. What the title and detail do not show goes in `notes`, such as `Outside the task folder`. The `detail` of an `ask` is never cut.
 - A secret question from Codex is refused: Agent Board never handles passwords.
+- A question or a plan is shown as its card only, with no tool row. A `Write` whose old file cannot be compared (not text, too large) says `Replaces the whole file`.
 - Every `ask` gets exactly one `asked`. `output` is cut to its last 20,000 characters.
 
 ## The page
@@ -122,20 +123,23 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'complete', seq, query}` | Ask for files |
 | `{type:'queue', name, id}` | `remove`, `edit` (answered with `insert`), `sendNow` |
 | `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
-| `{type:'toOther', text}` | Put an answer into the other agent's chat (usually its review) |
-| `{type:'pickFile'}`, `{type:'openFile', path}`, `{type:'openLink', url}` | Only `http:` and `https:` links open |
-| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`; from the start page `newTask` |
-| `{type:'newTask', text, agent, options, images}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both` |
+| `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
+| `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
+| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `newTask` (from a chat: show the start page, running chats go on) |
+| `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
 
 ## Rules in the conversation
 
-- **One agent per folder** (`mayStart`): no other work chat with a running program, even an idle one, no terminal tab, no undo under way. `folder-lock.js` covers other windows. Reviews are read-only and counted apart.
-- **Nothing is sent twice.** A message waits in the host's queue while the agent works, and leaves the queue before it is sent. The next goes when a turn is done. After Stop or a failure the queue waits for the user.
+- **One agent per folder** (`mayStart`): no other work chat with a running program, even an idle one, no terminal tab, and the folder not reserved (`reserve` and `isReserved` in `folder-lock.js`: the files are being changed). `folder-lock.js` also covers other windows. Reviews are read-only and counted apart.
+- **Nothing is sent twice.** A message waits in the host's queue while the agent works, and leaves the queue before it is sent. The next goes when a turn is done. After Stop or a failure the queue waits for the user. The queue is saved with the conversation; after a reload it waits for the user too.
 - **A mode never carries over to another chat.** New and copied conversations start in `ask`, unless the user picked a mode on the start page. Only model and effort are remembered as defaults.
 - **A terminal and a chat never share a conversation.** Moving to a terminal ends the program first.
 - A task's first message is wrapped in the task prompt (`Task:`), but not a `/` or `$` command and not in a review.
+- The limits are asked for after the plan check and after each turn, at most once in 5 minutes per agent and window.
+- `openInTab` moves only that chat. Side by side opens new columns when the open ones hold other things.
+- Pages, tabs, popups and the export use the task's title; `redrawTitles()` follows a rename.
 - History: `newChat` keeps the old conversation. A saved one is tied to the folder's creation time, so a new task of the same name does not get it.
 
 ## Checkpoints, undo, merge and removal
@@ -143,7 +147,7 @@ VS Code throws a hidden page away. It says `ready` again when shown. What an age
 All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no shell, four at a time. Commands that touch an index only get a copy (`withIndexCopy`).
 
 - **Checkpoint** (`lib/checkpoints.js`): taken before each message of a work chat. A commit on no branch, under `refs/agent-board/`, of all files that are not ignored. No hooks run. The last 50 per folder are kept. Skipped when the new files are over 200 MB. A failure never stops the message.
-- **Undo** asks first, needs every agent in the folder to be idle, and saves a checkpoint of the present files (offered as "undo the undo"). It refuses to overwrite an ignored file. HEAD, branches, the index and ignored files stay. The agent is told with the next message.
+- **Undo** asks first, needs every agent in the folder to be idle, and saves a checkpoint of the present files (a note offers to get them back). It refuses to overwrite an ignored file. HEAD, branches, the index and ignored files stay. No popup afterwards. The agent, not the chat bubble, gets a sentence about it with the next message.
 - **Merge** (`lib/finish.js`): checks that both folders are on the expected branches, nothing is uncommitted or half done, and `merge-tree` finds no conflict. After the user agrees it checks again, then merges that commit with `--no-ff`. A failed merge is aborted.
 - **Removal**: only a task whose commits are all in the base branch. The user sees the ignored files that will be lost. After checking again: `worktree remove` and `branch -d`, without force, then the checkpoint refs.
 

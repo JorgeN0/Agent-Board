@@ -76,11 +76,17 @@
       const ask = find('ask', event.id);
       if (ask) {
         ask.choice = event.choice;
+        if (event.answers) ask.answers = event.answers;
+        if (event.text) ask.text = event.text;
         state.asks.delete(ask);
         changed.push(ask);
       }
     } else if (type === 'options') {
-      state.options = { model: event.model ?? null, effort: event.effort ?? null, mode: event.mode ?? null };
+      state.options = {
+        model: event.model ?? null, effort: event.effort ?? null, mode: event.mode ?? null,
+        ...(event.modelInUse && { modelInUse: event.modelInUse }),
+        ...(event.effortInUse && { effortInUse: event.effortInUse }),
+      };
     } else if (type === 'about') {
       state.about = { models: event.models, modes: event.modes, commands: event.commands };
     } else if (type === 'limits') {

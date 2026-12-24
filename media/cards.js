@@ -5,7 +5,7 @@
 
 (() => {
   const ui = window.AgentBoardUI;
-  const { h, icon, button, post, visible, warnings, diffs, renderMarkdown } = ui;
+  const { h, icon, button, post, visible, warnings, diffs, renderMarkdown, disclosure } = ui;
   const answered = new Set();
   let cards = 0; // Keeps the radio buttons of one card apart from another's.
 
@@ -92,7 +92,7 @@
       body.append(pre);
     }
     if (entry.reason) body.append(h('p', 'reason', visible(entry.reason)));
-    if (entry.files?.length) body.append(diffs(entry.files, true));
+    if (entry.files?.length) body.append(diffs(entry.files, true, true));
     const choices = h('div', 'choices');
     const extra = [];
     const buttons = [];
@@ -159,13 +159,28 @@
     return node;
   }
 
+  /** The questions, each with what the user answered. */
+  function answeredQuestions(entry) {
+    const list = h('dl', 'answers');
+    for (const question of entry.questions || []) {
+      const given = entry.answers?.[question.id] || [];
+      list.append(
+        h('dt', '', visible(question.text || question.header || '')),
+        h('dd', given.length ? '' : 'muted', given.length ? visible(given.join(', ')) : 'No answer'),
+      );
+    }
+    return list;
+  }
+
   /** What remains of a question in the conversation: one line, with the answer. */
   function askView(entry) {
     const node = h('section', 'card resolved');
     node.dataset.id = String(entry.id);
     const head = headOf(entry);
-    node.append(head);
+    const more = h('div', 'resolvedbody');
+    node.append(head, more);
     const outcome = head.lastChild;
+    let made;
     return {
       node,
       update() {
@@ -177,6 +192,18 @@
           planAsk: 'Approved', planEdits: 'Approved, edits accepted',
         }[entry.choice] || label || 'Allowed';
         outcome.dataset.choice = entry.choice || '';
+        const next = JSON.stringify([entry.choice, entry.answers, entry.text, entry.markdown]);
+        if (node.hidden || next === made) return;
+        made = next;
+        more.replaceChildren();
+        if (entry.kind === 'question') more.append(answeredQuestions(entry));
+        if (entry.text) more.append(h('p', 'reason', `Reason: ${visible(entry.text)}`));
+        if (entry.kind !== 'plan' || !entry.markdown) return;
+        const toggle = button('quiet toggle');
+        const plan = h('div', 'answer planbody');
+        toggle.append(icon('chevron'), h('span', '', 'Read the plan'));
+        disclosure(toggle, plan, () => renderMarkdown(plan, entry.markdown))(false);
+        more.append(toggle, plan);
       },
     };
   }

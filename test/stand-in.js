@@ -68,6 +68,7 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
     refreshes: 0, executed: [], settings, memory, global,
     press: undefined, // The button clicked on the next message that is not modal.
   };
+  const closed = [];
   const state = (map) => ({
     get: (key) => structuredClone(map.get(key)),
     update: (key, value) => { map.set(key, structuredClone(value)); },
@@ -107,7 +108,10 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
         return board.status;
       },
       createTerminal: (options) => {
-        const terminal = { name: options.name, options, shown: 0, show() { this.shown += 1; } };
+        const terminal = {
+          name: options.name, options, shown: 0, state: { isInteractedWith: false },
+          show() { this.shown += 1; }, dispose() { this.disposed = true; },
+        };
         board.terminals.push(terminal);
         return terminal;
       },
@@ -137,7 +141,13 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
       showInformationMessage: (message, ...items) => button(message, items),
       withProgress: (options, work) => work(),
       onDidOpenTerminal: listen,
-      onDidCloseTerminal: (handler) => { board.closed = handler; return listen(); },
+      onDidCloseTerminal: (handler) => {
+        closed.push(handler);
+        board.closed = (terminal) => closed.forEach((each) => each(terminal));
+        return listen();
+      },
+      onDidStartTerminalShellExecution: (handler) => { board.shellStarted = (terminal) => handler({ terminal }); return listen(); },
+      onDidEndTerminalShellExecution: (handler) => { board.shellEnded = (terminal) => handler({ terminal }); return listen(); },
     },
     workspace: {
       workspaceFolders: folder ? [{ uri: Uri.file(folder) }] : undefined,
@@ -243,6 +253,9 @@ function fakeChats() {
     workingChat: (folder) => [...all.values()].find((c) => c.task.folder === folder && !c.isReview && c.state.running),
     waiting: () => [...all.values()].filter((c) => c.status() === 'needs you').length,
     showChat: (task, agent) => fake.calls.push(['showChat', agent, task.branch]),
+    showStart: () => fake.calls.push(['showStart']),
+    openInTab: (task, agent, isReview) => fake.calls.push(['openInTab', agent, task.branch, isReview]),
+    redrawTitles: () => fake.calls.push(['redrawTitles']),
     startChat: (task, agent, isReview, what) => fake.calls.push(['startChat', agent, task.branch, what]),
     openSideBySide: (list) => fake.calls.push(['sideBySide', list.map((c) => `${c.agent} ${c.task.branch}`)]),
     insert: (text) => fake.calls.push(['insert', text]),

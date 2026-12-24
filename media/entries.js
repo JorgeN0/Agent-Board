@@ -5,8 +5,8 @@
 (() => {
   const ui = window.AgentBoardUI;
   const {
-    h, icon, button, post, ICONS, visible, pathButton, setText, patch, renderMarkdown, diffLines, diffs, warnings,
-    disclosure, copyButton,
+    h, icon, button, iconButton, post, ICONS, visible, pathButton, setText, patch, renderMarkdown, diffLines, diffs, warnings,
+    disclosure,
   } = ui;
   const OPEN_DIFF_LINES = 20;
   const IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,/;
@@ -122,7 +122,7 @@
     };
   }
 
-  const undone = new Set(); // Copies already asked back, however often the page is drawn again.
+  let latestUndo; // Only the last undo can be taken back.
 
   function lineView(entry) {
     const node = h('div', 'note');
@@ -130,13 +130,11 @@
       node.classList.add(entry.level);
       const word = { warning: 'Warning: ', error: 'Error: ' }[entry.level] || '';
       node.textContent = word + entry.text;
-      if (entry.undo && !undone.has(entry.undo)) {
-        const back = button('secondary undoundo', 'Undo the undo', () => {
-          undone.add(entry.undo);
-          post('undo', { id: entry.undo });
-          back.remove();
-        });
-        node.append(' ', back);
+      if (entry.undo) {
+        latestUndo?.remove();
+        // It stays when pressed: the user may still say no.
+        latestUndo = button('secondary undoundo', 'Get the files back', () => post('undo', { id: entry.undo }));
+        node.append(' ', latestUndo);
       }
     } else if (entry.type === 'turn') {
       node.classList.add(entry.status === 'failed' ? 'error' : 'mark');
@@ -160,6 +158,7 @@
         const next = JSON.stringify([entry.text, entry.checkpoint, entry.images?.length]);
         if (next === made) return;
         made = next;
+        node.classList.toggle('has-actions', !!entry.checkpoint && entry.id !== undefined);
         bubble.replaceChildren(h('span', 'words', entry.text));
         const images = (entry.images || []).filter((image) => IMAGE.test(image.src));
         if (images.length) {
@@ -175,8 +174,8 @@
         actions.replaceChildren();
         if (!entry.checkpoint || entry.id === undefined) return;
         actions.append(
-          button('quiet undo', 'Undo the files to before this message', () => post('undo', { id: entry.id })),
-          button('quiet since', 'Changes since this message', () => post('changesSince', { id: entry.id })),
+          iconButton('undo', 'Undo the files to before this message', () => post('undo', { id: entry.id }), 'quiet small undo'),
+          iconButton('changes', 'Changes since this message', () => post('changesSince', { id: entry.id }), 'quiet small since'),
         );
       },
     };
@@ -186,16 +185,32 @@
     const node = h('div', 'reply');
     const text = h('div', 'answer');
     const actions = h('div', 'msgactions');
-    const send = button('quiet toother', undefined, () => post('toOther', { text: entry.text || '' }));
-    actions.append(copyButton('quiet copyanswer', () => entry.text || ''), send);
+    const copy = iconButton('copy', 'Copy', async () => {
+      let done = 'Copied';
+      try {
+        await navigator.clipboard.writeText(entry.text || '');
+      } catch {
+        done = 'Could not copy';
+      }
+      name(copy, done, done === 'Copied' ? 'check' : 'warning');
+      setTimeout(() => name(copy, 'Copy', 'copy'), 1500);
+    }, 'quiet small copyanswer');
+    const send = iconButton('pass', 'Send', () => post('toOther', { text: entry.text || '' }), 'quiet small toother');
+    actions.append(copy, send);
     node.append(text, actions);
     return {
       node,
       update() {
-        setText(send, `Send to ${ui.otherLabel()}`);
+        name(send, `Send to ${ui.otherLabel()}`);
         renderMarkdown(text, entry.text || '');
       },
     };
+  }
+
+  function name(control, label, picture) {
+    control.title = label;
+    control.setAttribute('aria-label', label);
+    if (picture) control.replaceChildren(icon(picture));
   }
 
   ui.createView = (entry) => {

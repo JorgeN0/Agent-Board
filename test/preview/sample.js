@@ -25,7 +25,11 @@
     { type: 'text', id: 'a1', text: 'The form had **two** ways to submit: the browser\'s own, and a `keydown` handler. I removed the handler.\n\n```js\nform.addEventListener(\'submit\', onSubmit);\n```\n\nNext:\n\n- [x] one `submit` listener\n- [ ] a test that presses Enter once\n\nSee [the HTML spec](https://html.spec.whatwg.org/#implicit-submission).' },
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
     { type: 'usage', used: 68000, size: 200000 },
-    { type: 'notice', level: 'info', undo: 'sample', text: 'The files were changed back (2 files). Commits stayed.' },
+    { type: 'notice', level: 'info', undo: 'sample', text: 'The files were changed back (2 files). Commits stayed. The files as they were before are saved. Claude is told with your next message.' },
+    { type: 'ask', id: 'old1', kind: 'question', title: 'Questions', questions: [{ id: 'a', text: 'Which browser should the test use?' }], choices: [] },
+    { type: 'asked', id: 'old1', choice: 'submit', answers: { a: ['None, a fake form'] } },
+    { type: 'ask', id: 'old2', kind: 'plan', title: 'Plan', markdown: '1. Find the handler', choices: [] },
+    { type: 'asked', id: 'old2', choice: 'planAsk' },
   ];
   const ask = [
     { type: 'tool', id: 't4', kind: 'command', title: 'Install jsdom', detail: 'npm install --save-dev jsdom', status: 'running' },
@@ -66,6 +70,9 @@
           const input = document.getElementById('input');
           if (query.get('open') === 'model') document.getElementById(wanted === 'none' ? 'start-model' : 'model').click();
           if (query.get('open') === 'more') document.getElementById('more').click();
+          // ?open=hover shows the buttons of the messages.
+          if (query.get('open') === 'hover') document.getElementById('scroll').scrollTop = 0;
+          if (query.get('open') === 'hover') for (const node of document.querySelectorAll('.msgactions')) node.style.opacity = 1;
           if (query.get('open') === 'slash') {
             input.focus();
             input.value = '/';
@@ -81,8 +88,6 @@
         send({ type: 'event', event: { type: 'busy', busy: false } });
       } else if (message.type === 'complete') {
         send({ type: 'completions', key: message.key, seq: message.seq, items: [{ label: 'src/login.js', insert: '@src/login.js' }] });
-      } else if (message.type === 'pickFile') {
-        send({ type: 'insert', key: message.key, text: '@src/login.js ' });
       }
     },
   });

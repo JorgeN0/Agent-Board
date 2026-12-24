@@ -25,6 +25,12 @@
     }));
   }
 
+  /** The model that is picked, or else the one in use, as the program describes it. */
+  function modelFor(models, options) {
+    const find = (id) => models?.find((m) => m.id === id);
+    return find(options.model) || find(options.modelInUse) || (options.model ? undefined : find('default'));
+  }
+
   /**
    * `get()` returns { agent, about: {claude, astra}, options, noModel, noMode }. `agent` may be
    * `both`. `set(options)` gets the whole new set.
@@ -40,21 +46,28 @@
       const { agent, about } = get();
       return agent === 'both' ? [] : about[agent]?.models || [];
     };
-    const chosen = () => models().find((m) => m.id === (get().options.model ?? 'default'));
     const change = (more) => {
-      set({ model: null, effort: null, mode: null, ...get().options, ...more });
+      const next = { model: null, effort: null, mode: null, ...get().options, ...more };
+      // What was in use says nothing about a new choice.
+      if ('model' in more) delete next.modelInUse;
+      if ('model' in more || 'effort' in more) delete next.effortInUse;
+      set(next);
       draw();
     };
+    const effortName = (id) => EFFORT[id] || id;
 
     function draw() {
       const { options, noModel, noMode } = get();
       const all = models();
-      const current = chosen();
+      const labelOf = (id) => all.find((m) => m.id === id)?.label || id;
       model.hidden = !!noModel || !all.length;
-      const effort = current?.efforts?.length ? options.effort || current.defaultEffort : '';
-      const name = current?.label || options.model || 'Default model';
-      model.textContent = effort ? `${name} · ${EFFORT[effort] || effort}` : name;
-      model.title = `Model: ${model.textContent}`;
+      const name = options.model ? labelOf(options.model) : 'Default';
+      model.textContent = options.effort ? `${name} · ${effortName(options.effort)}` : name;
+      const inUse = [
+        !options.model && options.modelInUse && labelOf(options.modelInUse),
+        !options.effort && options.effortInUse && `effort ${effortName(options.effortInUse)}`,
+      ].filter(Boolean).join(', ');
+      model.title = `Model: ${model.textContent}${inUse ? ` (in use: ${inUse})` : ''}`;
       model.setAttribute('aria-label', model.title);
       const modes = list();
       const now = modes.find((m) => m.id === (options.mode || 'ask'));
@@ -69,23 +82,28 @@
       const all = models();
       if (model.hidden) return;
       const { options } = get();
-      const current = chosen();
+      const current = modelFor(all, options);
+      // "Default" means that nothing is chosen, so that the program decides.
       const items = all.map((m) => ({
         label: m.label || m.id,
         detail: m.detail,
-        checked: m === current,
-        run: () => change({ model: m.id, effort: m.efforts?.includes(options.effort) ? options.effort : null }),
+        checked: m.id === (options.model ?? 'default'),
+        run: () => change({
+          model: m.id === 'default' ? null : m.id,
+          effort: m.efforts?.includes(options.effort) ? options.effort : null,
+        }),
       }));
       if (!all.some((m) => m.id === 'default')) {
-        items.unshift({ label: 'Default model', checked: !options.model, run: () => change({ model: null, effort: null }) });
+        items.unshift({ label: 'Default', checked: !options.model, run: () => change({ model: null, effort: null }) });
       }
       const groups = [{ title: 'Model', items }];
       if (current?.efforts?.length) {
+        const used = options.effort || options.effortInUse || current.defaultEffort;
         groups.push({
           title: 'How hard it thinks',
           items: current.efforts.map((id) => ({
-            label: EFFORT[id] || id,
-            checked: id === (options.effort || current.defaultEffort),
+            label: effortName(id),
+            checked: id === used,
             run: () => change({ effort: id }),
           })),
         });
@@ -104,6 +122,7 @@
     return {
       draw,
       openModels,
+      offers: (id) => list().some((m) => m.id === id),
       setMode: (id) => { if (list().some((m) => m.id === id)) change({ mode: id }); },
       nextMode() {
         const modes = list();
@@ -245,5 +264,5 @@
     };
   }
 
-  Object.assign(ui, { pickers, attachments });
+  Object.assign(ui, { pickers, attachments, modelFor, MODE_LABEL });
 })();

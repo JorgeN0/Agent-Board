@@ -82,3 +82,17 @@ test('the folder stays taken until the last holder in this window has given it b
   second();
   assert.deepEqual(fs.readdirSync(storage), []);
 });
+
+test('a reserved folder is held against other windows and marked in this one', async (t) => {
+  const { storage, about } = place(t);
+  const release = folderLock.reserve(storage, about.folder);
+  assert.equal(folderLock.isReserved(about.folder), true);
+  assert.equal(fs.readdirSync(storage).length, 2);
+  const again = folderLock.reserve(storage, about.folder);
+  release();
+  release();
+  assert.equal(folderLock.isReserved(about.folder), true);
+  again();
+  assert.equal(folderLock.isReserved(about.folder), false);
+  assert.deepEqual(fs.readdirSync(storage), []);
+});

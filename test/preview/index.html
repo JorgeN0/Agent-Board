@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat panel preview</title>
-<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none ?open=model|slash|more and ?place=sideBar. The body is a copy of media/chat-body.html. -->
+<!-- ?theme=dark|light, ?state=chat|ask|plan|question|queue|empty|ended|none ?open=model|slash|more|hover and ?place=sideBar. The body is a copy of media/chat-body.html. -->
 <style>
 :root {
   --vscode-foreground: #cccccc;
@@ -103,6 +103,8 @@
     <div class="start" id="start" hidden>
       <label class="startlabel" for="start-input">What should be done?</label>
       <textarea id="start-input" rows="4" placeholder="Fix the total in the shopping cart"></textarea>
+      <label for="start-name">Short name (optional)</label>
+      <input type="text" id="start-name" maxlength="40">
       <div class="thumbs" id="start-thumbs" hidden></div>
       <p class="refused" id="start-refused" role="status" hidden></p>
       <fieldset class="whom">
@@ -116,6 +118,7 @@
         <button type="button" class="quiet pick" id="start-model" aria-haspopup="menu" aria-expanded="false"></button>
         <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
       </div>
+      <p class="refused" id="start-note" role="status" hidden></p>
       <div id="start-menu"></div>
       <button type="button" class="primary" id="start-go">Start</button>
       <div class="limits" id="start-limits"></div>

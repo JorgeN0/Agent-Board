@@ -181,7 +181,8 @@
 
   const diffLines = (diff) => (diff ? diff.replace(/\n$/, '').split('\n') : []);
 
-  function diffs(files, withPaths) {
+  /** `whole` shows every line: what the user is asked to allow must all be there. */
+  function diffs(files, withPaths, whole) {
     const all = h('div', 'diffs');
     for (const file of files) {
       const lines = diffLines(file.diff);
@@ -202,13 +203,22 @@
         const pre = h('pre');
         pre.tabIndex = 0;
         const code = h('code');
-        for (const line of lines.slice(0, MAX_DIFF_LINES)) {
-          const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : line.startsWith('@@') ? 'hunk' : '';
-          code.append(h('span', `line ${kind}`, visible(line.replace(/\r$/, '')) || ' '));
-        }
-        if (lines.length > MAX_DIFF_LINES) code.append(h('span', 'line hunk', `${lines.length - MAX_DIFF_LINES} more lines not shown`));
+        const add = (some) => {
+          for (const line of some) {
+            const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : line.startsWith('@@') ? 'hunk' : '';
+            code.append(h('span', `line ${kind}`, visible(line.replace(/\r$/, '')) || ' '));
+          }
+        };
+        add(whole ? lines : lines.slice(0, MAX_DIFF_LINES));
         pre.append(code);
         box.append(pre);
+        if (!whole && lines.length > MAX_DIFF_LINES) {
+          const rest = button('quiet showall', `Show all ${lines.length} lines`, () => {
+            add(lines.slice(MAX_DIFF_LINES));
+            rest.remove();
+          });
+          box.append(rest);
+        }
       }
       all.append(box);
     }

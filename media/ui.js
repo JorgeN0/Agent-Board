@@ -26,6 +26,9 @@
     back: 'M7 3L2 8l5 5M2 8h12',
     plus: 'M8 3v10M3 8h10',
     close: 'M4 4l8 8M12 4l-8 8',
+    undo: 'M6 3L3 6l3 3M3 6h6a4 4 0 010 8H7',
+    copy: 'M6 6h7v8H6zM3 11V2h7v2',
+    pass: 'M2 8h11M9 4l4 4-4 4',
     more: 'M3.5 8h.1M8 8h.1M12.5 8h.1',
     warning: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.1',
   };

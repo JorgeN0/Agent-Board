@@ -355,7 +355,7 @@ test('undo is offered only for a message with a checkpoint, and an answer can be
   assert.deepEqual(page.last(), { type: 'undo', key: 'k', id: 'u2' });
   page.$('.since').click();
   assert.deepEqual(page.last(), { type: 'changesSince', key: 'k', id: 'u2' });
-  assert.equal(page.$('.toother').textContent, 'Send to Astra');
+  assert.equal(page.$('.toother').getAttribute('aria-label'), 'Send to Astra');
   page.$('.toother').click();
   assert.deepEqual(page.last(), { type: 'toOther', key: 'k', text: '**Done**' });
   page.$('.copyanswer').click();
@@ -441,11 +441,11 @@ test('news of an agent changes only that agent, also on the start page', () => {
   const page = open();
   const limits = (agent, usedPercent) => ({ type: 'limits', agent, windows: [{ label: '5 hours', usedPercent }] });
   const titles = () => page.$$('#limits .limit').map((n) => n.title);
-  assert.deepEqual(titles(), ['Claude: use not known yet', 'Astra: use not known yet']);
+  assert.equal(titles()[0], 'Claude: use not known yet. It is filled in once Claude has worked');
   page.event(limits('astra', 40));
-  assert.deepEqual(titles(), ['Claude: use not known yet', 'Astra: 5 hours 40%']);
+  assert.equal(titles()[1], 'Astra: 5 hours 40%');
   page.event({ type: 'about', agent: 'astra', models: [{ id: 'm', label: 'Other' }], modes: [{ id: 'plan' }], commands: [] });
-  assert.equal(page.$('#model').textContent, 'Default · High');
+  assert.equal(page.$('#model').textContent, 'Default');
   assert.equal(page.$('#mode').textContent, 'Ask');
 
   page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
@@ -471,13 +471,98 @@ test('inserted images join those in the box, within the limits', () => {
   assert.deepEqual(page.last().images[1], given('1'));
 });
 
-test('a note about undone files can be undone once, also after a reload', () => {
-  const note = { type: 'notice', level: 'info', undo: 'sha1', text: 'The files were changed back.' };
-  assert.equal(open({ events: [note] }).$$('.undoundo').length, 1);
-  const page = open({ events: [note] });
+test('a card shows the whole diff, a row in the conversation offers the rest', () => {
+  const files = [{ path: 'a', diff: Array.from({ length: 700 }, (_, i) => `+${i}`).join('\n') }];
+  const page = open({ events: [
+    { type: 'tool', id: 't', kind: 'edit', title: 'Edit a', status: 'done', files },
+    { type: 'ask', id: 'q', kind: 'edit', title: 'Edit', files, choices: [{ id: 'allow', label: 'Allow' }] },
+  ] });
+  assert.equal(page.$$('#pinned .line').length, 700);
+  assert.equal(page.$$('#log .tool .line').length, 600);
+  page.$('.showall').click();
+  assert.equal(page.$$('#log .tool .line').length, 700);
+  assert.equal(page.$('.showall'), null);
+});
+
+test('one press makes one task, and a failure gives the start page back', () => {
+  const page = createPage();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], about: { claude: about, astra: { modes: [{ id: 'ask' }] } } });
+  const [input, go] = [page.$('#start-input'), page.$('#start-go')];
+  page.$('#start-mode').click();
+  page.$$('#start-menu .menuitem')[2].click();
+  page.$('#who-astra').click();
+  assert.equal(page.$('#start-mode').textContent, 'Ask');
+  assert.match(page.$('#start-note').textContent, /Accept edits is not offered/);
+  page.type('Fix it', input);
+  page.$('#start-name').value = ' cart ';
+  page.key('Enter');
+  page.key('Enter', {}, input);
+  go.click();
+  const made = page.sent.filter((m) => m.type === 'newTask');
+  assert.equal(made.length, 1);
+  assert.deepEqual([made[0].name, made[0].options.mode], ['cart', null]);
+  assert.deepEqual([go.disabled, input.disabled, go.textContent], [true, true, 'Starting…']);
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  assert.equal(go.disabled, true);
+  page.host({ type: 'notSent', key: '', text: 'Fix it' });
+  assert.deepEqual([go.disabled, input.disabled, input.value], [false, false, 'Fix it']);
+});
+
+test('the menu can begin a new task, and @ opens the list of files', () => {
+  const page = open();
+  page.$('#more').click();
+  page.$$('.menuitem').find((n) => n.textContent === 'New task').click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'newTask' });
+  page.type('see');
+  page.$('#file').click();
+  page.tick();
+  assert.equal(page.$('#input').value, 'see @');
+  assert.deepEqual([page.last().type, page.last().query], ['complete', '']);
+});
+
+test('nothing chosen is shown as Default, and the model in use gives the efforts', () => {
+  const page = open();
+  const offers = { type: 'about', agent: 'claude', models: [{ id: 'opus', label: 'Opus', efforts: ['low', 'max'] }], commands: [{ name: 'compact' }] };
+  page.event(offers);
+  page.event({ type: 'options', model: null, effort: null, mode: 'ask', modelInUse: 'opus', effortInUse: 'max' });
+  assert.equal(page.$('#model').textContent, 'Default');
+  assert.equal(page.$('#model').title, 'Model: Default (in use: Opus, effort Maximum)');
+  page.$('#model').click();
+  page.$$('.menuitem').find((n) => n.textContent === 'Low').click();
+  assert.deepEqual(page.last().options, { model: null, effort: 'low', mode: 'ask' });
+  page.type('/compact');
+  assert.equal(page.$$('#suggestions .menuitem').length, 1);
+});
+
+test('answered cards can be read again', () => {
+  const page = open({ events: [
+    { type: 'ask', id: 'p', kind: 'plan', title: 'Plan', markdown: 'do **it**', choices: [] },
+    { type: 'asked', id: 'p', choice: 'planAsk' },
+    { type: 'ask', id: 'q', kind: 'question', title: 'Q', questions: [{ id: 'a', text: 'Which?' }], choices: [] },
+    { type: 'asked', id: 'q', choice: 'submit', answers: { a: ['x', 'y'] } },
+    { type: 'ask', id: 'c', kind: 'command', title: 'Run', choices: [] },
+    { type: 'asked', id: 'c', choice: 'deny', text: 'too risky' },
+  ] });
+  const toggle = page.$('#log .resolved .toggle');
+  assert.equal(page.$('#log .planbody').hidden, true);
+  toggle.click();
+  assert.equal(page.$('#log .planbody').textContent, 'do it');
+  assert.equal(page.$('#log .answers').textContent, 'Which?x, y');
+  assert.equal(page.$('#log .reason').textContent, 'Reason: too risky');
+});
+
+test('only the latest undo can be taken back, and the button stays', () => {
+  const note = (undo) => ({ type: 'notice', level: 'info', undo, text: 'The files were changed back.' });
+  const page = open({ events: [note('one'), note('two')] });
+  assert.equal(page.$$('.undoundo').length, 1);
+  page.event(note('three'));
+  assert.equal(page.$$('.undoundo').length, 1);
+  assert.equal(page.$('.undoundo').textContent, 'Get the files back');
   page.$('.undoundo').click();
-  assert.deepEqual(page.last(), { type: 'undo', key: 'k', id: 'sha1' });
-  assert.equal(page.$('.undoundo'), null);
-  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [note] });
-  assert.equal(page.$('.undoundo'), null);
+  assert.deepEqual(page.last(), { type: 'undo', key: 'k', id: 'three' });
+  assert.ok(page.$('.undoundo'));
+});
+
+test('the buttons of a message take no room of their own', () => {
+  assert.match(read('media/chat.css'), /\.msgactions \{ position: absolute;/);
 });

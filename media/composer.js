@@ -74,7 +74,8 @@
       const word = typed.toLowerCase();
       const all = [
         ...OWN.map(([name, detail]) => ({ label: `/${name}`, name, detail, own: true })),
-        ...(commands() || []).map(({ name, detail, hint }) => {
+        // One of Agent Board's own stands in for the program's command of the same name.
+        ...(commands() || []).filter(({ name }) => !OWN.some(([own]) => own === name)).map(({ name, detail, hint }) => {
           const label = name.startsWith('$') ? name : `/${name}`;
           return { label, name: name.replace(/^\$/, ''), detail: detail || hint, insert: `${label} ` };
         }),
@@ -189,7 +190,7 @@
       const note = limits[id]?.note;
       const parts = windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}%`);
       if (windows[0]?.resetsAt) parts.push(`resets ${when(windows[0].resetsAt)}`);
-      if (!windows.length) parts.push('use not known yet');
+      if (!windows.length) parts.push(`use not known yet. It is filled in once ${label} has worked`);
       if (note) parts.push(note);
       const meter = h('span', 'limit');
       meter.tabIndex = 0;

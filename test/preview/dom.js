@@ -126,7 +126,7 @@ function createPage() {
     hasAttribute(name) { return this.attrs.has(name); }
     setAttribute(name, value) { this.attrs.set(name, String(value)); }
     removeAttribute(name) { this.attrs.delete(name); }
-    addEventListener(type, listener) { (this.listeners[type] ||= []).push(listener); }
+    addEventListener(type, listener) { if (listener) (this.listeners[type] ||= []).push(listener); }
     querySelectorAll(selector) {
       const steps = selector.trim().split(/\s+(?![^[]*\])/);
       const all = [];

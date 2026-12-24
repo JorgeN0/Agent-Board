@@ -12,10 +12,13 @@
     const node = byId('start');
     const input = byId('start-input');
     const go = byId('start-go');
+    const short = byId('start-name');
+    const attach = byId('start-attach');
+    const note = byId('start-note');
     const radios = ['claude', 'astra', 'both'].map((id) => byId(`who-${id}`));
     let agent = 'claude';
     let options = { model: null, effort: null, mode: null };
-    let sent = false;
+    let sent = false; // A task is being made.
 
     const images = ui.attachments({
       thumbs: byId('start-thumbs'), refused: byId('start-refused'), attach: byId('start-attach'),
@@ -26,22 +29,34 @@
       get: () => ({ agent, about: about(), options }),
       set: (next) => { options = next; },
     });
-    const enable = () => { go.disabled = !input.value.trim(); };
+    function enable() {
+      for (const control of [input, short, attach, ...radios]) control.disabled = sent;
+      go.disabled = sent || !input.value.trim();
+      go.textContent = sent ? 'Starting…' : 'Start';
+    }
 
     function start() {
       const text = input.value.trim();
       const attached = images.message();
-      if (!text || !attached) return;
+      if (sent || !text || !attached) return;
       sent = true; // The text stays until a chat is shown, in case no task could be made.
+      enable();
       post('newTask', {
         text, agent, images: attached,
+        ...(short.value.trim() && { name: short.value.trim() }),
         options: agent === 'both' ? { ...options, model: null, effort: null } : options,
       });
     }
 
     radios.forEach((radio) => radio.addEventListener('change', () => {
       agent = radio.value;
-      options = { model: null, effort: null, mode: options.mode };
+      const was = options.mode;
+      options = { model: null, effort: null, mode: was };
+      note.hidden = !was || picks.offers(was);
+      if (!note.hidden) {
+        options.mode = null;
+        note.textContent = `Mode set back to Ask: ${ui.MODE_LABEL[was] || was} is not offered here.`;
+      }
       picks.draw();
     }));
     input.addEventListener('input', () => {
@@ -73,10 +88,16 @@
         node.hidden = true;
         if (!sent) return;
         sent = false;
+        short.value = '';
         draft.set('');
         images.take('');
       },
-      failed() { sent = false; },
+      failed(text) {
+        sent = false;
+        if (text && !input.value) input.value = text;
+        draft.set(input.value);
+        enable();
+      },
       draw: picks.draw,
       put: images.put,
       edited() {

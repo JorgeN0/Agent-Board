@@ -23,7 +23,9 @@ function activate(context) {
   const notes = openNotes(context.globalState);
   const board = createBoard(notes);
   const { view, titleOf, redraw, refresh } = board;
-  const commands = createCommands({ notes, titleOf, storage: path.join(context.globalStorageUri.fsPath, 'chats') });
+  const storage = path.join(context.globalStorageUri.fsPath, 'chats');
+  tabs.setUp(storage);
+  const commands = createCommands({ notes, titleOf, storage });
   const status = createStatus();
   const notify = notifier(titleOf);
 
@@ -38,13 +40,13 @@ function activate(context) {
       if (running.has(key)) return;
       running.add(key);
       try {
-        await run(...args);
+        return await run(...args);
       } catch (error) {
         vscode.window.showErrorMessage(`Agent Board: ${error.message}`);
       } finally {
         running.delete(key);
+        refresh();
       }
-      refresh();
     });
   // A group's heading is not a task.
   const taskRow = (row) => (row?.task ? row : undefined);
@@ -72,19 +74,11 @@ function activate(context) {
     if (!changedChat.isReview) bringBack(changedChat.task).catch(() => {});
   };
 
-  /** The start page's errors, and a "no", go back to it, so that the text is not lost. */
-  async function newTaskFromPage(data) {
-    try {
-      if (!await commands.newTaskFromPage(data)) throw new Error('No task was created.');
-    } finally {
-      refresh();
-    }
-  }
-
   // What the buttons in a chat's page may run.
   const onAction = (name, task, data) => {
     if (name === 'newTask') {
-      if (data) return newTaskFromPage(data);
+      // The start page is told of a failure or a "no", so that the text is not lost.
+      if (data) return commands.newTask(data).finally(refresh);
       return vscode.commands.executeCommand('agentBoard.newTask');
     }
     if (!task) return undefined;
@@ -98,9 +92,10 @@ function activate(context) {
   context.subscriptions.push(
     board,
     status,
-    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update }),
+    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
-    command('newTask', () => commands.newTask()),
+    // A click in the list may hand over a row, which also names an agent.
+    command('newTask', (data) => commands.newTask(data?.agent && !data.task ? data : undefined)),
     command('refresh', () => {}),
     command('toggleGroups', () => {
       const config = vscode.workspace.getConfiguration('agentBoard');
@@ -115,6 +110,7 @@ function activate(context) {
     ...ALONE.map((name) => command(name, () => commands[name]())),
     view.onDidChangeVisibility(({ visible }) => visible && refresh()),
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
+    ...tabs.watch(),
     vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('agentBoard.groupTasks') && redraw()),
     vscode.window.onDidOpenTerminal(refreshIfOurs),
     vscode.window.onDidCloseTerminal((terminal) => {
@@ -125,4 +121,9 @@ function activate(context) {
   status.update();
 }
 
-module.exports = { activate, deactivate: chat.closeAll };
+function deactivate() {
+  tabs.releaseAll();
+  return chat.closeAll();
+}
+
+module.exports = { activate, deactivate };

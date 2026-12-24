@@ -4,7 +4,7 @@
 // tabs and diffs the extension asks for; it does not prove how VS Code itself displays them.
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -12,6 +12,7 @@ const { run, makeRepo, write, commitAll } = require('./helpers');
 const standIn = require('./stand-in');
 const manifest = require('../package.json');
 const gitLib = require('../lib/git');
+const folderLock = require('../lib/folder-lock');
 const { openNotes } = require('../lib/task-notes');
 
 // Unless they give fake chats, these tests are about terminal tabs; test/chat.test.js has the chats.
@@ -22,7 +23,7 @@ const start = (folder, { settings, chats = standIn.fakeChats(), ...rest } = {}) 
 async function withTasks(t, names, options = {}) {
   const repo = makeRepo(t);
   const board = start(repo.main, { ...options, settings: { openIn: 'sideBar', ...options.settings } });
-  for (const name of names) await board.run('newTask', undefined, name, 'Claude', '');
+  for (const name of names) await board.run('newTask', { name, agent: 'claude' });
   assert.deepEqual(board.errors, []);
   board.chats.calls.length = 0;
   const rowFor = async (name) => (await board.rows()).find((r) => r.task.branch === `claude/${name}`);
@@ -507,10 +508,10 @@ test('an agent at work blocks merge and removal, also when it starts while the d
   assert.equal(run(main, 'rev-parse', 'main'), before);
 
   chat.state.status = 'idle';
-  chat.isUndoing = true;
+  const release = folderLock.reserve('/nowhere', folderOf('x'));
   await board.run('finish', await rowFor('x'), undefined);
-  assert.match(board.asked.at(-1).detail, /still busy/);
-  chat.isUndoing = false;
+  assert.match(board.asked.at(-1).detail, /being changed/);
+  release();
   board.terminals.push({ name: 'Claude: project-x', show() {} });
   await board.run('finish', await rowFor('x'), undefined);
   assert.match(board.asked.at(-1).detail, /terminal tab/);
@@ -580,8 +581,8 @@ test('the start page makes a task from the first words, and both side by side', 
 
   write(main, 'dirty.txt', 'x');
   board.answers = [undefined];
-  const no = board.chats.handlers.onAction('newTask', undefined, { ...data, text: 'other', agent: 'claude' });
-  await assert.rejects(no, /No task was created/);
+  assert.equal(await board.chats.handlers.onAction('newTask', undefined, { ...data, text: 'other', agent: 'claude' }), false);
+  assert.deepEqual(board.errors, []);
   assert.equal(run(main, 'branch', '--list', 'claude/other'), '');
 });
 
@@ -689,6 +690,117 @@ test('the real chats fit the list', async (t) => {
   }
   assert.deepEqual(board.errors, []);
   await board.deactivate();
+});
+
+test('New Task in chat mode opens the start page; with data it makes the task at once, under its name', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main, { settings: { openIn: 'sideBar' } });
+  await board.run('newTask');
+  await board.chats.handlers.onAction('newTask');
+  assert.deepEqual(board.chats.calls, [['showStart'], ['showStart']]);
+  assert.equal(run(main, 'branch', '--list', 'claude/*'), '');
+  assert.equal(await board.run('newTask', { name: 'My name', agent: 'astra', text: 'do it' }), true);
+  assert.equal(board.chats.calls.at(-1)[2], 'astra/my-name');
+  await board.run('newTask', { name: 'My name', agent: 'astra' });
+  assert.match(board.errors[0], /already exists/);
+  await assert.rejects(board.chats.handlers.onAction('newTask', undefined, { name: '!!!', agent: 'claude' }), /at least one letter/);
+});
+
+test('everything is checked before a folder is made', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main, { settings: { openIn: 'sideBar', codexPath: 'no-such-program' } });
+  const make = (data) => board.chats.handlers.onAction('newTask', undefined, { text: 'go', ...data });
+  await assert.rejects(make({ agent: 'both' }), /no-such-program/);
+  board.settings.codexPath = undefined;
+  await assert.rejects(make({ agent: 'both', options: { mode: 'edits' } }), /Astra cannot use the mode "edits"/);
+  await assert.rejects(make({ agent: 'claude', options: { effort: 'enormous' } }), /effort/);
+  await assert.rejects(make({ agent: 'claude', images: [{ name: 'x.png', mime: 'image/png', data: 'bm90IGFuIGltYWdl' }] }));
+  assert.equal(run(main, 'branch', '--list', '*/*'), '');
+});
+
+test('pressing Enter twice makes one task', async (t) => {
+  const { main } = makeRepo(t);
+  const board = start(main, { settings: { openIn: 'sideBar' } });
+  const data = { text: 'fix the bug', agent: 'claude' };
+  const make = () => board.chats.handlers.onAction('newTask', undefined, data);
+  assert.deepEqual(await Promise.all([make(), make()]), [true, undefined]);
+  assert.equal(run(main, 'worktree', 'list').split('\n').length, 2);
+});
+
+test('nothing can start in a folder while it is merged or removed', async (t) => {
+  const { main, board, chats, rowFor, folderOf } = await withTasks(t, ['x']);
+  work(folderOf('x'));
+  const seen = [];
+  for (const name of ['merge', 'removeTask']) {
+    const real = gitLib[name];
+    t.after(() => { gitLib[name] = real; });
+    gitLib[name] = (...args) => {
+      seen.push([name, folderLock.isReserved(folderOf('x'))]);
+      return real(...args);
+    };
+  }
+  await board.run('finish', await rowFor('x'), 'Merge', 'Remove Folder and Branch');
+  assert.deepEqual(board.errors, []);
+  assert.deepEqual(seen, [['merge', true], ['removeTask', true]]);
+  assert.equal(folderLock.isReserved(folderOf('x')), false, 'given free afterwards');
+});
+
+test('a terminal starts no agent where another window works, and holds the lock itself', async (t) => {
+  const { root, main } = makeRepo(t);
+  const storage = path.join(root, 'storage');
+  const locks = () => (fs.existsSync(path.join(storage, 'chats')) ? fs.readdirSync(path.join(storage, 'chats')) : []);
+  let board = start(main, { storage });
+  await board.run('newTask', undefined, 'x', 'Claude', '');
+  assert.equal(locks().length, 1);
+  const terminal = board.terminals.pop();
+  terminal.exitStatus = { code: 0 };
+  board.closed(terminal);
+  assert.deepEqual(locks(), []);
+
+  const [row] = await board.rows();
+  const kept = { name: 'Claude: project-x', show() {} }; // As VS Code brings it back after a reload.
+  const review = { name: 'Claude review: project-x', show() {} };
+  board = start(main, { storage });
+  board.terminals.push(kept, review);
+  await board.rows();
+  assert.equal(locks().length, 2, 'work and review are held apart');
+  board.deactivate();
+  assert.deepEqual(locks(), []);
+
+  board = start(main, { storage });
+  folderLock.take(path.join(storage, 'chats'), { folder: row.task.folder, isReview: false });
+  const other = spawn('sleep', ['20']);
+  t.after(() => other.kill());
+  fs.writeFileSync(path.join(storage, 'chats', locks()[0]), String(other.pid));
+  await board.run('openAgent', row, 'Continue last conversation');
+  assert.match(board.errors[0], /Another VS Code window/);
+  assert.equal(board.terminals.length, 0);
+});
+
+test('Open in a Tab leaves the layout alone, and a rename redraws the chat titles', async (t) => {
+  const { board, chats, rowFor } = await withTasks(t, ['x']);
+  await board.run('openInTab', await rowFor('x'));
+  await board.run('rename', await rowFor('x'), 'Other');
+  assert.deepEqual(chats.calls, [['openInTab', 'claude', 'claude/x', false], ['redrawTitles']]);
+  assert.equal(chats.handlers.titleOf((await rowFor('x')).task), 'Other');
+});
+
+test('removing a task closes only the plain terminals that are known to be idle', async (t) => {
+  const { board, rowFor } = await withTasks(t, ['x']);
+  for (let i = 0; i < 4; i += 1) await board.run('openTerminal', await rowFor('x'));
+  const [fresh, typedIn, atPrompt, busy] = board.terminals;
+  typedIn.state.isInteractedWith = true;
+  Object.assign(atPrompt, { shellIntegration: {}, state: { isInteractedWith: true } });
+  Object.assign(busy, { shellIntegration: {} });
+  board.shellStarted(busy);
+  await board.run('removeTask', await rowFor('x'), 'Remove Folder and Branch');
+  assert.deepEqual(board.errors, []);
+  assert.deepEqual([fresh, typedIn, atPrompt, busy].map((x) => Boolean(x.disposed)), [true, false, true, false]);
+});
+
+test('the keys are ones VS Code does not use', () => {
+  // Checked against the defaults of the installed VS Code, on all three systems.
+  assert.deepEqual(manifest.contributes.keybindings.map((k) => k.key), ['alt+shift+k', 'alt+shift+n', 'alt+shift+q']);
 });
 
 test('the manifest keeps the promises made in the README', () => {

@@ -240,7 +240,7 @@
   const images = ui.attachments({
     thumbs: byId('thumbs'), refused: byId('refused'), attach: byId('attach'), file: byId('picker'),
     target: byId('composer'),
-    allowed: () => about[task.agent]?.models?.find((m) => m.id === (state.options?.model ?? 'default'))?.images !== false,
+    allowed: () => ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false,
     changed: () => drawChrome(),
   });
   const picks = ui.pickers({
@@ -248,7 +248,7 @@
     get: () => ({ agent: task.agent || 'claude', about, options: state.options || {}, noMode: task.isReview }),
     set(options) {
       state.options = options;
-      post('setOptions', { options });
+      post('setOptions', { options: { model: options.model, effort: options.effort, mode: options.mode } });
       drawChrome();
     },
   });
@@ -273,6 +273,7 @@
     const item = (label, name) => ({ label, run: () => action(name) });
     menu(byId('more'), byId('head'), 'More actions', [{
       items: [
+        item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
         item('Past conversations', 'history'),
         item('Continue in a copy of this conversation', 'fork'),
@@ -316,7 +317,15 @@
     else submit();
     input.focus();
   });
-  byId('file').addEventListener('click', () => post('pickFile'));
+  // The same list as for a typed "@".
+  byId('file').addEventListener('click', () => {
+    const { selectionStart: from, selectionEnd: to } = input;
+    const space = from && !/\s/.test(input.value[from - 1]) ? ' ' : '';
+    input.setRangeText(`${space}@`, from, to, 'end');
+    input.focus();
+    edited();
+    suggest.update();
+  });
   byId('more').addEventListener('click', moreMenu);
   for (const node of document.querySelectorAll('[data-action]')) {
     node.addEventListener('click', () => action(node.dataset.action));
@@ -346,7 +355,7 @@
     } else if (data.type === 'completions') {
       if (data.key === ui.key) suggest.completions(data);
     } else if (data.type === 'notSent' && !data.key) {
-      start.failed(); // No task was made: the start page still has the text and the images.
+      start.failed(data.text); // No task was made: the start page still has the text and the images.
     } else if (data.type === 'notSent') {
       images.restore(data.key, sentImages.get(data.key));
       if (data.key !== ui.key) {

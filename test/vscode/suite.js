@@ -138,7 +138,7 @@ async function run() {
     vscode.workspace.getConfiguration('agentBoard').update('openIn', place, vscode.ConfigurationTarget.Global);
 
   async function newChat(name, agent, description) {
-    await command('newTask', undefined, name, agentsLib.AGENTS[agent].label, description);
+    await command('newTask', { name, agent, text: description });
     const { task } = await rowFor(name);
     const chat = findChat(agent, task.folder);
     assert.ok(chat, 'no chat opened');

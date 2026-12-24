@@ -61,11 +61,14 @@ button:disabled, button[aria-disabled="true"] { cursor: default; opacity: .5; }
 .entry:first-child .user { margin-top: 0; }
 .user { margin-top: 18px; padding: 8px 12px; white-space: pre-wrap; border-radius: var(--radius); background: var(--soft); border: 1px solid var(--vscode-contrastBorder, var(--line)); }
 
-/* What can be done with one message. It is there for the keyboard, and seen on hover or focus. */
-.msgactions { display: flex; flex-wrap: wrap; gap: 2px; font-size: .85em; color: var(--muted); opacity: 0; }
-.entry:hover > .msgactions, .entry:focus-within > .msgactions { opacity: 1; }
+/* What can be done with one message. The buttons lie over its top right corner and take no room of
+   their own; the text keeps clear of that corner. */
+.message, .reply { position: relative; }
+.msgactions { position: absolute; top: 2px; right: 2px; display: flex; gap: 2px; border-radius: 4px; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); border: 1px solid var(--vscode-contrastBorder, var(--line)); opacity: 0; pointer-events: none; }
+.entry:hover > .msgactions, .entry:focus-within > .msgactions { opacity: 1; pointer-events: auto; }
 .msgactions:empty { display: none; }
-.message .msgactions { justify-content: flex-end; }
+.has-actions .user { padding-right: 60px; min-height: 30px; }
+.reply > .answer::before { content: ""; float: right; width: 58px; height: 1.6em; }
 .entry.found { outline: 1px solid var(--vscode-editor-findMatchBorder, var(--vscode-focusBorder)); outline-offset: -1px; }
 ::highlight(find) { background: var(--vscode-editor-findMatchHighlightBackground, rgba(234, 92, 0, .33)); }
 ::highlight(find-now) { background: var(--vscode-editor-findMatchBackground, rgba(255, 180, 0, .6)); }
@@ -161,6 +164,11 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 
 .note { padding: 0 2px; font-size: .9em; color: var(--muted); white-space: pre-wrap; }
 .note .undoundo { margin-left: 4px; padding: 0 8px; }
+.resolvedbody > * { margin: 6px 0 0; }
+.answers dt { font-weight: 600; }
+.answers dd { margin: 0 0 4px; white-space: pre-wrap; }
+.resolved .planbody { max-height: 320px; overflow: auto; }
+.showall { margin: 2px 6px 4px; color: var(--vscode-textLink-foreground); }
 .note.warning { color: var(--vscode-editorWarning-foreground, inherit); }
 .note.error { color: var(--vscode-errorForeground); }
 .note.mark { display: flex; align-items: center; gap: 10px; }
@@ -189,7 +197,7 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 input[type="text"], .start textarea { font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); border-radius: 4px; padding: 3px 8px; min-width: 0; }
 input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
 .feedback { flex: none; width: 100%; margin-top: 8px; }
-input[type="radio"], input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: calc((1lh - 13px) / 2) 0 0; accent-color: var(--vscode-button-background, var(--vscode-focusBorder)); }
+input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 13px; height: 13px; margin: calc((1lh - 13px) / 2) 0 0; accent-color: var(--vscode-button-background, var(--vscode-focusBorder)); }
 .asked-question { margin: 8px 0 0; padding: 0; border: 0; min-width: 0; }
 .asked-question legend { padding: 0; font-weight: 600; }
 .qheader { display: block; font-size: .82em; font-weight: normal; }
@@ -249,6 +257,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .find span { flex: none; font-size: .85em; }
 
 .start { max-width: 640px; margin: 0 auto; padding: 16px 0; display: flex; flex-direction: column; gap: 8px; }
+.start button:disabled, .start input:disabled, .start textarea:disabled { opacity: .6; }
 .startlabel { font-weight: 600; font-size: 1.15em; }
 .start textarea { width: 100%; resize: vertical; }
 .whom { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
