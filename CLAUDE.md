@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Agent Board is a personal-use VS Code extension that runs Claude Code and Codex on the same Git project. Each task is a Git worktree (its own folder and branch) with one agent working in it.
+Agent Board is a personal-use VS Code extension that runs Claude Code, Codex and other agents the user connects on the same Git project. Each task is a Git worktree (its own folder and branch) with one agent working in it.
 
 ## Commands
 
@@ -21,13 +21,13 @@ There is no build step, no linter and there are no dependencies. Run `npm run te
 
 These come from the owner's brief. Ask before changing anything that touches them.
 
-- **Never handle logins.** Do not read, store or ask for tokens, keys or credential files, and do not use the Claude Agent SDK. Only start the unmodified `claude` and `codex` programs.
-- **No API charges.** Claude is started without the variables in `BILLING_VARIABLES` (`lib/agents.js`), because they outrank the subscription login.
+- **Never handle logins.** Do not read, store or ask for tokens, keys or credential files, and do not use the Claude Agent SDK. Only start the agents' own, unmodified programs, listed in `AGENTS` (`lib/agents.js`). The owner allowed others than `claude` and `codex` on 2026-12-23. A Sign in button starts the program's own sign-in, and nothing it prints is read.
+- **No API charges.** Claude is started without the variables in `BILLING_VARIABLES` (`lib/agents.js`), because they outrank the subscription login. Other agents are started without any variable that looks like a key (`withoutKeys`). If a program does not say what it bills, say so to the user before they turn it on.
 - **Never push.** The owner pushes. While developing, never merge or delete the owner's work either.
 - **Merge, remove and undo only as the owner allowed on 2026-12-22**: always after a confirmation, never with force. A merge or removal needs everything committed and no agent at work. A removal also needs the branch to be merged, and names the ignored files that go with it. An undo first saves a copy of the present files.
-- **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`) or loosens the sandbox.
+- **Keep each agent's safety prompts on.** New chats start in the mode that asks. The user may pick Plan, Accept edits or Auto for one chat. Never offer or pass anything that skips all permissions (`bypassPermissions`, `dontAsk`, `never`, `danger-full-access`, `yolo`) or loosens the sandbox.
 - **Text is never a command.** Programs get an argument list, never a shell string. Prompts start with a fixed word (`Task:`, `Review:`) so that a leading `-` is not read as an option.
-- **Everything happens in the panel** (the owner, 2026-12-23: "i want everything done in the extension window"). Ask and tell through `lib/dialogs.js`, show things in the page. No quick picks, input boxes, message popups, editor tabs or terminals, unless the owner picks one on purpose.
+- **Everything happens in the panel** (the owner, 2026-12-23: "i want everything done in the extension window"). Ask and tell through `lib/dialogs.js`, show things in the page. There is one view: the tasks and the prompt are one page, and a chat has a way back to it. No quick picks, input boxes, message popups, editor tabs or terminals, unless the owner picks one on purpose.
 - **Personal use only.** The package stays `private`, and its name and logo must not use "Claude Code" or "Anthropic".
 - Do not install the extension or test on the owner's real projects. Use a throwaway repo.
 
@@ -37,8 +37,9 @@ These come from the owner's brief. Ask before changing anything that touches the
 
 `lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments.
 
-A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js` and `lib/codex-session.js` each turn one program's protocol into the same events. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
+A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js`, `lib/codex-session.js` and `lib/acp-session.js` each turn one protocol into the same events. The last one speaks the Agent Client Protocol, which Gemini (through Antigravity), Grok and others share. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
 
+- **Connecting an agent** is `lib/connect.js`: what is installed and signed in, the sign-in, and which agents the user turned on. Only `connect.available()` may be offered for a task; `AGENTS` also has agents that are not installed. Local models run through Codex with Ollama as its provider (`lib/ollama.js`), and nothing is sent until Codex confirms that provider.
 - **A conversation is not its page.** Hiding a page, closing a tab or picking another task stops nothing. A program starts with the first message, not when a chat is shown.
 - **Nothing is sent before the plan check** in the session files has passed. An unknown request from a program is refused, never allowed.
 - **A question must show everything it allows.** Anything the user cannot see from the title and detail goes in `notes`.
@@ -59,6 +60,9 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 
 - The Claude `stream-json` control messages (`initialize`, `can_use_tool`, `interrupt` and others) are not documented by Anthropic, and the Codex app-server is marked experimental. An update of either program can break a chat. `codex app-server generate-json-schema --out <dir>` writes the current Codex messages.
 - Never send a real message to test something: it uses the owner's plan. The fakes in `test/fakes` react to words such as `run`, `edit`, `question`, `slow` and `crash`.
+- Test a sign-in only with an empty `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and a fake `BROWSER`. Never with the owner's own.
+- Google ended personal sign-in for the Gemini CLI on 2026-06-18. Its replacement is Antigravity (`agy acp`). With an API key the Gemini CLI would cost money per use.
+- An agent that speaks ACP names its own modes. `acp-session.js` refuses to start one that has no mode that asks.
 - VS Code throws a hidden page away. It says `ready` again when it is shown, and gets the whole conversation again.
 - `git read-tree -m -u` and `git merge` overwrite ignored files without a word (seen in Git 2.56.1). `ignoredInTheWay` looks for them first.
 - `git status` says nothing about files marked "assume unchanged" or "skip worktree", and `git worktree remove` deletes them. `unwatchedFile` refuses.
