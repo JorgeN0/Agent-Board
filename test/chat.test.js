@@ -2162,3 +2162,19 @@ test('files are not changed back while a program in the folder has not ended yet
   assert.ok(fs.existsSync(path.join(folder, 'new.txt')));
   await switching;
 });
+
+test('a waiting message survives a window that closes while the agent is being switched', async (t) => {
+  const at = open(t);
+  const { board, folder, root } = at;
+  stubborn(root);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => shown(page).entries.some((e) => e.type === 'text'), 'words');
+  await page.tell({ type: 'send', text: 'keep me' });
+  board.answers = ['Stop and Switch'];
+  switchTo(page, 'astra');
+  await sleep(300);
+  await at.reload();
+  const { getChat } = require('../lib/chat');
+  const waiting = ['claude', 'astra'].flatMap((agent) => getChat({ folder, branch: 'claude/fix', agent }, agent).queue());
+  assert.deepEqual(waiting.map((item) => item.text), ['keep me']);
+});
