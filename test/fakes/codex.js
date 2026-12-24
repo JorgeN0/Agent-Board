@@ -237,7 +237,7 @@ function handle({ id, method, params, result, error }) {
     if (process.env.CODEX_FAKE_NO_THREAD) return send({ id, error: { code: -32000, message: 'no such thread' } });
     cwd = params.cwd;
     threadId = method === 'thread/fork' ? 'thread-fork' : params.threadId || 'thread-1';
-    const modelProvider = process.env.CODEX_FAKE_PROVIDER || 'openai';
+    const modelProvider = process.env.CODEX_FAKE_PROVIDER || params.modelProvider || 'openai';
     const kept = method === 'thread/start' ? sticky(threadId, {}) : sticky(params.threadId);
     if (method === 'thread/fork') sticky(threadId, kept);
     send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...kept } });

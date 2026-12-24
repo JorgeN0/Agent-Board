@@ -5,7 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, taskPrompt, reviewPrompt, tabName, checkOptions, checkImages } = require('../lib/agents');
+const {
+  AGENTS, agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, programFor, taskPrompt, reviewPrompt, tabName,
+  checkOptions, checkImages,
+} = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
   const args = (agent, action) => {
@@ -139,4 +142,58 @@ test('refuses too many, too large and unknown images', (t) => {
   assert.throws(() => checkImages([{ ...image, path: folder }]), /cannot be read/);
   fs.truncateSync(file, 5 * 1024 * 1024 + 1);
   assert.throws(() => checkImages([image]), /a\.png is larger than 5 MB/);
+});
+
+const ACP = ['gemini', 'grok', 'copilot', 'cursor', 'qwen', 'kimi', 'vibe'];
+
+test('every agent has a kind and branch prefixes, and all but two ask to be connected', () => {
+  assert.deepEqual(Object.keys(AGENTS), ['claude', 'astra', 'gemini', 'grok', 'local', ...ACP.slice(2)]);
+  for (const [id, agent] of Object.entries(AGENTS)) {
+    assert.equal(agent.kind, { claude: 'claude', astra: 'codex', local: 'codex' }[id] || 'acp', id);
+    assert.deepEqual(agent.prefixes, id === 'astra' ? ['astra', 'codex'] : [id]);
+    assert.equal(agent.asksFirst, !['claude', 'astra'].includes(id), id);
+    assert.equal(agentFor({ branch: `${id}/x` }), id);
+  }
+});
+
+test('the program of an agent: the user\'s setting, or its usual name', () => {
+  assert.equal(programFor('gemini'), 'agy');
+  assert.equal(programFor('cursor', { programs: {} }), 'cursor-agent');
+  assert.equal(programFor('gemini', { programs: { gemini: ' /x/agy ' } }), '/x/agy');
+  for (const given of [' ', 5, null]) assert.equal(programFor('grok', { programs: { grok: given } }), 'grok');
+  assert.equal(programFor('local', { codexPath: '/x/codex', programs: { local: '/y' } }), '/x/codex');
+});
+
+test('agents without a terminal get no terminal', () => {
+  for (const agent of [...ACP, 'local']) {
+    assert.throws(() => buildLaunch(agent, 'new', 'x'), /can only be used in a chat/);
+    assert.throws(() => buildResume(agent, 'id', false), /can only be used in a chat/);
+  }
+});
+
+test('the chat of the other agents starts their server, and they cannot review', () => {
+  for (const agent of ACP) {
+    const { program, args } = buildChatLaunch(agent);
+    assert.deepEqual([program, args], [AGENTS[agent].program, AGENTS[agent].args]);
+    assert.throws(() => buildChatLaunch(agent, { isReview: true }), /cannot be held to reading only/);
+  }
+  assert.deepEqual(buildChatLaunch('local'), {
+    program: 'codex', args: ['app-server'], env: { CODEX_OSS_BASE_URL: null, CODEX_OSS_PORT: null }, isLocal: true,
+  });
+});
+
+test('the other agents start without anything that looks like a key', (t) => {
+  const keys = [
+    'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'XAI_API_KEY', 'OPENAI_API_KEY', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
+    'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_GENAI_USE_VERTEXAI', 'CLOUDSDK_CONFIG',
+    'ANTHROPIC_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK', 'MISTRAL_APIKEY', 'CLAUDE_CODE_USE_VERTEX', 'MY_AUTH_TOKEN',
+    'OPENROUTER_KEY', 'GH_PAT', 'COPILOT_GITHUB_TOKEN', 'GITHUB_TOKEN', 'AWS_SESSION_TOKEN', 'DB_PASSWORD',
+  ];
+  const others = ['PATH', 'HOME', 'GNOME_KEYRING_CONTROL', 'KEYBOARD_LAYOUT', 'PATTERN', 'KEYBOARD', 'MONKEY', 'TOKENIZERS_PARALLELISM', 'SECRETARY', 'LANG', 'SSH_AUTH_SOCK', 'XDG_CONFIG_HOME'];
+  const before = process.env;
+  t.after(() => { process.env = before; });
+  process.env = Object.fromEntries([...keys, ...others].map((name) => [name, 'x']));
+  const { env } = buildChatLaunch('gemini');
+  for (const name of keys) assert.equal(env[name], null, name);
+  for (const name of others) assert.equal(name in env, false, name);
 });

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { startCodexSession } = require('../lib/codex-session');
+const ollama = require('../lib/ollama');
 
 const FAKE = path.join(__dirname, 'fakes', 'codex.js');
 
@@ -502,3 +503,50 @@ test('a resumed review stays read-only whatever was saved', async (t) => {
   assert.deepEqual(turnSettings(chat), [{}]);
   assert.equal(chat.records()[0].thread.sandbox, 'read-only');
 });
+
+// ---------------------------------------------------------------- A model on this computer
+
+const HERE = ['qwen', 'gemma'].map((id) => ({ id, label: id, detail: 'On this computer', efforts: [], images: false }));
+
+/** A chat with a model on this computer; `has` stands in for what Ollama answers. */
+function startLocal(t, { has = async () => HERE, ...options } = {}) {
+  t.mock.method(ollama, 'listModels', has);
+  return start(t, { isLocal: true, model: undefined, ...options });
+}
+
+test('a model on this computer: Codex is asked for Ollama, and nothing about an account or limits', async (t) => {
+  const chat = startLocal(t);
+  chat.session.send('hello');
+  chat.session.refresh();
+  await idle(chat);
+  chat.session.send('spend');
+  await chat.next('turn', 2);
+  assert.deepEqual(chat.records()[0].thread, { cwd: chat.folder, model: 'qwen', modelProvider: 'ollama' });
+  assert.deepEqual((await chat.next('about')).models, HERE);
+  assert.deepEqual(chat.received('account/read'), []);
+  assert.deepEqual(chat.received('model/list'), []);
+  assert.deepEqual(chat.received('account/rateLimits/read'), []);
+  assert.deepEqual([...chat.of('limits'), ...chat.of('notice')], []);
+});
+
+test('a model on this computer: another one can be chosen, but only one that is there', async (t) => {
+  const chat = startLocal(t, { options: { model: 'gemma' } });
+  await chat.next('session');
+  assert.equal(chat.records()[0].thread.model, 'gemma');
+  assert.throws(() => chat.session.setOptions({ model: 'gpt-oss:120b-cloud' }), /is not on this computer/);
+});
+
+for (const [name, options, message] of [
+  ['Codex answers with another provider', { env: { CODEX_FAKE_PROVIDER: 'openai' } }, /did not say that it uses the models on this computer/],
+  ['Ollama is not running', { has: async () => { throw new Error('Ollama is not running on this computer.'); } }, /Ollama is not running/],
+  ['the chosen model is not there', { options: { model: 'gone' } }, /The model "gone" is not on this computer/],
+]) {
+  test(`a model on this computer: nothing is sent when ${name}`, async (t) => {
+    const chat = startLocal(t, options);
+    chat.session.send('hello');
+    assert.match((await chat.next('end')).error, message);
+    await chat.session.dispose();
+    assert.deepEqual(chat.received('turn/start'), []);
+    assert.deepEqual(chat.of('session'), []);
+  });
+}

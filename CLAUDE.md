@@ -62,7 +62,7 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - Never send a real message to test something: it uses the owner's plan. The fakes in `test/fakes` react to words such as `run`, `edit`, `question`, `slow` and `crash`.
 - Test a sign-in only with an empty `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and a fake `BROWSER`. Never with the owner's own.
 - Google ended personal sign-in for the Gemini CLI on 2026-06-18. Its replacement is Antigravity (`agy acp`). With an API key the Gemini CLI would cost money per use.
-- An agent that speaks ACP names its own modes. `acp-session.js` refuses to start one that has no mode that asks.
+- An agent that speaks ACP names its own modes. `acp-session.js` ends one that has modes but none it knows to ask. One that says nothing about modes starts with a warning to the user.
 - VS Code throws a hidden page away. It says `ready` again when it is shown, and gets the whole conversation again.
 - `git read-tree -m -u` and `git merge` overwrite ignored files without a word (seen in Git 2.56.1). `ignoredInTheWay` looks for them first.
 - `git status` says nothing about files marked "assume unchanged" or "skip worktree", and `git worktree remove` deletes them. `unwatchedFile` refuses.
