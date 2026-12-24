@@ -287,6 +287,16 @@ One menu under the message box lists the models of every agent that is turned on
 - After a failure, a stop or a reload it waits for the user. A message that the user sends in between is just another message.
 - It uses the same chats as everything else, so every permission question is asked as always. It never merges, commits or copies files itself.
 
+`lib/team-chats.js` connects the steps with the chats:
+
+- A conversation saves how the turn of its last message ended (`lastTurn`, read with `outcome()`). A member that is idle, has its message and has no outcome was interrupted: the team waits. If its conversation is another one than the step's message went to, Try Again sends the whole step, not "Go on".
+- "Nothing found" is what the checker wrote last, and only if it wrote nothing else in that text.
+- A team sends only to an idle chat, never into the queue. A review gets a new conversation, without being shown; asked to go on, it goes on in the same one. A team never changes what the panel shows, except that a new team shows its lead first (all of them side by side if chats open as tabs).
+- Teams are kept per workspace (`agentBoard.teams`); what has not the right shape is dropped. Pictures of a first message that has to be tried again after a reload are not sent again.
+- A switched member goes on under its new agent and gets the step with Try Again. Removing a task's folder ends its team.
+- `newTask` with `together` needs 2 to 4 different agents and a `lead` among them, and is refused while `openIn` is `terminal`. If not every folder can be made, those made form the team, provided the lead is one and there are two; otherwise they start as with Compare.
+- While a team runs, a member that finishes its step does not lead to "has finished". Questions, failures and the end of the team do.
+
 ### Messages for both
 
 Host to page: `init` gets `offers` (`{ [agent]: about }` for every agent that is turned on), `cameFrom` (the key of the chat that was handed over, whose draft the page moves here) and `team` (or null). `init.agents` also has `canReview`. An `about` event names its `agent`. `{ type: 'event', event: { type: 'team', team } }` replaces the team that a page shows.
