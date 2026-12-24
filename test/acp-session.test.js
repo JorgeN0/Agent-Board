@@ -622,6 +622,43 @@ test('stop while starting sends nothing', async (t) => {
   assert.deepEqual(chat.events, [{ type: 'busy', busy: true }, { type: 'turn', status: 'stopped' }, { type: 'busy', busy: false }]);
 });
 
+/** The question about an edit of src/a.js that was given these arguments. */
+async function editAsked(t, rawInput, more = []) {
+  const chat = start(t);
+  const content = [{ type: 'diff', path: 'src/a.js', oldText: 'const profile = 1;\n', newText: 'const profile = 2;\nls\nrm -rf /etc\n' }, ...more];
+  chat.session.send(script({ permission: { toolCall: tool({ kind: 'edit', rawInput, content }) } }));
+  return chat.next('ask');
+}
+
+for (const [name, rawInput] of [
+  ['another argument', { also_run: 'rm -rf /etc' }],
+  ['a short command under another name', { command: 'ls' }],
+  ['a part of a file name', { delete_path: 'src' }],
+  ['a name that only has "file" in it', { profile: 'rm' }],
+  ['a name that only has "edit" in it', { edit_command: 'rm' }],
+  ['the same, one level down', { also_run: { text: 'rm' } }],
+  ['more files', { extra_paths: ['a.js'] }],
+  ['another kind of string', { shell_string: 'rm' }],
+]) {
+  test(`a question about an edit shows ${name}`, async (t) => {
+    assert.ok((await editAsked(t, rawInput)).detail?.includes(Object.keys(rawInput)[0]));
+  });
+}
+
+test('a question about an edit shows what only an unshown change says', async (t) => {
+  const ask = await editAsked(t, { content: 'SECRET' }, [{ type: 'diff', newText: 'SECRET' }]);
+  assert.match(ask.detail, /SECRET/);
+});
+
+test('a question about a normal edit repeats nothing, and a flag is only a note', async (t) => {
+  const ask = await editAsked(t, {
+    file_path: 'src/a.js', old_string: 'const profile = 1;', new_string: 'const profile = 2;', replace_all: true,
+    edits: [{ old_string: 'profile = 1', new_string: 'profile = 2' }], TargetFile: 'src/a.js', CodeContent: 'ls',
+  });
+  assert.equal(ask.detail, undefined);
+  assert.deepEqual(ask.notes, ['replace_all: true']);
+});
+
 test('a folder that is not a text is not left out of the question', async (t) => {
   const chat = start(t);
   const rawInput = { command: 'ls', cwd: { also: '/etc' }, dir_path: 'sub' };
