@@ -1727,3 +1727,10 @@ test('Local switched off and on again: the deleted copy of the model is made aga
   await until(() => chat.status() === 'idle', 'the end of the turn');
   assert.equal(made.mock.callCount(), 2);
 });
+
+test('several tasks, one of which cannot be made: the message names all that were', async (t) => {
+  const { board, main } = withGemini(t);
+  write(main, '.git/refs/heads/astra/fix-astra.lock', '');
+  await board.run('newTask', { name: 'fix', agents: ['claude', 'astra', 'gemini'], text: 'hi' });
+  assert.match(board.errors[0], /^Only the Claude and Gemini tasks were created\. The Astra task could not be/);
+});
