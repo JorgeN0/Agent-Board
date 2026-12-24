@@ -3225,3 +3225,102 @@ test('Codex\'s own review offers what to look at; Claude has none, and a goal ne
   await page.tell({ type: 'action', name: 'goal' });
   assert.match(board.errors.at(-1), /Send Claude a message first/);
 });
+
+// ---------------------------------------------------------------- Codex's helpers, goals, review and speed, in a chat
+
+test('while helpers of Codex go on the task is not free, and Stop ends them', async (t) => {
+  const { board, folder, main } = open(t);
+  const page = await newTask(board, 'Codex', 'linger');
+  const chat = chatOf('astra', folder);
+  await until(() => chat.status() === 'background', 'a helper without a turn');
+  await turnEnds(page);
+  assert.equal(shown(page).helpers[0].status, 'running');
+  const [row] = await board.rows();
+  assert.equal(row.state, 'working');
+  const still = /Helpers of Codex are still at work here/;
+  const refused = async (message) => {
+    board.errors.length = 0;
+    await page.tell(message);
+    assert.match(board.errors[0] ?? '', still);
+  };
+  await refused({ type: 'undo', id: userEvents(page)[0].id });
+  await refused({ type: 'switchAgent', agent: 'claude', model: null });
+  assert.throws(() => chatLib().getChat(chat.task, 'claude').check(), still);
+  for (const name of ['finish', 'removeTask', 'runChecks']) {
+    await board.run(name, row, undefined);
+    assert.match(board.asked.at(-1).detail, still, name);
+  }
+  assert.equal(run(main, 'branch', '--list', 'codex/fix').trim(), '+ codex/fix');
+  assert.ok(fs.existsSync(folder));
+  await page.tell({ type: 'stop' });
+  await isIdle('astra', folder);
+  assert.ok(!shown(page).helpers.some((one) => one.status === 'running'));
+});
+
+test('a question of a Codex helper after the answer needs the user, and the answer reaches it', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Codex', 'linger asks');
+  const chat = chatOf('astra', folder);
+  await until(() => chat.status() === 'needs you', 'the question');
+  const ask = page.events('ask').at(-1);
+  assert.match(ask.title, /^Helper /);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await isIdle('astra', folder);
+  assert.equal(shown(page).entries.find((e) => e.type === 'ask').choice, 'allow');
+});
+
+test('Codex works towards a goal, looks over its own work and lists its tools', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder, 'Say hello', 'Codex');
+  board.answers = ['eager tests pass'];
+  await page.tell({ type: 'action', name: 'goal' });
+  await until(() => shown(page).goal?.text === 'eager tests pass', 'the goal');
+  await isIdle('astra', folder);
+  assert.match(told(), /thread\/goal\/set/);
+  await page.tell({ type: 'action', name: 'clearGoal' });
+  await until(() => shown(page).goal === null, 'no goal');
+  board.answers = ['All of the task, compared with main'];
+  await page.tell({ type: 'action', name: 'ownReview' });
+  await until(() => shown(page).entries.some((e) => /Looks fine:.*"branch":"main"/.test(e.text)), 'the review');
+  await isIdle('astra', folder);
+  await page.tell({ type: 'action', name: 'tools' });
+  const { tools } = await until(() => page.posted.findLast((m) => m.type === 'tools'), 'the tools');
+  assert.deepEqual(tools.map((one) => [one.name, one.status]), [['files', 'ready'], ['web', 'signIn']]);
+  assert.deepEqual(board.errors, []);
+});
+
+test('Fast reaches Codex for one chat only', async (t) => {
+  process.env.CODEX_FAKE_FAST = '1';
+  t.after(() => delete process.env.CODEX_FAKE_FAST);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder, 'Say hello', 'Codex');
+  assert.doesNotMatch(told(), /serviceTierForTurn/);
+  await page.tell({ type: 'setOptions', options: { model: 'fake-astra', fast: true } });
+  assert.equal(shown(page).options.fast, true);
+  await page.tell({ type: 'send', text: 'quickly' });
+  await turnEnds(page, 2);
+  await isIdle('astra', folder);
+  assert.match(told(), /"serviceTierForTurn":"priority"/);
+  assert.equal(board.global.get('agentBoard.defaults').astra.fast, undefined);
+});
+
+test('ultracode never becomes the default for new chats', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'setOptions', options: { effort: 'high' } });
+  await page.tell({ type: 'setOptions', options: { effort: 'ultracode' } });
+  assert.equal(chatOf('claude', folder).options().effort, 'ultracode');
+  assert.equal(board.global.get('agentBoard.defaults').claude.effort, 'high');
+});
+
+test('nothing works on a goal after a reload, so it is shown as paused', async (t) => {
+  const { board, folder, reload } = open(t);
+  const page = await oneTurn(board, folder);
+  board.answers = ['run forever'];
+  await page.tell({ type: 'action', name: 'goal' });
+  await until(() => shown(page).goal?.rounds === 1, 'the goal');
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.equal(shown(after.sideBar).goal.status, 'paused');
+});

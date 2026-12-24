@@ -25,7 +25,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/prompts.js` | The saved prompts |
 | `lib/checks.js`, `lib/user-command.js` | The two commands of the user, see below |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
-| `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
+| `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host. `suggest.js`: the grey text and earlier messages. `activity.js`: the card of helpers and the line of the goal. `connected.js`: the connected tools |
 
 A conversation goes on whether or not a page shows it. A program starts with the first message. An idle program that no page shows is ended after 10 minutes, and the next message continues the conversation.
 
@@ -122,7 +122,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 
 ## Helpers that go on without a turn
 
-Claude can go on after its answer: subagents, commands in the background, workflows. Files can then change although no turn is under way, so a chat has a fourth status:
+Claude can go on after its answer: subagents, commands in the background, workflows. So can the helpers of Codex. Files can then change although no turn is under way, so a chat has a fourth status:
 
 | `conversation.status()` | Means |
 |---|---|
@@ -134,6 +134,7 @@ Claude can go on after its answer: subagents, commands in the background, workfl
 - Everything that needs the task to be free asks for `idle`: merge, removal, undo, checks, a switch of agent, another agent in the folder, compact, copy, a team step, ending the program for being unused or for new options. `lib/agents.js` has the words (`helpersAtWork`).
 - Only a turn holds messages: they are sent at once in `background`, and waiting ones leave.
 - `lib/claude-helpers.js` follows `system/background_tasks_changed` (the whole set each time) and `task_started`, `task_progress`, `task_updated`, `task_notification`. That something runs in the background is told at once, the rest at most twice a second.
+- A helper of Codex is a thread of its own (`fromHelper` in `lib/codex-session.js`). What it writes is not an answer, so only what it does is shown, in its line of the card. What it asks is shown under its name (`Helper "name": …`), and its questions stay when the turn ends. Stop interrupts each one, pauses an active goal first, and ends the program if a helper is left after 5 seconds.
 - When a task ends by itself, Claude begins a turn about it. Until it does, for at most 1.5 seconds, the list keeps a line "Claude takes in the results", so that nothing slips in between.
 - A turn that the program begins by itself (`system/init`, a stream event or an answer of its own) is busy, has an end, and its own card of changes, compared with the copy after the turn before. Its card has no user message, so `message` is its own `id`, which Undo accepts. If the folder is reserved just then, the turn is stopped.
 - **Stop** interrupts the turn, clears an active goal (within the same turn) and sends `stop_task` for each task. If one is left after 5 seconds, the program is ended. Without a turn it reports a stopped turn, so that a team waits. A turn that begins after it is interrupted.
@@ -379,11 +380,13 @@ Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `ret
 ### On the page
 
 - One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent and model; the agent's name is never cut.
-- The effort is a slider above the buttons of both boxes (`effortSlider` in `media/pickers.js`), with a stop for each of the model's `efforts`. It is hidden if there are fewer than two. It sends the choice when the user lets go, not while it moves, because Claude has to start again for it. Without a choice it shows `effortInUse` or `defaultEffort`, or `Default` if the program tells neither. A click on the name leaves it to the model again (`effort: null`).
+- The effort is a slider above the buttons of both boxes (`effortSlider` in `media/pickers.js`), with a stop for each of the model's `efforts`. It is hidden if there are fewer than two. It sends the choice when the user lets go, not while it moves. `ultracode` is never remembered as a default (`remember` in `lib/chat.js`). `max`, `ultra`, `ultracode` and the last stop of any model show all colors (`peak`); sparks fly only when the user gets there, and nothing moves with "reduce motion". Without a choice it shows `effortInUse` or `defaultEffort`, or `Default` if the program tells neither. A click on the name leaves it to the model again (`effort: null`).
 - After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
 - With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
 - Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.
 - Saved prompts (`media/prompts.js`, `lib/prompts.js`): a row above the box of the home page and a menu in a chat's tools row. A click inserts at the cursor, with a blank line around it, and puts the cursor after the first `: .` of the text. It never sends. They are kept in `globalState`, for all projects: at most 30, a name of one line and 40 characters, a text of 4,000. Another window shows a change when its page is next drawn. Up to 240 px the chat hides the attach button to make room.
+- The grey text (`media/suggest.js`) shows in an empty box what the agent suggested (`suggestion`), else what `freeSuggestion` makes of the last answer, else nothing. Text of three characters or more is completed from earlier messages and saved prompts. Tab writes it into the box and never sends; Escape puts it away. A list of commands or files that is open keeps the keys. The host saves the switch (`toggleSuggestions`), and `init.suggestions` is `false` when it is off.
+- Fast is a button beside the model for one with `fast`. `options` has `fast` and `style` only once they were set.
 - The team strip is `media/team.js`. `step` is a name and `steps` the list of them. A click on a member posts `team` with `name: 'show'` and `member`, its `key`.
 - A task of the list may have `team`, a short string that begins its second line.
 - A `user` event with `team: true` is marked `Sent by the team` (the host does not set it yet).

@@ -365,7 +365,7 @@
       can('review') && !task.isReview && { command: 'own-review', label: `${visible(task.agentLabel)}'s own review…`, detail: 'Have it look over its work', run: () => action('ownReview') },
       offers.styles?.length && { command: 'style', label: 'Answer style', detail: 'How the answers are written', run: chooseStyle },
       can('tools') && { command: 'tools', label: 'Connected tools…', detail: 'See what is connected', run: () => ui.openTools() },
-      can('suggest') && {
+      !task.isReview && {
         command: 'suggestions', label: 'Suggest my next message', detail: `${suggests ? 'Turn off' : 'Turn on'} the grey text in an empty box`,
         isToggle: true, checked: suggests,
         run() {

@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.7.0.vsix
+code --install-extension agent-board-0.8.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -114,7 +114,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 | **Stop** | Stops the agent. |
 | **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
-The **Effort** slider in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, and is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level at once; going back to `Default` it takes with your next message, for which it starts again by itself. **Ultracode**, on models that have it, is the highest level: Claude then also sends out helpers of its own, which uses much more of your plan.
+The **Effort** bar in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, warms up as you go higher and shows all colors at the top. It is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level at once; going back to `Default` it takes with your next message, for which it starts again by itself. **Ultracode**, on models that have it, is the highest level: Claude then also sends out helpers of its own, which uses much more of your plan. So it stays with the chat where you picked it and never becomes the default for new ones.
 
 The bottom of the panel and the status bar show how much of your Claude, ChatGPT and Gemini plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. Gemini is there once you have turned it on. The numbers come from the programs themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
 
@@ -123,8 +123,9 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 ### The chat
 
 - **Agents keep working** when you look at another task or hide the chat.
-- **Helpers**: Claude can send out helpers or run commands that go on after its answer. While one does, the task is not free: it cannot be merged, removed, undone, checked or given to another AI. **Stop** ends them too.
-- **Suggestions**: after an answer Claude may suggest your next message, in grey. Nothing is sent by that. You can switch it off with `agentBoard.suggestions`.
+- **Helpers**: Claude and Codex can send out helpers, and Claude can run commands, that go on after the answer. A card above the message box lists them and what each is doing. While one is at work, the task is not free: it cannot be merged, removed, undone, checked or given to another AI. **Stop** ends them too.
+- **Suggestions**: after an answer the empty box may show what you could say next, in grey. **Tab** takes it, and you still press Enter to send it. While you type, the grey text completes one of your earlier messages or saved prompts. **Arrow up** in an empty box brings back what you sent before. Claude writes its own suggestions, which uses a little of your plan; for the other AIs simple rules on your computer make them, for free. Switch it off in the chat's **...** menu, or with `agentBoard.suggestions`.
+- **Fast**: Codex models that have a fast speed get a **Fast** button. It uses more of your plan. Claude's fast speed is not offered, because it costs money beyond the plan.
 - **Goals**: Claude and Codex can work towards a goal that you set, going on by themselves until it is reached. That uses your plan the whole time; **Stop** ends it.
 - **Answer styles** (Claude), **Connected tools** (what Claude or Codex can use besides its own tools) and **Codex's own review** are in the chat's menu.
 - A command that can cost money beyond your plan, such as `/fast` or `/ultrareview`, is asked about first.

@@ -2499,7 +2499,8 @@ const menuItem = (page, label) => page.$$('.menuitem').find((n) => n.querySelect
 test('the menu and the / list have only what the agent offers', () => {
   const plain = open();
   plain.$('#more').click();
-  for (const label of ['Set a goal…', 'Answer style', 'Connected tools…', 'Suggest my next message']) assert.equal(menuItem(plain, label), undefined);
+  for (const label of ['Set a goal…', 'Answer style', 'Connected tools…']) assert.equal(menuItem(plain, label), undefined);
+  assert.ok(menuItem(plain, 'Suggest my next message')); // The free ones come with every agent.
   const page = open({ about: rich, events: [you('x'), answer('Shall I?')] });
   const choose = (label) => {
     page.$('#more').click();
