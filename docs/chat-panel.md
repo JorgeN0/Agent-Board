@@ -21,6 +21,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/chat-pages.js` | The side bar page and the tabs, side by side, the content security policy |
 | `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
 | `lib/handover.js` | A conversation as text for the next agent |
+| `lib/prompts.js` | The saved prompts |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
 | `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
 
@@ -118,6 +119,7 @@ Host to page:
 | `{type:'completions', key, seq, items:[{label, insert, detail}]}` | Files for `@` |
 | `{type:'agents', agents, offers, others}` | The set of agents changed while a chat or the start page is shown. The conversation stays. `others`: `[{id, label}]`, on this computer but not turned on; `init` has it too |
 | `{type:'used', id}` | The answer to `connect` with name `use`: the page stops waiting, and picks the agent if it is on now |
+| `{type:'prompts', prompts:[{name, text}]}` | The saved prompts, when they have changed. `init` has them too |
 
 Page to host. All but `ready` carry the `key` of their chat. A message with another key is dropped.
 
@@ -126,6 +128,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'ready'}` | Send `init` |
 | `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content |
 | `{type:'stop'}`, `{type:'answer', id, choice, answers?, text?}` | |
+| `{type:'prompts', name, text?}` | `save` (with what is in the box) or `remove`. The host asks for the name, or which one. The `key` does not matter |
 | `{type:'setOptions', options}` | Changed model and effort become the agent's default for new chats. The mode does not |
 | `{type:'complete', seq, query}` | Ask for files |
 | `{type:'queue', name, id}` | `remove`, `edit` (answered with `insert`), `sendNow` |
@@ -322,6 +325,7 @@ Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `ret
 - After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
 - With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
 - Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.
+- Saved prompts (`media/prompts.js`, `lib/prompts.js`): a row above the box of the home page and a menu in a chat's tools row. A click inserts at the cursor, with a blank line around it, and puts the cursor after the first `: .` of the text. It never sends. They are kept in `globalState`, for all projects: at most 30, a name of one line and 40 characters, a text of 4,000. Another window shows a change when its page is next drawn. Up to 240 px the chat hides the attach button to make room.
 - The team strip is `media/team.js`. `step` is a name and `steps` the list of them. A click on a member posts `team` with `name: 'show'` and `member`, its `key`.
 - A task of the list may have `team`, a short string that begins its second line.
 - A `user` event with `team: true` is marked `Sent by the team` (the host does not set it yet).

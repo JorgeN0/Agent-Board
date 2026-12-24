@@ -37,6 +37,12 @@ Write what should be done and press Enter. The button in the box, such as **Clau
 
 Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
 
+### Saved prompts
+
+Above the box are buttons for things you ask often: **Write tests**, **Explain this code**, **Find bugs** and **Tidy up**. In a chat the same are behind the bookmark button under the message box. A click writes the text into the box, where you can finish it. Nothing is sent until you send it.
+
+To add your own, write the text in the box, click **+** (or the bookmark) and choose **Save as a button…**. **Remove a button…** there takes one away, also one of the first four. There are at most 30, and they are the same in all your projects.
+
 ### Switch to another AI in a chat
 
 The same button is in every chat, with every model you have connected. If you pick one of another AI, that AI takes over the chat:
@@ -222,6 +228,7 @@ Plain JavaScript, with no dependencies and no build step.
 - `lib/connect.js`: which agents are installed, signed in and turned on. `lib/ollama.js`: the local models.
 - `lib/dialogs.js`: every question and message to you, shown in the panel. `lib/changes-view.js`: the changes.
 - `lib/chat.js`, `lib/conversation.js`, `lib/claude-session.js`, `lib/codex-session.js`, `lib/acp-session.js` (Gemini, Grok and others) and `media/`: the chats. `docs/chat-panel.md` explains how they fit together.
+- `lib/prompts.js`: the saved prompts.
 - `lib/handover.js`: what the next AI is told when you switch. `lib/team.js`: the steps of a team, connected to the chats by `lib/team-chats.js`. `lib/changes-text.js`: the changes of a task as text for another AI.
 
 Tests:

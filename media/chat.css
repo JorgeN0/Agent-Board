@@ -352,6 +352,11 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .start button:disabled, .start input:disabled, .start textarea:disabled { opacity: .6; }
 .newtask { flex: none; display: flex; flex-direction: column; gap: 4px; padding-block: 6px 8px; }
 .newtask > p { margin: 0; }
+/* The saved prompts: one line that scrolls sideways without a bar, and fades where there is more. */
+.prompts { --before: 0px; --after: 0px; display: flex; flex: none; gap: 4px; overflow-x: auto; padding: 2px; scrollbar-width: none; scroll-padding-inline: 28px; mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.prompts.more-before { --before: 28px; }
+.prompts.more-after { --after: 28px; }
+.chip { flex: none; padding: 0 8px; white-space: nowrap; font-size: var(--text-s); border-color: var(--vscode-contrastBorder, var(--line)); border-radius: var(--pill); }
 .textbtn { padding: 1px 6px; font-size: var(--text-s); color: var(--muted); }
 .composer .shortname { flex: none; margin: 2px 4px; }
 .start .limits { flex-wrap: wrap; font-size: var(--text-s); color: var(--muted); }
@@ -519,6 +524,10 @@ body:has(.menu) .toasts { visibility: hidden; }
   /* Typing "@" does the same, and the agent's name needs the room. */
   #file { display: none; }
   .meters { gap: 4px 8px; }
+}
+/* Pictures can still be pasted or dropped, and again the agent's name needs the room. */
+@media (max-width: 240px) {
+  #attach { display: none; }
 }
 /* The state stays readable to a screen reader, and as a tooltip on the dot. */
 @media (max-width: 460px) {

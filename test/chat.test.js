@@ -1655,6 +1655,18 @@ test('the page loads the scripts that scripts.json lists', async (t) => {
   assert.deepEqual(loaded, listed);
 });
 
+test('saved prompts are kept for every window, and each page hears of a change', async (t) => {
+  const { board } = open(t);
+  const page = await startPage(board);
+  assert.equal(lastInit(page).prompts.length, 4);
+  board.answers = ['Spelling'];
+  await page.tell({ type: 'prompts', name: 'save', text: 'Check the spelling.' });
+  const sent = page.posted.findLast((m) => m.type === 'prompts');
+  assert.deepEqual(sent.prompts.at(-1), { name: 'Spelling', text: 'Check the spelling.' });
+  assert.deepEqual(board.global.get('agentBoard.prompts'), sent.prompts);
+  assert.deepEqual(board.errors, []);
+});
+
 test('Enter twice on the start page makes one task, under the given name', async (t) => {
   const { board, root } = open(t);
   const page = await startPage(board);

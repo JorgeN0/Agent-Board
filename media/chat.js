@@ -200,6 +200,7 @@
     if (offers?.models || offers?.modes || offers?.commands) about[task.agent] = offers;
     else Object.assign(about, offers);
     Object.assign(limits, message.limits);
+    ui.setPrompts(message.prompts);
     const sideBar = message.place === 'sideBar';
     document.body.classList.toggle('sideBar', sideBar);
     document.body.classList.toggle('none', !message.task);
@@ -333,6 +334,11 @@
     memory: { get: () => vscode.getState()?.who, set: (who) => vscode.setState({ ...vscode.getState(), who }) },
     draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
   });
+  ui.promptRow({ node: byId('start-prompts'), container: byId('start-menu'), input: start.input, used: start.edited });
+  byId('prompts').addEventListener('click', () => ui.promptMenu(byId('prompts'), bottom, input, () => {
+    suggest.close(); // A text that begins with "/" is not a command being typed.
+    edited();
+  }));
   const strip = ui.teamStrip({ node: byId('team'), live: byId('team-live') });
   const find = ui.findBar({ log, onShow: () => { follow = false; } });
 
@@ -455,6 +461,8 @@
       Object.assign(about, data.offers);
       drawChrome();
       start.draw();
+    } else if (data.type === 'prompts') {
+      ui.setPrompts(data.prompts);
     } else if (data.type === 'used') {
       if (checking === data.id) checking = '';
       drawChrome();

@@ -1861,3 +1861,68 @@ test('the line in the conversation says how a compaction goes, and is changed in
   const switched = open({ events: [compacted('done', { auto: true }), { type: 'agent', fromLabel: 'Codex', text: 'Claude goes on' }] });
   assert.match(switched.$('#log .compaction').textContent, /^Codex summed up/);
 });
+
+const saved = [{ name: 'Write tests', text: 'Write tests for: . Run them.' }, { name: '<b>\u202E__proto__', text: 'Plain' }];
+const chips = (page) => page.$$('#start-prompts button');
+const items = (page, menu) => page.$$(`${menu} .menuitem .itemlabel`).map((n) => n.textContent);
+
+test('the home page has a button for each saved prompt, and a click writes into the box without sending', () => {
+  const page = start({ prompts: saved });
+  assert.deepEqual(chips(page).map((n) => n.textContent), ['Write tests', '<b>\\u202E__proto__', '']);
+  assert.equal(chips(page)[2].getAttribute('aria-label'), 'Save or remove a button');
+  const box = page.$('#start-input');
+  const sent = page.sent.length;
+  chips(page)[0].click();
+  assert.equal(box.value, 'Write tests for: . Run them.');
+  assert.equal(box.selectionStart, 'Write tests for: '.length, 'the cursor is where the user adds something');
+  assert.equal(page.document.activeElement, box);
+  assert.equal(page.window.stored().drafts[''], box.value);
+  assert.equal(page.$('#start-go').disabled, false);
+  assert.equal(page.sent.length, sent);
+});
+
+test('a saved prompt goes in at the cursor, with a blank line around it', () => {
+  const page = open({ prompts: saved });
+  const box = page.$('#input');
+  page.type('one\ntwo', box);
+  box.setSelectionRange(4, 4);
+  page.$('#prompts').click();
+  page.$$('#popup .menuitem')[1].click();
+  assert.equal(box.value, 'one\n\nPlain\n\ntwo');
+  assert.equal(box.selectionStart, 'one\n\nPlain'.length);
+  page.type('one\n', box);
+  page.$('#prompts').click();
+  page.$$('#popup .menuitem')[1].click();
+  assert.equal(box.value, 'one\n\nPlain');
+  assert.equal(page.window.stored().drafts.k, box.value);
+  assert.ok(!page.sent.some((m) => m.type === 'send'));
+});
+
+test('a menu saves what is in the box or removes a button, on both pages', () => {
+  const page = open({ prompts: saved });
+  page.type('Keep this');
+  page.$('#prompts').click();
+  assert.deepEqual(items(page, '#popup'), ['Write tests', '<b>\\u202E__proto__', 'Save as a button…', 'Remove a button…']);
+  page.$$('#popup .menuitem')[2].click();
+  assert.deepEqual(page.last(), { type: 'prompts', key: 'k', name: 'save', text: 'Keep this' });
+  const home = start({ prompts: [] });
+  chips(home)[0].click();
+  assert.deepEqual(items(home, '#start-menu'), ['Save as a button…', 'Remove a button…']);
+  home.$$('#start-menu .menuitem')[1].click();
+  assert.equal(home.$$('#start-menu .menu').length, 1, 'there is nothing to remove');
+  home.$$('#start-menu .menuitem')[0].click();
+  assert.deepEqual(home.last(), { type: 'prompts', key: '', name: 'save', text: '' });
+});
+
+test('the row is drawn again when the list changes, and the arrow keys move along it', () => {
+  const page = start({ prompts: saved });
+  const plus = chips(page).at(-1);
+  plus.focus();
+  page.host({ type: 'prompts', prompts: [{ name: 'New', text: 't' }] });
+  assert.deepEqual(chips(page).map((n) => n.textContent), ['New', '']);
+  assert.equal(page.document.activeElement, plus, 'the "+" keeps the focus');
+  page.key('ArrowRight');
+  assert.equal(page.document.activeElement.textContent, 'New');
+  page.key('ArrowLeft');
+  assert.equal(page.document.activeElement, plus);
+});

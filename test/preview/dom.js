@@ -163,6 +163,11 @@ function createPage(saved) {
     scrollIntoView() {}
     getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0 }; }
 
+    setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+    }
+
     setRangeText(text, start, end) {
       this.value = this.value.slice(0, start) + text + this.value.slice(end);
       this.selectionStart = this.selectionEnd = start + text.length;

@@ -58,6 +58,9 @@
     ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.', signIn: [{ id: 'web', label: 'Sign in' }] }],
   }[wanted] || (extra ? [...chat, extra] : chat);
 
+  const prompts = ['Write tests', 'Explain this code', 'Find bugs', 'Tidy up', 'Check the <b>spelling</b> of every page']
+    .map((name) => ({ name, text: `${name} in the part I name here: . Then tell me the result.` }));
+
   let saved;
   const send = (data) => window.postMessage(data, '*');
   window.acquireVsCodeApi = () => ({
@@ -79,7 +82,7 @@
         const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
         const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Codex was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Codex')] } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, limits, about, offers, agents, others, team });
+        send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team });
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Codex', state, detail: '', ...more });
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
