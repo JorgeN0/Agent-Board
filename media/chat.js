@@ -35,7 +35,7 @@
   let follow = true;
   let queueShown; // The list the queue was drawn from.
   let switching = 0; // The timer of a change of agent that the host has not answered yet.
-  const moved = new Set(); // Chats whose draft was taken over, so that it happens once.
+  const moved = new Map(); // key -> who took its draft over, so that it happens once per switch.
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
@@ -223,9 +223,9 @@
 
   /** A chat went to another agent: what was in its box goes along, unless the new one has its own. */
   function takeOver(from, to) {
-    const once = JSON.stringify([from, to]);
-    if (!from || from === to || moved.has(once)) return;
-    moved.add(once);
+    if (!from || from === to || moved.get(from) === to) return;
+    moved.set(from, to);
+    moved.delete(to); // It has the chat again, and can be left again.
     if (drafts[to] || images.count(to)) return;
     if (drafts[from]) {
       keepDraft(to, drafts[from]);

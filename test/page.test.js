@@ -1256,6 +1256,16 @@ test('the draft and the pictures move to the new chat, once, and never over its 
   assert.equal(own.$('#input').value, 'the other');
 });
 
+test('the draft goes along every time the chat is switched, also back and forth', () => {
+  const page = chat();
+  const to = (key, shown, cameFrom) => page.host({ type: 'init', place: 'sideBar', key, task: shown, events: [], cameFrom });
+  to('n', astra, 'k');
+  to('k', task, 'n');
+  page.type('for the other one');
+  to('n', astra, 'k');
+  assert.equal(page.$('#input').value, 'for the other one');
+});
+
 test('in a review an agent that cannot review is greyed out', () => {
   const page = chat({ task: { ...task, isReview: true } });
   page.$('#model').click();
