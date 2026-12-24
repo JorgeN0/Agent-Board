@@ -1328,6 +1328,15 @@ test('the team strip says the step in words and shows who is in it', () => {
   assert.equal(page.$('#team').hidden, true);
 });
 
+test('a state that the strip shows already is not drawn again', () => {
+  const page = chat({ team: teamOf(), events: [] });
+  const first = page.$('#team .member');
+  page.event({ type: 'team', team: teamOf() });
+  assert.equal(page.$('#team .member'), first);
+  page.event({ type: 'team', team: teamOf({ status: 'paused', reason: 'Stopped.' }) });
+  assert.notEqual(page.$('#team .member'), first);
+});
+
 test('the chat that is shown is marked in the strip, and a paused team has three buttons', () => {
   const page = chat({ key: 'claude', team: teamOf({ status: 'paused', reason: `Astra was stopped. ${HOSTILE}` }) });
   assert.deepEqual(page.$$('#team .member').map((n) => n.getAttribute('aria-current')), ['true', null, null]);
