@@ -258,7 +258,7 @@ async function run() {
       await openIn('tab');
       try {
         for (const name of ['three', 'four']) await command('openAgent', await rowFor(name));
-        const columns = [await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four')];
+        const columns = [await chatColumn('Claude: three'), await chatColumn('Astra: four')];
         assert.notEqual(...columns);
       } finally {
         await openIn(undefined);
@@ -283,7 +283,7 @@ async function run() {
     async () => {
       const row = await rowFor('four');
       const chat = findChat('astra', row.task.folder);
-      await vscode.window.tabGroups.close(chatTabs().find((tab) => tab.label === 'Astra: project-four'));
+      await vscode.window.tabGroups.close(chatTabs().find((tab) => tab.label === 'Astra: four'));
       await command('openAgent', row);
       assert.equal(findChat('astra', row.task.folder), chat);
       await until(() => chat.isReady(), 'the page in the side bar');
@@ -303,7 +303,7 @@ async function run() {
     async () => {
       await vscode.window.tabGroups.close(chatTabs());
       await command('sideBySide', undefined, ['three', 'four']);
-      assert.notEqual(await chatColumn('Claude: project-three'), await chatColumn('Astra: project-four'));
+      assert.notEqual(await chatColumn('Claude: three'), await chatColumn('Astra: four'));
     },
   ];
 

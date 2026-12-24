@@ -49,7 +49,7 @@ fs.appendFileSync(${at('pids')}, process.pid + '\\n');
   return file;
 }
 
-function open(t, settings) {
+function open(t, settings, more) {
   const boards = [];
   // Before the repository's own clean-up, so that no program writes into it while it is removed.
   t.after(() => Promise.all(boards.map((b) => b.deactivate())));
@@ -64,7 +64,7 @@ function open(t, settings) {
     memory: new Map(),
     global: new Map(),
   };
-  boards.push(start(main, options));
+  boards.push(start(main, { ...options, ...more }));
   const read = (name) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : '');
   return {
     root, main, board: boards[0], settings: options.settings,
@@ -76,7 +76,7 @@ function open(t, settings) {
     /** What a window reload does: every program ends and the extension starts again. */
     async reload() {
       await boards.at(-1).deactivate();
-      boards.push(start(main, options));
+      boards.push(start(main, { ...options, ...more }));
       return boards.at(-1);
     },
     started: () => fs.readdirSync(out).filter((f) => f.endsWith('.json'))
@@ -259,6 +259,17 @@ test('Open in tab shows the same chat twice, and closing the tab stops nothing',
   await page.tell({ type: 'send', text: 'still there?' });
   await turnEnds(page, 3);
   assert.equal(started().length, 1);
+});
+
+test('a review opens beside the work it reviews, also when the task has a title of its own', async (t) => {
+  const tabGroups = [];
+  const { board, root } = open(t, { openIn: 'tab' }, { tabGroups });
+  for (const name of ['one', 'two']) await make(board, name, 'Claude', 'Say hello');
+  await board.run('rename', await rowOf(board, 'two'), 'Second');
+  tabGroups.push(...['Claude: one', 'Claude: Second'].map((label, index) => ({ viewColumn: index + 1, tabs: [{ label }] })));
+  fs.writeFileSync(path.join(root, 'project-two', 'new.txt'), 'new\n');
+  await board.run('handOver', await rowOf(board, 'two'));
+  assert.deepEqual([board.panels[2].title, board.panels[2].column], ['Astra review: Second', 1]);
 });
 
 test('with openIn set to tab, two chats are side by side; a tab comes back after a reload', async (t) => {
@@ -1113,6 +1124,23 @@ async function startPage(board) {
   await board.sideBar.tell({ type: 'ready' });
   return board.sideBar;
 }
+
+test('a message that could not be sent is given back once, and does not turn up again after a reload', async (t) => {
+  const { board, told, reload, folder, root } = open(t);
+  const page = await newTask(board, 'Claude', 'say hello');
+  await until(() => page.events('turn').length, 'the first answer');
+  const before = page.events('busy').length;
+  const sending = page.tell({ type: 'send', text: 'too late' });
+  while (page.events('busy').length === before) await sleep(1);
+  const release = folderLock.reserve(path.join(root, 'storage', 'chats'), folder); // Before it has left.
+  await sending;
+  release();
+  assert.doesNotMatch(told(), /too late/);
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.deepEqual(lastInit(after.sideBar).events.filter((event) => event.type === 'queue'), []);
+});
 
 test('waiting messages are kept over a reload, and wait for the user', async (t) => {
   const { board, told, reload } = open(t);
