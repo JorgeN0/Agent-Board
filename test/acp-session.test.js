@@ -622,6 +622,13 @@ test('stop while starting sends nothing', async (t) => {
   assert.deepEqual(chat.events, [{ type: 'busy', busy: true }, { type: 'turn', status: 'stopped' }, { type: 'busy', busy: false }]);
 });
 
+test('a folder that is not a text is not left out of the question', async (t) => {
+  const chat = start(t);
+  const rawInput = { command: 'ls', cwd: { also: '/etc' }, dir_path: 'sub' };
+  chat.session.send(script({ permission: { toolCall: tool({ kind: 'execute', rawInput }) } }));
+  assert.match((await chat.next('ask')).detail, /"also": "\/etc"/);
+});
+
 test('a program that never gets ready is ended, with a message', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const chat = start(t, { fake: 'mute' });
