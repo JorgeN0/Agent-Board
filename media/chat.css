@@ -353,12 +353,12 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .slider .rail { position: absolute; left: calc(var(--thick) / 2); right: calc(var(--thick) / 2); top: calc(50% - var(--thick) / 2); height: var(--thick); }
 .slider .rail::before { content: ""; position: absolute; inset: 0 calc(var(--thick) / -2); border-radius: var(--pill); background: color-mix(in srgb, var(--vscode-foreground) 13%, transparent); box-shadow: inset 0 1px 2px rgb(0 0 0 / .18); outline: 1px solid var(--vscode-contrastBorder, transparent); }
 .slider .filled { position: absolute; left: calc(var(--thick) / -2); top: 0; box-sizing: content-box; padding-right: var(--thick); height: 100%; overflow: hidden; border-radius: var(--pill); background: color-mix(in oklab, var(--accent), #b14cf0 calc(var(--heat) * 70%)); transition: width var(--glide), background-color 260ms, opacity 160ms; }
-/* All colours, twice, so that it can flow on without a seam. */
-.slider .filled::before { content: ""; position: absolute; inset: 0 -720px 0 0; opacity: 0; background: repeating-linear-gradient(90deg, #ff5f8f 0, #ff9a3c 52px, #f7c843 104px, #45cf7c 156px, #2fb4f5 208px, #7b84f8 260px, #c07bfa 312px, #ff5f8f 360px); transition: opacity 320ms; }
+/* All colours over the length of the bar, and once more beside it, so that they flow on without a seam and none is ever missing. */
+.slider .filled::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 200%; opacity: 0; background: repeating-linear-gradient(90deg, #ff5f8f 0, #ff9a3c 7.2%, #f7c843 14.4%, #45cf7c 21.6%, #2fb4f5 28.8%, #7b84f8 36%, #c07bfa 43.2%, #ff5f8f 50%); transition: opacity 320ms; }
 .slider .filled::after { content: ""; position: absolute; inset: 2px 6px auto; height: 35%; border-radius: var(--pill); background: linear-gradient(rgb(255 255 255 / .38), transparent); }
-.peak .filled::before { opacity: 1; animation: flow 5s linear 4; }
-.beyond .filled::before { animation-duration: 2.6s; animation-iteration-count: 8; }
-.peak .slider:hover .filled::before, .peak .slider:focus-within .filled::before { animation-iteration-count: infinite; }
+/* Without an end: only a transform moves, which costs the page itself no work. */
+.peak .filled::before { opacity: 1; animation: flow 8s linear infinite; }
+.beyond .filled::before { animation-duration: 5s; }
 .beyond .rail::before { box-shadow: 0 0 10px 1px color-mix(in srgb, #c07bfa 60%, transparent); }
 .unset .filled { opacity: 0; }
 .slider .stops { position: absolute; inset: 0 -2px; display: flex; align-items: center; justify-content: space-between; }
@@ -371,7 +371,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .unset .knob { background: var(--muted); }
 .slider .sparks { position: absolute; top: 50%; width: 0; height: 0; pointer-events: none; }
 .slider .spark { position: absolute; left: -2px; top: -2px; width: 4px; height: 4px; border-radius: 50%; opacity: 0; background: hsl(var(--hue) 90% 62%); animation: spark 720ms cubic-bezier(.1, .7, .3, 1); }
-@keyframes flow { to { transform: translateX(-360px); } }
+@keyframes flow { to { transform: translateX(-50%); } }
 @keyframes pop { 40% { transform: scale(2); } }
 @keyframes cheer { 30% { transform: scale(1.35); } 60% { transform: scale(.88); } }
 @keyframes spark { from { opacity: 1; transform: scale(1.4); } 60% { opacity: 1; } to { opacity: 0; transform: translate(var(--x), var(--y)) scale(.4); } }

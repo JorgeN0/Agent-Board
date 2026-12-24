@@ -173,6 +173,14 @@ test('no fixed width in the style sheet can stick out of a narrow panel', () => 
   assert.doesNotMatch(css, /(?<![-\w])(?:min-)?width:\s*\d{3,}(?:em|ch|rem)/);
 });
 
+test('the colours at the top of the effort bar never stop', () => {
+  const css = read('media/chat.css');
+  const [, rule] = /^\.peak \.filled::before \{([^}]*)\}/m.exec(css);
+  assert.match(rule, /opacity: 1;/);
+  assert.match(rule, /animation: [^;]*\binfinite\b/);
+  assert.doesNotMatch(css, /animation-iteration-count/);
+});
+
 test('new events: kept for the page, and only options and the queue are replayed', () => {
   const state = run(
     { type: 'user', id: 'u', text: 'a' },
@@ -511,6 +519,62 @@ test('the slider of a new task: the level goes with it, and shows what the model
   assert.equal(other.$('#start-effort').hidden, false);
   other.$('#start-several').click();
   assert.equal(other.$('#start-effort').hidden, true, 'several AIs have no level in common');
+});
+
+const levelled = {
+  ...about,
+  models: [...about.models, { id: 'deep', label: 'Deep', efforts: ['low', 'high', 'max'] }],
+};
+/** The home page made again from what it kept, before and after the models are known. */
+function again(saved) {
+  const page = createPage(saved);
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: AGENTS });
+  page.event({ type: 'about', agent: 'claude', ...levelled });
+  return page;
+}
+
+test('the picked model and effort of a new task are still there when the page is made again', () => {
+  const page = start({ agents: AGENTS });
+  page.event({ type: 'about', agent: 'claude', ...levelled });
+  pick(page, 'The claude', 'Deep');
+  slide(page, 2, '#start-effort');
+  page.$('#start-input').focus();
+  page.key('Tab', { shiftKey: true });
+  assert.equal(JSON.stringify(page.window.stored().who.picked), '{"of":"claude","model":"deep","effort":"max"}');
+
+  const next = again(page.window.stored());
+  assert.deepEqual(effortOf(next, '#start-effort'), ['2', 'Maximum', '100%']);
+  assert.equal(next.$('#start-effort').classList.contains('peak'), true);
+  sendHome(next);
+  assert.deepEqual(next.last().options, { model: 'deep', effort: 'max', mode: null });
+});
+
+test('a saved model or effort of a new task that is not offered is not sent', () => {
+  for (const [model, effort, expected] of [
+    ['gone', 'max', [null, null]], ['deep', 'ultra', ['deep', null]], [{}, ['max'], [null, null]], [1, null, [null, null]],
+  ]) {
+    const page = again({ who: { ids: [], picked: { of: 'claude', model, effort } } });
+    sendHome(page);
+    assert.deepEqual([page.last().options.model, page.last().options.effort], expected);
+  }
+});
+
+test('after another AI was chosen, the saved model and effort are not brought back', () => {
+  const saved = { who: { ids: [], picked: { of: 'claude', model: 'deep', effort: 'max' } } };
+  // Two AIs and back to one: nothing is picked on the way.
+  const page = again(saved);
+  page.$('#start-several').click();
+  page.$('#start-one').click();
+  assert.equal(page.window.stored().who.picked, undefined);
+  const next = again(page.window.stored());
+  sendHome(next);
+  assert.deepEqual(next.last().options, { model: null, effort: null, mode: null });
+
+  // Saved for an AI that is not the one chosen now.
+  const other = again({ who: { ...saved.who, one: 'astra' } });
+  pick(other, 'The claude', 'Default');
+  sendHome(other);
+  assert.deepEqual(other.last().options, { model: null, effort: null, mode: null });
 });
 
 test('the / list has Agent Board first, at most 50, and picks with Tab or Enter', () => {

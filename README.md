@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.8.0.vsix
+code --install-extension agent-board-0.8.1.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -114,7 +114,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 | **Stop** | Stops the agent. |
 | **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
-The **Effort** bar in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, warms up as you go higher and shows all colors at the top. It is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level at once; going back to `Default` it takes with your next message, for which it starts again by itself. **Ultracode**, on models that have it, is the highest level: Claude then also sends out helpers of its own, which uses much more of your plan. So it stays with the chat where you picked it and never becomes the default for new ones.
+The **Effort** bar in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, warms up as you go higher and shows all colors at the top. It is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level at once; going back to `Default` it takes with your next message, for which it starts again by itself. **Ultracode**, on models that have it, is the highest level: Claude then also sends out helpers of its own, which uses much more of your plan. So picked in a chat, it stays with that chat. The box for a new task keeps the model and effort you picked there until you change them.
 
 The bottom of the panel and the status bar show how much of your Claude, ChatGPT and Gemini plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. Gemini is there once you have turned it on. The numbers come from the programs themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
 
