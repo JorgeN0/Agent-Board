@@ -119,7 +119,9 @@
     (same || found[0] || (nodes.includes(held.node) ? held.node : byId('connect-back'))).focus();
   }
 
-  function show() {
+  function show(why = '') {
+    byId('connect-why').textContent = why;
+    byId('connect-why').hidden = !why;
     if (!node.hidden) return;
     before = document.activeElement;
     ui.closeMenu();
@@ -137,8 +139,8 @@
     if (before && document.body.contains(before)) before.focus();
   }
 
-  ui.openConnect = () => {
-    show();
+  ui.openConnect = (why) => {
+    show(why);
     send('open');
   };
   byId('connect-back').addEventListener('click', close);
@@ -151,7 +153,7 @@
 
   window.addEventListener('message', ({ data }) => {
     if (data.type === 'connect') {
-      if (data.open) show();
+      if (data.open && node.hidden) show();
       draw(data.programs || []);
     } else if (data.type === 'changes') close();
     else if (data.type === 'init') {

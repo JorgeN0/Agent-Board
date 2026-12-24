@@ -232,6 +232,10 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .small { display: inline-grid; grid-auto-flow: column; place-items: center; flex: none; min-width: 24px; height: 24px; padding: 0 4px; }
 .pick { min-width: 0; max-width: 100%; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-s); }
 #mode, #start-mode { flex: none; }
+/* Who works: the agent's name is never cut, the model gives way. */
+#model, #start-model { display: flex; align-items: center; gap: 0; border-color: var(--vscode-contrastBorder, var(--line)); }
+.agentname { flex: none; }
+.modelname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 /* A small arrow: it opens a menu. */
 .pick { position: relative; padding-right: 18px; }
 .pick::after { content: ""; position: absolute; top: calc(50% - 4px); right: 7px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
@@ -251,6 +255,10 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .head .menu, .taskshead .menu { position: absolute; top: 100%; right: 6px; max-width: calc(100% - 12px); max-height: calc(100vh - 48px); }
 .menu { z-index: 5; max-height: min(320px, 50vh); overflow-y: auto; padding: 4px; white-space: normal; border-radius: var(--radius); color: var(--vscode-menu-foreground, var(--vscode-foreground)); background: var(--vscode-menu-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); border: 1px solid var(--vscode-menu-border, var(--vscode-contrastBorder, var(--line))); }
 .menutitle { padding: 2px 8px; font-size: var(--text-s); }
+.menu [role="group"] > .menutitle:first-child { margin-top: var(--s1); font-weight: 600; }
+.menunote { font-weight: normal; }
+.menusearch { position: sticky; top: -4px; z-index: 1; width: 100%; margin-bottom: var(--s1); }
+.menuitem[aria-disabled="true"] { background: none; }
 .menusep { margin: var(--s1) var(--s2); border-top: 1px solid var(--line); }
 .menuitem { display: block; width: 100%; padding: 3px 8px; text-align: left; border: 1px solid transparent; border-radius: var(--radius-s); cursor: pointer; overflow-wrap: anywhere; }
 .menuitem:hover, .menuitem:focus, .menuitem[aria-selected="true"] { background: var(--vscode-list-activeSelectionBackground, var(--vscode-toolbar-hoverBackground, var(--soft))); border-color: var(--vscode-contrastActiveBorder, transparent); }
@@ -283,16 +291,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .start button:disabled, .start input:disabled, .start textarea:disabled { opacity: .6; }
 .newtask { flex: none; display: flex; flex-direction: column; gap: 4px; padding-block: 6px 8px; }
 .newtask > p { margin: 0; }
-.whom { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; }
-.chipside { flex: 1 1 auto; min-width: 0; }
-#start-who { display: flex; flex-wrap: wrap; gap: 4px; }
-.count { margin: 2px 2px 0; font-size: var(--text-s); }
-.whomacts { display: flex; margin-left: auto; }
 .textbtn { padding: 1px 6px; font-size: var(--text-s); color: var(--muted); }
-.textbtn[aria-pressed="true"] { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
-.chip { display: block; max-width: 100%; padding: 1px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--pill); border-color: var(--vscode-contrastBorder, var(--line)); font-size: var(--text-s); }
-.chip[aria-checked="true"] { border-color: var(--vscode-contrastActiveBorder, transparent); background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
-.chip[aria-checked="true"]::before { content: "✓ "; }
 .composer .shortname { flex: none; margin: 2px 4px; }
 .start .limits { flex-wrap: wrap; font-size: var(--text-s); color: var(--muted); }
 
@@ -406,6 +405,27 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .toast { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 8px; border-radius: var(--radius); background: var(--vscode-notifications-background, var(--vscode-editorWidget-background, var(--vscode-editor-background))); color: var(--vscode-notifications-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-contrastBorder, var(--vscode-widget-border, var(--line))); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .35)); }
 /* The box for a new task is at the bottom of the home page. */
 body.none .toasts { max-height: 50%; }
+/* Several AIs on one task. */
+.textbtn { align-self: flex-start; }
+.teamsetup { position: relative; display: flex; flex-direction: column; gap: var(--s2); max-height: 48vh; overflow-y: auto; padding: var(--s2); border: 1px solid var(--line); border-radius: var(--radius); }
+.teamsetup fieldset { flex: none; min-width: 0; margin: 0; padding: 0; border: 0; }
+.teamsetup legend { padding: 0; font-weight: 600; }
+.teamsetup p { flex: none; margin: 0; font-size: var(--text-s); }
+/* The way back is in the corner, where it is in view without scrolling. */
+.teamsetup .textbtn { position: absolute; top: var(--s1); right: var(--s1); }
+#start-who, #start-lead { display: flex; flex-wrap: wrap; column-gap: var(--s3); }
+
+/* The team of a chat, under its head. */
+.team { flex: none; max-height: 40vh; overflow-y: auto; padding: var(--s1) 10px; border-bottom: 1px solid var(--line); font-size: var(--text-s); }
+.team p { margin: 0; overflow-wrap: anywhere; }
+.teamline { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.teammembers { display: flex; flex-wrap: wrap; }
+.member { display: inline-flex; flex: none; align-items: center; gap: var(--s1); padding: 1px 3px; white-space: nowrap; }
+.member[aria-current="true"] { border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
+.member .leadmark { color: var(--muted); font-style: italic; }
+.member.out .membername { text-decoration: line-through; }
+.teambuttons { display: flex; flex-wrap: wrap; gap: var(--s1); margin-top: var(--s1); }
+
 /* A menu is what the user is busy with. */
 body:has(.menu) .toasts { visibility: hidden; }
 .toast .words { flex: 1 1 7em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -424,6 +444,8 @@ body:has(.menu) .toasts { visibility: hidden; }
   #hint { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @media (max-width: 340px) {
+  /* Typing "@" does the same, and the agent's name needs the room. */
+  #file { display: none; }
   .meters { gap: 4px 8px; }
 }
 /* The state stays readable to a screen reader, and as a tooltip on the dot. */
@@ -433,7 +455,7 @@ body:has(.menu) .toasts { visibility: hidden; }
   .pinned .choices button { padding: 1px 10px; }
 }
 @media (max-height: 340px) {
-  .foot, .queuehead, .start .limits { display: none; }
+  .foot, .queuehead, .start .limits, .teammembers { display: none; }
   /* One row again, so that a question keeps its room. Shift+Tab still changes the mode. */
   .bottom .composer { flex-direction: row; align-items: flex-end; }
   .bottom .composer textarea { flex: 1; }
