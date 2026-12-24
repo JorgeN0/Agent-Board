@@ -283,6 +283,26 @@ test('who does it: with Compare check boxes, at least one and at most 4', () => 
   assert.deepEqual(checked(page), [true, false, false, false, false]);
 });
 
+test('once the tasks are made, Compare is off again and one agent is chosen', () => {
+  const page = start({ agents: AGENTS });
+  chips(page)[1].click();
+  page.$('#start-compare').click();
+  chips(page)[0].click();
+  chips(page)[2].click();
+  const send = () => {
+    page.type('Try it', page.$('#start-input'));
+    page.key('Enter');
+  };
+  send();
+  page.host({ type: 'notSent', key: '', text: 'Try it' });
+  assert.deepEqual(checked(page), [true, true, true, false, false], 'as it was when they could not be made');
+  send();
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [], agents: AGENTS });
+  assert.equal(page.$('#start-compare').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(checked(page), [false, true, false, false, false]);
+});
+
 test('only the modes that all chosen agents offer, and Ask and Plan before they have said', () => {
   const page = start({ agents: AGENTS });
   const modes = () => {

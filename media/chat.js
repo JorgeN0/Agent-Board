@@ -361,6 +361,9 @@
   const resized = new ResizeObserver(() => { if (follow) toBottom(); });
   resized.observe(scroller);
   resized.observe(log);
+  // On the home page short messages stay above the box for a new task, clear of the top of the list.
+  const newTask = document.querySelector('.newtask');
+  new ResizeObserver(() => { byId('toasts').style.bottom = newTask.offsetHeight ? `${newTask.offsetHeight}px` : ''; }).observe(newTask);
   window.addEventListener('resize', () => {
     fit();
     start.fit();

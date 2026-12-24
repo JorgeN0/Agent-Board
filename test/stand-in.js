@@ -205,7 +205,7 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
   /** Shows the chat view in the side bar, which VS Code makes the first time. */
   board.focusChat = () => {
     if (board.sideBar) return board.sideBar.show();
-    board.sideBar = new Panel('agentBoard.chat', 'Tasks');
+    board.sideBar = new Panel('agentBoard.chat', 'Agent Board');
     board.viewProvider.resolveWebviewView(board.sideBar);
   };
   board.window = vscode.window;

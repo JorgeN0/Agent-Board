@@ -42,7 +42,7 @@
         {
           "type": "webview",
           "id": "agentBoard.chat",
-          "name": "Tasks"
+          "name": "Agent Board"
         }
       ]
     },

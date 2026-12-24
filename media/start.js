@@ -107,7 +107,8 @@
     }
 
     function choose(ids, many) {
-      who = { ids, compare: many };
+      // `one`: who it was before Compare, to go back to.
+      who = { ids, compare: many, ...(many && { one: isComparing() ? who.one : chosen()[0] }) };
       memory.set(who);
       settle();
       drawWho();
@@ -201,6 +202,8 @@
         short.value = '';
         draft.set('');
         images.take('');
+        // The next task goes to one agent again: several would use several plans without a word.
+        if (isComparing()) choose([who.one], false);
       },
       failed(text) {
         sent = false;

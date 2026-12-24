@@ -540,7 +540,7 @@ test('a chat view without a chat offers only a new task', async (t) => {
   await board.sideBar.tell({ type: 'action', name: 'newTask' });
   assert.deepEqual([board.asked, board.errors], [[], []]);
   assert.equal(aboutChat(board.sideBar).at(-1).type, 'insert', 'the cursor goes into the box');
-  assert.equal(board.sideBar.title, 'Tasks');
+  assert.equal(board.sideBar.title, 'Agent Board');
 });
 
 test('a view made after a question came in has the badge, until it is answered', async (t) => {
