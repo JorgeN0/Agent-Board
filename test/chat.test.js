@@ -2036,3 +2036,62 @@ test('a message that had not left when the agent was switched waits for the new 
   assert.deepEqual(page.posted.filter((m) => m.type === 'notSent'), []);
   assert.deepEqual(board.errors, []);
 });
+
+test('how the last turn ended is kept: not over a reload in a turn, nor over a new conversation', async (t) => {
+  const { board, folder, reload } = open(t);
+  const page = await oneTurn(board, folder);
+  const chat = () => chatOf('claude', folder);
+  await isIdle('claude', folder);
+  assert.equal(chat().outcome(), 'done');
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => chat().status() === 'working', 'the turn');
+  assert.equal(chat().outcome(), undefined, 'cleared when a message leaves');
+  await until(() => page.events('text').some((e) => e.delta === 'word '), 'the first word');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  assert.equal(chat().outcome(), 'stopped');
+  await page.tell({ type: 'send', text: 'crash' });
+  await until(() => chat().outcome() === 'failed', 'the crash');
+
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => page.events('text').length && chat().status() === 'working', 'at work');
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.equal(chat().outcome(), undefined);
+  await send(after.sideBar, 'again');
+  assert.equal(chat().outcome(), 'done');
+  await chat().startOver();
+  assert.equal(chat().outcome(), undefined);
+});
+
+test('Default model of another agent is none, also where it had one here before, and is remembered', async (t) => {
+  const { board, folder, root } = open(t);
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra', 'fake-astra');
+  await send(page, 'hello');
+  assert.equal(chatOf('astra', folder).options().model, 'fake-astra');
+  await switchTo(page, 'claude');
+  await switchTo(page, 'astra', null);
+  assert.deepEqual(board.errors, []);
+  assert.equal(chatOf('astra', folder).options().model, null);
+  await send(page, 'hello again');
+  await make(board, 'other', 'Astra', 'hi');
+  assert.equal(chatOf('astra', path.join(root, 'project-other')).options().model, null);
+});
+
+test('a Show button from before two switches shows who has the chat now', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  const first = chatOf('claude', folder);
+  await switchTo(page, 'astra');
+  const second = chatOf('astra', folder);
+  await switchTo(page, 'claude');
+  await chatLib().showStart();
+  await page.tell({ type: 'ready' });
+  for (const old of [first, second]) {
+    await old.show();
+    assert.equal(lastInit(page).task.agent, 'claude');
+    assert.equal(lastInit(page).key, chatOf('claude', folder).key);
+  }
+});
