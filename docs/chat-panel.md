@@ -193,3 +193,62 @@ All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no sh
 - Groups, the first that fits: Needs you; Working; Done (marked by the user); Working, for a task with an open terminal; Ready for review (changed files or unread); Idle. Pinned tasks come first.
 - `lib/task-notes.js` keeps `{title, pinned, done, repo}` per task folder in global state. Which tasks exist comes only from Git. `done` is cleared when the work chat starts again or a terminal is opened.
 - A chat is **unread** when a turn ends, or the program ends with an error, while no page shows it, or when the user marks it. Showing it reads it.
+
+## One view, and more agents (version 0.4.0)
+
+What the owner asked for on 2026-12-23: one screen that holds the tasks and the prompt, with a way back out of a chat, and a way to connect more AI models. They allowed other agents than Claude and Codex. The rules about logins, billing and safety prompts did not change, and hold for every agent.
+
+### One view
+
+- There is one container, `agentBoard`, in the activity bar, with one view, the webview `agentBoard.chat`. The native list (`agentBoard.tasks`) is gone. The user can drag the view to the other side; VS Code remembers that.
+- Without a chat the page is the home page: the tasks, and under them the box for a new one. A task opens its chat in the same place, and the arrow in the head goes back. Escape does not go back, because it stops the agent.
+- `lib/board.js` keeps the rows and what `summary()` says about them. It has no VS Code view of its own. The badge, the progress line and the title belong to the webview view.
+- The view's title bar has New Task (`+`). Its `...` menu has what is not about one task: group the list, next question, compare, side by side, plan usage, connect.
+
+### Agents
+
+`AGENTS` in `lib/agents.js` is the only list. Each entry:
+
+| Field | Meaning |
+|---|---|
+| `label`, `tool` | What the user reads: the agent, and the program behind it |
+| `kind` | `claude`, `codex` or `acp`: which session file talks to it |
+| `prefixes`, `pathSetting`, `program` | Branch names, the setting with its path, and its usual name |
+| `args` | For `acp`: the arguments that start it as a server |
+| `isLocal` | The model runs on this computer, through Codex and Ollama |
+| `canReview` | It can be held to reading only. Otherwise it is never asked for a review |
+| `hasTerminal` | It can also run in a terminal tab |
+| `asksFirst` | It has to be connected by the user before it can be picked |
+
+- `claude` and `astra` are always there. The others are off until the user connects them on the Connect page, which is remembered in `agentBoard.connected` (global state).
+- A task keeps its agent in the repo's config as before, so a task of an agent that is not connected any more is still shown, and can be opened.
+- Whoever did the work, the review goes to `astra` for Claude's work and to `claude` for all others.
+
+### Messages for it
+
+Host to page:
+
+| Message | When |
+|---|---|
+| `init.agents` | `[{id, label, isLocal?}]`: those that can be picked now, in this order |
+| `{type:'connect', programs}` | The Connect page: opened, or something on it changed |
+
+A program: `{id, label, tool, state, detail, isOn, isFixed, signIn?: [{id, label}], install?: {text, command?}, models?: number}`.
+`state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Astra, which cannot be switched off.
+
+Page to host, only accepted from the page in the side bar:
+
+| Message | Meaning |
+|---|---|
+| `{type:'connect', name:'open'}` | The Connect page is shown: check every program |
+| `{type:'connect', name:'close'}` | It is not shown any more |
+| `{type:'connect', name, id, method?}` | `name` is `check`, `signIn` (`method` is one of the offered ones), `cancel`, `on`, `off` or `help` (opens the program's own page about installing it) |
+| `{type:'newTask', agents: [id, ...], ...}` | One task for each of these agents, at most 4. It replaces `agent` |
+
+### Rules for connecting
+
+- **Agent Board never sees a login.** Signing in is done by the program itself, in the browser. Its output is not read, kept or shown. Only ways to sign in with an account are offered: never one that takes a key.
+- **No API charges.** An agent other than Claude and Astra is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
+- **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
+- **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
+- **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.
