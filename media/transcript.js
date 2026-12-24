@@ -136,7 +136,7 @@
     } else if (type === 'agent') {
       // Another agent goes on. The session was that of the one before, and its ids may come again.
       closePlan();
-      Object.assign(state, { session: null, usage: null, compact: null, ended: false, endError: '' });
+      Object.assign(state, { session: null, usage: null, compact: null, ended: false, endError: '', helpers: [], goal: null });
       add({ ...event });
       state.byKey.clear();
     } else if (type === 'turn') {
@@ -165,6 +165,8 @@
   /** Closes everything that was still going on when the program ended. Returns the changed entries. */
   function settle(state) {
     const changed = openAsks(state);
+    state.helpers = []; // They went with the program,
+    if (state.goal?.status === 'active') state.goal = { ...state.goal, status: 'paused' }; // and nothing works on the goal.
     for (const ask of changed) ask.choice = 'none';
     state.asks.clear();
     changed.push(...endCompact(state, 'failed'));

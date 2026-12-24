@@ -468,3 +468,32 @@ test('a message that stayed in line does not leave a team running with nobody at
   await page.tell({ type: 'queue', name: 'remove', id: mine().queue()[0].id });
   await until(() => at.team().status === 'done', 'the team to go on');
 });
+
+test('a team waits for the helpers of a member, and its next step is not another message for that', async (t) => {
+  const at = open(t);
+  fs.writeFileSync(path.join(at.root, 'script', 'only-listed'), '');
+  at.will('astra', [{ say: ['Codex did it.'] }]);
+  const page = await at.page();
+  await page.tell({ type: 'newTask', text: 'background', name: 'fix', agents: ['claude', 'astra'], together: true, lead: 'claude' });
+  await until(() => at.chat('claude')?.status() === 'background' && at.chat('claude').outcome() === 'done'
+    && at.chat('astra')?.status() === 'idle', 'the helper');
+  await sleep(200);
+  assert.equal(at.team().step, 'work');
+  assert.equal(at.prompts().length, 2);
+  at.will('claude', [{ say: ['Combined.'] }]);
+  fs.writeFileSync(path.join(at.folder('claude'), 'release'), '');
+  await until(() => at.team().step !== 'work', 'the next step');
+  assert.equal(at.team().step, 'combine');
+});
+
+test('Stop on a member whose helpers go on pauses the team', async (t) => {
+  const at = open(t);
+  fs.writeFileSync(path.join(at.root, 'script', 'only-listed'), '');
+  at.will('astra', [{ say: ['Codex did it.'] }]);
+  const page = await at.page();
+  await page.tell({ type: 'newTask', text: 'background', name: 'fix', agents: ['claude', 'astra'], together: true, lead: 'claude' });
+  await until(() => at.chat('claude')?.status() === 'background' && at.chat('astra')?.status() === 'idle', 'the helper');
+  at.chat('claude').stop();
+  await at.reaches('work', 'paused');
+  assert.equal(at.prompts().length, 2);
+});

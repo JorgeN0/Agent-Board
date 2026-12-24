@@ -381,6 +381,12 @@
           "scope": "machine",
           "description": "The model Codex starts with, for example gpt-6.3-astra. Empty: the one Codex itself starts with."
         },
+        "agentBoard.suggestions": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Suggest the next message in the message box, in grey. Tab takes it."
+        },
         "agentBoard.groupTasks": {
           "type": "boolean",
           "default": true,

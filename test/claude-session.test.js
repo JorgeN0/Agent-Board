@@ -64,7 +64,7 @@ test('streams thinking and text without doubling them', options, async (t) => {
   assert.deepEqual(s.of('busy').map((e) => e.busy), [true, false]);
   // The reply to get_context_usage is the usage that knows the size.
   while (!s.of('usage').some((event) => event.size)) await sleep(10);
-  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'user', 'get_context_usage']);
+  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'get_settings', 'user', 'get_context_usage']);
 });
 
 test('with an API key it sends no message and ends', options, async (t) => {
@@ -320,7 +320,7 @@ test('a path that leaves the task folder through a link is shown whole, with a n
   assert.equal(ask.files[0].diff, '@@\n+new');
 });
 
-const controls = (s) => s.received().filter((m) => m.type === 'control_request' && m.request.subtype.startsWith('set_'))
+const controls = (s) => s.received().filter((m) => m.type === 'control_request' && /^(set_|apply_)/.test(m.request.subtype))
   .map((m) => m.request);
 const said = (s) => JSON.parse(s.of('text').filter((e) => e.text).at(-1).text);
 
@@ -336,28 +336,26 @@ test('tells what Claude offers and what is in use after the plan check', options
   assert.deepEqual(await s.next('options'), { type: 'options', model: null, effort: null, mode: 'ask' });
 });
 
-test('changes model and mode at once, and effort only with a new start', options, async (t) => {
-  const s = start(t, {}, { options: { effort: 'low' } });
+test('changes model, mode and effort at once; the model\'s own effort needs a new start', options, async (t) => {
+  const s = start(t, {}, { args: ['--effort', 'low'], options: { effort: 'low' } });
   await s.next('about');
   assert.equal(s.session.setOptions({ model: 'small', mode: 'plan', effort: 'low' }), true);
-  await s.next('options', 3);
-  assert.deepEqual(s.of('options').at(-1), { type: 'options', model: 'small', effort: 'low', mode: 'plan' });
-  assert.deepEqual(controls(s), [
-    { subtype: 'set_model', model: 'small' }, { subtype: 'set_permission_mode', mode: 'plan' },
-  ]);
-  assert.equal(s.session.setOptions({ model: 'small', mode: 'plan', effort: 'high' }), false);
-  assert.equal(s.session.setOptions({ effort: 'low' }), true);
-  await s.next('options', 5);
-  assert.deepEqual(controls(s).slice(2), [
-    { subtype: 'set_model', model: 'default' }, { subtype: 'set_permission_mode', mode: 'default' },
-  ]);
+  const last = () => s.of('options').at(-1);
+  while (last().model !== 'small' || last().mode !== 'plan') await sleep(10);
+  assert.deepEqual(last(), { type: 'options', model: 'small', effort: 'low', mode: 'plan' });
+  const changes = () => controls(s);
+  assert.deepEqual(changes(), [{ subtype: 'set_model', model: 'small' }, { subtype: 'set_permission_mode', mode: 'plan' }]);
+  assert.equal(s.session.setOptions({ model: 'small', mode: 'plan', effort: 'high' }), true);
+  assert.equal(s.session.setOptions({ model: 'small', mode: 'plan' }), false);
+  while (!changes().some((c) => c.subtype === 'apply_flag_settings')) await sleep(10);
+  assert.deepEqual(changes().at(-1), { subtype: 'apply_flag_settings', settings: { effortLevel: 'high', ultracode: false } });
 });
 
 test('options given at the start are in use before the first message', options, async (t) => {
   const s = start(t, {}, { options: { mode: 'edits', model: 'small' } });
   s.session.send('hi');
   await s.idle();
-  assert.deepEqual(s.received().slice(1, 4).map((m) => m.request?.subtype || m.type), ['set_model', 'set_permission_mode', 'user']);
+  assert.deepEqual(s.received().slice(1, 5).map((m) => m.request?.subtype || m.type), ['set_model', 'set_permission_mode', 'get_settings', 'user']);
 });
 
 test('refused modes are never sent', options, async (t) => {
@@ -476,7 +474,7 @@ test('refresh asks for limits and context without a message', options, async (t)
     { label: '7 days', usedPercent: 24 },
   ] });
   await s.next('usage');
-  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'get_usage', 'get_context_usage']);
+  assert.deepEqual(s.received().map((m) => m.request?.subtype || m.type), ['initialize', 'get_settings', 'get_usage', 'get_context_usage']);
 });
 
 test('refresh with an API key asks for nothing', options, async (t) => {
@@ -592,3 +590,177 @@ for (const [name, env, error] of [
     t.mock.timers.reset();
   });
 }
+
+// ---------------------------------------------------------------- Helpers that go on without a turn
+
+const until = async (check) => { while (!check()) await sleep(10); };
+const slow = { timeout: 15_000 };
+const release = (s, how = '') => {
+  fs.writeFileSync(path.join(s.cwd, 'release.tmp'), how);
+  fs.renameSync(path.join(s.cwd, 'release.tmp'), path.join(s.cwd, 'release'));
+};
+const listed = (s) => s.of('helpers').at(-1)?.helpers ?? [];
+const isAway = (s) => listed(s).some((one) => one.background && one.status === 'running');
+const order = (s) => s.events.filter((e) => e.type === 'turn' || e.type === 'busy').map((e) => e.busy ?? e.status);
+const requests = (s, subtype) => s.received().filter((m) => m.request?.subtype === subtype).map((m) => m.request);
+
+test('a task in the background is told before the turn ends, and the turn Claude begins by itself has an end', slow, async (t) => {
+  const s = start(t);
+  s.session.send('background');
+  await s.idle();
+  const at = (check) => s.events.findIndex(check);
+  assert.ok(at((e) => e.type === 'helpers') < at((e) => e.type === 'turn'));
+  assert.ok(isAway(s));
+  assert.equal(listed(s)[0].name, 'Look around');
+  assert.equal(listed(s)[0].kind, 'agent');
+  release(s);
+  await s.idle(2);
+  assert.deepEqual(order(s), [true, 'done', false, true, 'done', false]);
+  await until(() => !isAway(s));
+  assert.equal(listed(s)[0].status, 'done');
+  assert.equal(listed(s)[0].tokens, 1200);
+});
+
+test('without a turn to follow, work is over only after a moment', slow, async (t) => {
+  const s = start(t);
+  s.session.send('background');
+  await s.idle();
+  release(s, 'quiet');
+  await until(() => listed(s).some((one) => one.id === 'waking'));
+  assert.ok(isAway(s), 'still at work while a turn may follow');
+  await until(() => !isAway(s));
+});
+
+test('Stop without a turn ends the tasks, says that it was stopped, and stays usable', slow, async (t) => {
+  const s = start(t);
+  s.session.send('background');
+  await s.idle();
+  s.session.stop();
+  assert.equal(s.of('turn').at(-1).status, 'stopped');
+  await until(() => !isAway(s));
+  assert.equal(requests(s, 'stop_task').length, 1);
+  assert.equal(requests(s, 'interrupt').length, 0);
+  assert.equal(listed(s)[0].status, 'stopped');
+  s.session.send('hi');
+  await s.idle(3);
+  assert.equal(s.of('turn').at(-1).status, 'done');
+});
+
+test('a turn that begins after Stop is interrupted', slow, async (t) => {
+  const s = start(t);
+  s.session.send('background wakes');
+  await s.idle();
+  s.session.stop();
+  await until(() => order(s).at(-1) === false && s.of('turn').length === 3);
+  assert.deepEqual(s.of('turn').map((e) => e.status), ['done', 'stopped', 'stopped']);
+  assert.equal(requests(s, 'interrupt').length, 1);
+});
+
+test('a task that does not stop ends the program', slow, async (t) => {
+  const s = start(t);
+  s.session.send('background stubborn');
+  await s.idle();
+  s.session.stop();
+  const end = await s.next('end');
+  assert.equal(end.error, undefined);
+  assert.match(s.of('notice').at(-1).text, /did not stop, so Claude was ended/);
+});
+
+test('a permission question of a task stays after the turn, and Stop says no', slow, async (t) => {
+  const s = start(t);
+  s.session.send('background asking');
+  const ask = await s.next('ask');
+  await s.idle();
+  assert.deepEqual(s.of('asked'), []);
+  s.session.stop();
+  assert.deepEqual(s.of('asked'), [{ type: 'asked', id: ask.id, choice: 'deny' }]);
+});
+
+test('a helper of a turn is listed, what is ambient is not, and a new message clears it', slow, async (t) => {
+  const s = start(t);
+  s.session.send('helpers');
+  await s.idle();
+  await until(() => listed(s)[0]?.status === 'done');
+  assert.deepEqual(listed(s).map((one) => [one.name, one.background, one.detail]), [['Count the files', false, 'Counted']]);
+  s.session.send('hi');
+  await until(() => !listed(s).length);
+});
+
+test('effort and ultracode change without a restart, and what the model uses is told', slow, async (t) => {
+  const s = start(t, { FAKE_CLAUDE_XHIGH: '1' });
+  const about = await s.next('about');
+  assert.deepEqual(about.models[0].efforts, ['low', 'high', 'xhigh', 'ultracode']);
+  assert.deepEqual(about.styles, ['default', 'Concise']);
+  assert.deepEqual(about.can, ['goal', 'tools', 'suggest']);
+  assert.equal(s.session.setOptions({ effort: 'ultracode' }), true);
+  await until(() => s.of('options').at(-1).effort === 'ultracode');
+  assert.equal(s.session.setOptions({ effort: 'low' }), true);
+  await until(() => s.of('options').at(-1).effort === 'low');
+  assert.deepEqual(requests(s, 'apply_flag_settings').map((r) => r.settings), [
+    { effortLevel: 'xhigh', ultracode: true }, { effortLevel: 'low', ultracode: false },
+  ]);
+  assert.equal(s.session.setOptions({ effort: null }), false);
+  assert.equal(s.session.setOptions({ effort: 'low', style: 'Concise' }), false);
+  assert.doesNotMatch(JSON.stringify(s.events), /settings-secret/);
+});
+
+test('ultracode is not offered where Claude says it cannot', slow, async (t) => {
+  const s = start(t, { FAKE_CLAUDE_XHIGH: '1', FAKE_CLAUDE_NO_ULTRA: '1' });
+  assert.deepEqual((await s.next('about', 2)).models[0].efforts, ['low', 'high', 'xhigh']);
+});
+
+test('suggestions are asked for only when wanted', slow, async (t) => {
+  const s = start(t, {}, { suggestions: true });
+  s.session.send('hi');
+  assert.deepEqual(await s.next('suggestion'), { type: 'suggestion', text: 'Run the tests' });
+  assert.equal(requests(s, 'initialize')[0].promptSuggestions, true);
+  const without = start(t);
+  without.session.send('hi');
+  await without.idle();
+  assert.equal(requests(without, 'initialize')[0].promptSuggestions, undefined);
+});
+
+test('a goal is shown, and Stop does not let it go on', slow, async (t) => {
+  const s = start(t);
+  s.session.setGoal('run forever');
+  assert.deepEqual(s.of('goal')[0].goal, { text: 'run forever', status: 'active' });
+  await s.next('text');
+  await until(() => s.of('goal').at(-1).goal?.rounds === 1);
+  s.session.stop();
+  await s.idle();
+  assert.deepEqual(s.of('turn').map((e) => e.status), ['stopped']);
+  assert.equal(s.of('goal').at(-1).goal, null);
+  assert.deepEqual(s.received().filter((m) => m.type === 'user').map((m) => m.message.content), ['/goal run forever', '/goal clear']);
+});
+
+test('only a message that the user typed says so', slow, async (t) => {
+  const s = start(t);
+  s.session.send('typed', undefined, { human: true });
+  await s.idle();
+  s.session.send('made');
+  await s.idle(2);
+  assert.deepEqual(s.received().filter((m) => m.type === 'user').map((m) => m.origin), [{ kind: 'human' }, undefined]);
+});
+
+test('connected tools are named with their state, and nothing of their settings', slow, async (t) => {
+  const s = start(t);
+  const tools = await s.session.tools();
+  assert.deepEqual(tools.map(({ note, ...one }) => one), [
+    { name: 'files', status: 'ready', tools: 2 }, { name: 'web', status: 'failed' }, { name: 'mail', status: 'signIn' },
+  ]);
+  assert.equal(tools[1].note.length, 200);
+  assert.doesNotMatch(JSON.stringify(tools), /config-secret/);
+  assert.deepEqual(s.of('user'), []);
+});
+
+test('a workflow is asked about with its whole script, and never allowed for longer', slow, async (t) => {
+  const script = `export const meta = { name: 'review' }\n${'await agent("look");\n'.repeat(300)}`;
+  const { ask } = await asked(t, 'Workflow', { script, description: 'Looks twice' });
+  assert.equal(ask.detail, script);
+  assert.deepEqual(ask.notes, ['Description: Looks twice']);
+  assert.deepEqual(ask.choices.map((c) => c.id), ['allow', 'deny']);
+  const file = await asked(t, 'Workflow', { script: 'not this', scriptPath: 'w.js' }, undefined,
+    (cwd) => fs.writeFileSync(path.join(cwd, 'w.js'), 'this one runs'));
+  assert.equal(file.ask.detail, 'this one runs');
+  assert.ok(file.ask.notes.includes('Runs the script in w.js'));
+});

@@ -114,7 +114,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 | **Stop** | Stops the agent. |
 | **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
-The **Effort** slider in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, and is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level with your next message, for which it starts again by itself.
+The **Effort** slider in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, and is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level at once; going back to `Default` it takes with your next message, for which it starts again by itself. **Ultracode**, on models that have it, is the highest level: Claude then also sends out helpers of its own, which uses much more of your plan.
 
 The bottom of the panel and the status bar show how much of your Claude, ChatGPT and Gemini plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. Gemini is there once you have turned it on. The numbers come from the programs themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
 
@@ -123,6 +123,11 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 ### The chat
 
 - **Agents keep working** when you look at another task or hide the chat.
+- **Helpers**: Claude can send out helpers or run commands that go on after its answer. While one does, the task is not free: it cannot be merged, removed, undone, checked or given to another AI. **Stop** ends them too.
+- **Suggestions**: after an answer Claude may suggest your next message, in grey. Nothing is sent by that. You can switch it off with `agentBoard.suggestions`.
+- **Goals**: Claude and Codex can work towards a goal that you set, going on by themselves until it is reached. That uses your plan the whole time; **Stop** ends it.
+- **Answer styles** (Claude), **Connected tools** (what Claude or Codex can use besides its own tools) and **Codex's own review** are in the chat's menu.
+- A command that can cost money beyond your plan, such as `/fast` or `/ultrareview`, is asked about first.
 - **Questions**: before an agent does something that needs permission, you see exactly what it wants, with buttons to allow or deny it. "Allow for this conversation" lasts until its program ends, so it may ask again later.
 - **Enter** sends, **Shift+Enter** makes a new line, **Esc** stops the agent. A message you send while it works waits above the box until it is done; you can change it, remove it or send it right away.
 - Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
@@ -210,6 +215,7 @@ These can only be set for your computer, not by a project, so a project cannot c
 | `agentBoard.codexPath` | `codex` |
 | `agentBoard.codexModel`: the model Codex uses. If empty, Codex picks its own default | empty |
 | `agentBoard.programs`: where the other agents' programs are, such as `{ "gemini": "/home/you/bin/agy" }` | empty |
+| `agentBoard.suggestions`: suggest your next message | on |
 | `agentBoard.groupTasks`: sort the tasks into groups | on |
 | `agentBoard.notifyWhenDone`: say so when an agent finishes | on |
 

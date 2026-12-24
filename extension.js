@@ -71,7 +71,8 @@ function activate(context) {
   const chatChanged = (changedChat) => {
     chat.setBadge(chat.waiting());
     notify(changedChat);
-    if (changedChat.status() === 'idle') return refresh();
+    // A turn has ended, also when its helpers go on.
+    if (['idle', 'background'].includes(changedChat.status())) return refresh();
     redraw();
     // Without a project there is nothing to bring back.
     if (!changedChat.isReview) bringBack(changedChat.task).catch(() => {});
