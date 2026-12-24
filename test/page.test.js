@@ -844,7 +844,7 @@ test('a question starts on Cancel, ignores an early Enter, and Escape is null wi
   const active = () => page.document.activeElement;
   assert.equal(active().textContent, 'Keep it');
   assert.equal(page.$('[role="dialog"]').getAttribute('aria-modal'), 'true');
-  assert.equal(page.$('#input').parentNode.parentNode.hasAttribute('inert'), true);
+  assert.equal(page.$('.bottom').hasAttribute('inert'), true);
   page.key('Tab');
   page.key('Tab'); // From the text to the buttons and round again.
   const before = page.sent.length;
@@ -2228,4 +2228,328 @@ test('a long diff gets its note keys on the lines that are shown later too', () 
   assert.equal(page.document.activeElement, lines[699]);
   page.key('Enter');
   assert.equal(page.$('.linenote textarea').placeholder, 'Note on line 700');
+});
+
+// ---------------------------------------------------------------- The grey text
+
+const { offers: isOffer, freeSuggestion, restOf, isNaming, beforeHole } = require('../media/suggest');
+
+const you = (value, id = value) => ({ type: 'user', id, text: value });
+const answer = (value, id = 'a') => ({ type: 'text', id, text: value });
+const free = (...entries) => freeSuggestion(run(...entries).entries);
+
+test('"Yes, go ahead." only for an offer to do one thing', () => {
+  for (const asked of [
+    'Done.\n\nShall I run the tests?', 'I can fix it. Should I?', 'Do you want me to add a test for this?', 'Would you like me to update the README too?',
+    'Found the cause. Want me to fix `parse()`?', '**Should I go ahead with that?**', 'And should I also rename the file?',
+  ]) assert.equal(isOffer(asked), true, asked);
+  for (const asked of [
+    '', 'All done.', 'Is that what you expected?', 'Which file do you mean?', 'Should I use A or B?', 'Do you want me to keep it, or not?',
+    'Should I delete the old folder?', 'Shall I push it?', 'Can I help with anything else?', 'Should I fix one of these?', 'Why does it fail?',
+    'Should I fix it? Or should I wait?', 'Should I fix it? Let me know.', 'Want me to show you which it is?', 'You asked:\n\n```\nShall I?\n```',
+    'Shall I start?\n\nThe tests passed.',
+  ]) assert.equal(isOffer(asked), false, asked);
+});
+
+test('a free suggestion follows from how the last answer ended, or there is none', () => {
+  const done = { type: 'turn', status: 'done' };
+  const changes = { type: 'changes', id: 'c', files: [] };
+  const check = (status, kind = 'checks') => ({ type: 'check', id: `k${status}${kind}`, kind, status });
+  assert.equal(free(), '');
+  assert.equal(free(you('x')), '');
+  assert.equal(free(you('x'), answer('Shall I test it?'), done), 'Yes, go ahead.');
+  assert.equal(free(you('x'), answer('Shall I test it?'), done, you('y')), '');
+  assert.equal(free(you('x'), { type: 'turn', status: 'failed' }), 'Try again.');
+  assert.equal(free(you('x'), answer('Half'), { type: 'turn', status: 'stopped' }, changes), 'Go on where you left off.');
+  // A turn the program began by itself went well after one that failed.
+  assert.equal(free(you('x'), { type: 'turn', status: 'failed' }, answer('Fine now.', 'b')), '');
+  assert.equal(free(you('x'), answer('Changed it.'), changes, check('failed')), 'Fix the failing checks.');
+  assert.equal(free(you('x'), answer('Changed it.'), check('failed'), changes), '');
+  assert.equal(free(you('x'), answer('Changed it.'), changes, check('failed', 'setup')), '');
+  assert.equal(free(you('x'), answer('Changed it.'), changes, check('passed')), '');
+  assert.equal(free(you('x'), answer('Looked.'), check('failed')), '');
+  assert.equal(free(you('x'), answer('Shall I test it?'), { type: 'agent', text: 'Codex goes on' }), '');
+  assert.equal(free(you('x'), answer('Shall I test it?'), { type: 'end', error: 'gone' }), '');
+  const undone = { type: 'notice', level: 'info', undo: 'u', text: 'undone' };
+  assert.equal(free(you('x'), answer('Shall I test it?'), undone), '');
+  assert.equal(free(you('x'), undone, answer('Shall I test it?')), 'Yes, go ahead.');
+});
+
+test('the rest of an earlier message, from 3 characters, and not while a list is what Tab is for', () => {
+  const earlier = ['Fix the login form', 'Add a test', beforeHole('Write tests for: . Run them.')];
+  assert.equal(restOf('Fi', earlier), '');
+  assert.equal(restOf('fix ', earlier), 'the login form');
+  assert.equal(restOf('Write', earlier), ' tests for: ');
+  assert.equal(restOf('Add a test', earlier), '');
+  assert.equal(restOf('the', earlier), '');
+  assert.equal(restOf('   ', ['      x']), '');
+  assert.equal(isNaming('/com', 4), true);
+  assert.equal(isNaming('see @src/a', 10), true);
+  assert.equal(isNaming('see @src/a then', 15), false);
+});
+
+const ghost = (page) => (page.$('#ghost').hidden ? '' : page.$('.greytext').textContent);
+const asked = (...more) => open({ events: [you('Add a test', 'u1'), answer('Done. Shall I run it?'), ...more] });
+const tab = (page, more) => page.key('Tab', more).defaultPrevented;
+
+test('grey text in an empty box: Tab takes it, it is never sent, and Tab is free again', () => {
+  const page = asked();
+  const box = page.$('#input');
+  assert.equal(ghost(page), 'Yes, go ahead.');
+  assert.equal(page.$('.tabkey').textContent, 'Tab');
+  assert.equal(box.value, '');
+  assert.equal(page.$('#ghost-live').textContent, 'Suggestion: Yes, go ahead. Press Tab to use it.');
+  box.focus();
+  const before = page.sent.length;
+  page.key('Enter');
+  assert.equal(page.sent.length, before);
+  assert.equal(tab(page, { shiftKey: true }), true, 'Shift+Tab is still the mode');
+  assert.equal(box.value, '');
+  assert.equal(tab(page), true);
+  assert.equal(box.value, 'Yes, go ahead.');
+  assert.equal(ghost(page), '');
+  assert.equal(page.window.stored().drafts.k, 'Yes, go ahead.');
+  assert.equal(tab(page), false);
+  assert.equal(page.sent.some((m) => m.type === 'send'), false);
+});
+
+test('the agent\'s own suggestion goes before the free one, as text, and until the next step', () => {
+  const page = asked();
+  page.event({ type: 'suggestion', text: 'run <b>it</b>\u202E now' });
+  assert.equal(ghost(page), 'run <b>it</b>\\u202E now');
+  page.$('#input').focus();
+  page.key('ArrowRight');
+  assert.equal(page.$('#input').value, 'run <b>it</b>\\u202E now');
+  page.type('');
+  assert.equal(ghost(page), 'run <b>it</b>\\u202E now');
+  page.event({ type: 'busy', busy: true });
+  assert.equal(ghost(page), '');
+  assert.equal(tab(page), false);
+  page.event({ type: 'busy', busy: false });
+  assert.equal(ghost(page), 'Yes, go ahead.');
+});
+
+test('Escape puts the grey text away until the text changes, and does not stop the agent', () => {
+  const page = asked({ type: 'busy', busy: true });
+  assert.equal(ghost(page), '');
+  page.type('Add');
+  assert.equal(ghost(page), ' a test');
+  const before = page.sent.length;
+  assert.equal(page.key('Escape').defaultPrevented, true);
+  assert.equal(page.sent.length, before);
+  assert.equal(ghost(page), '');
+  assert.equal(tab(page), false);
+  page.key('Escape');
+  assert.equal(page.last().type, 'stop');
+  page.type('Add ');
+  assert.equal(ghost(page), 'a test');
+});
+
+test('typed text is completed only at its end, never while composing, and is never changed', () => {
+  const page = asked();
+  const box = page.$('#input');
+  page.type('add');
+  assert.equal(ghost(page), ' a test');
+  box.selectionStart = box.selectionEnd = 1;
+  box.dispatch('keyup');
+  assert.equal(ghost(page), '');
+  assert.equal(tab(page), false);
+  assert.equal(page.key('ArrowRight').defaultPrevented, false);
+  box.selectionStart = box.selectionEnd = 3;
+  box.dispatch('keyup');
+  assert.equal(tab(page, { isComposing: true }), false);
+  box.dispatch('compositionstart');
+  assert.equal(ghost(page), '');
+  box.dispatch('compositionend');
+  assert.equal(tab(page, { ctrlKey: true }), false);
+  assert.equal(tab(page), true);
+  assert.equal(box.value, 'add a test');
+});
+
+test('nothing is suggested in a review, under a question, or with suggestions off, where typing help stays', () => {
+  assert.equal(ghost(open({ task: { ...task, isReview: true }, events: [you('x'), answer('Shall I test it?')] })), '');
+  const page = asked();
+  page.event({ type: 'ask', id: 'q', title: 't', choices: [{ id: 'allow' }] });
+  assert.equal(ghost(page), '');
+  const off = open({ suggestions: false, events: [you('Add a test'), answer('Shall I run it?')] });
+  assert.equal(ghost(off), '');
+  off.type('Add');
+  assert.equal(ghost(off), ' a test');
+});
+
+test('pictures attached do not stop the grey text, and go with what was taken', () => {
+  const page = asked();
+  paste(page, [image()]);
+  assert.equal(ghost(page), 'Yes, go ahead.');
+  page.$('#input').focus();
+  tab(page);
+  page.key('Enter');
+  assert.deepEqual([page.last().text, page.last().images.length], ['Yes, go ahead.', 1]);
+});
+
+test('the / list keeps Tab', () => {
+  const page = open({ events: [you('/cmd1 please'), answer('Shall I?')] });
+  page.type('/cm');
+  assert.equal(ghost(page), '');
+  page.key('Tab');
+  assert.equal(page.$('#input').value, '/cmd0 ');
+});
+
+test('ArrowUp brings back earlier messages, ArrowDown goes forward, and a changed text stays', () => {
+  const page = open({ events: [you('first'), you('second'), you('second', 'again'), { type: 'user', id: 't', text: 'from the team', team: true }] });
+  const box = page.$('#input');
+  const up = () => page.key('ArrowUp').defaultPrevented;
+  const down = () => page.key('ArrowDown').defaultPrevented;
+  box.focus();
+  assert.equal(up(), true);
+  assert.equal(box.value, 'second');
+  assert.equal(tab(page), false);
+  up();
+  assert.equal(box.value, 'first');
+  up();
+  assert.equal(box.value, 'first');
+  down();
+  assert.equal(box.value, 'second');
+  down();
+  assert.equal(box.value, '');
+  assert.equal(down(), false);
+  up();
+  page.type('second, changed');
+  assert.equal(up(), false);
+  assert.equal(down(), false);
+  assert.equal(box.value, 'second, changed');
+});
+
+// ---------------------------------------------------------------- Helpers, goal, fast, tools
+
+const helper = (id, status = 'running', more) => ({ id, name: `Helper ${id}`, kind: 'agent', status, ...more });
+const helpers = (...list) => ({ type: 'helpers', helpers: list });
+const helpersTitle = (page) => (page.$('#helpers').hidden ? '' : page.$('#helpers-toggle .words').textContent);
+
+test('the helpers card folds, keeps its lines, and goes with the next message once none runs', () => {
+  const page = open({ events: [you('x')] });
+  assert.equal(helpersTitle(page), '');
+  page.event(helpers(helper(1, 'running', { detail: 'reads', tokens: 12400, seconds: 75 }), helper(2)));
+  assert.equal(helpersTitle(page), '2 helpers at work');
+  assert.equal(page.$('#helpers-list').hidden, true);
+  page.$('#helpers-toggle').click();
+  const first = page.$('#helpers-list li');
+  assert.equal(first.querySelector('.used').textContent, '12k tokens · 1 min 15 s');
+  page.event(helpers(helper(1, 'done', { name: '<i>x</i>' }), helper(2, 'failed')));
+  assert.equal(page.$('#helpers-list li'), first);
+  assert.equal(first.querySelector('.name').textContent, '<i>x</i>');
+  assert.equal(first.querySelector('.sr').textContent, 'done');
+  assert.equal(helpersTitle(page), '2 helpers done, 1 failed');
+  assert.equal(page.$('#helpers-list').hidden, false);
+  page.event(you('next'));
+  assert.equal(helpersTitle(page), '');
+  page.event(helpers(helper(3)));
+  page.event(you('more'));
+  assert.equal(helpersTitle(page), '1 helper at work');
+  page.event(helpers());
+  assert.equal(helpersTitle(page), '');
+});
+
+test('helpers that go on without a turn: Stop is there, the box sends, and the head says so', () => {
+  const page = open({ events: [you('x'), helpers(helper(1, 'running', { background: true }))] });
+  assert.equal(page.$('#state-word').textContent, 'Helpers at work');
+  assert.equal(page.$('#send').dataset.mode, 'Stop');
+  page.key('Escape', {}, page.$('#input'));
+  assert.equal(page.last().type, 'stop');
+  page.type('also this');
+  assert.equal(page.$('#send').dataset.mode, 'Send');
+  assert.equal(page.$('#send').disabled, false);
+  assert.equal(page.$('#hint').textContent, 'Enter to send · Esc to stop');
+});
+
+test('the goal line says the round and the state, and can be ended', () => {
+  const page = open();
+  page.event({ type: 'goal', goal: { text: 'All tests\u202E pass', status: 'active', rounds: 3, reason: 'two left' } });
+  assert.equal(page.$('#goal-text').textContent, 'Goal: All tests\\u202E pass');
+  assert.equal(page.$('#goal-state').textContent, 'round 3 · Working towards it');
+  assert.match(page.$('#goal').title, /two left/);
+  page.$('#goal-end').click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'clearGoal' });
+  page.event({ type: 'goal', goal: null });
+  assert.equal(page.$('#goal').hidden, true);
+});
+
+const rich = {
+  ...about, can: ['goal', 'review', 'tools', 'suggest'], styles: ['default', 'Explanatory'],
+  models: [{ id: 'default', label: 'Default', fast: { label: 'Fast', detail: '1.5x as quick.' } }, { id: 'small', label: 'Small' }],
+};
+
+test('Fast is there only for a model that has it, and goes with the options', () => {
+  assert.equal(open().$('#fast').hidden, true);
+  const page = open({ about: rich });
+  const fast = page.$('#fast');
+  assert.equal(fast.hidden, false);
+  assert.equal(fast.title, '1.5x as quick. Uses more of your plan');
+  assert.equal(fast.getAttribute('aria-pressed'), 'false');
+  fast.click();
+  assert.equal(fast.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(page.last().options, { model: null, effort: null, mode: null, fast: true });
+  pick(page, 'Claude', 'Small', '#model');
+  assert.equal(page.last().options.fast, false);
+  assert.equal(fast.hidden, true);
+});
+
+const menuItem = (page, label) => page.$$('.menuitem').find((n) => n.querySelector('.itemlabel').textContent === label);
+
+test('the menu and the / list have only what the agent offers', () => {
+  const plain = open();
+  plain.$('#more').click();
+  for (const label of ['Set a goal…', 'Answer style', 'Connected tools…', 'Suggest my next message']) assert.equal(menuItem(plain, label), undefined);
+  const page = open({ about: rich, events: [you('x'), answer('Shall I?')] });
+  const choose = (label) => {
+    page.$('#more').click();
+    menuItem(page, label).click();
+  };
+  choose('Set a goal…');
+  assert.equal(page.last().name, 'goal');
+  choose('Claude\'s own review…');
+  assert.equal(page.last().name, 'ownReview');
+  choose('Answer style');
+  assert.deepEqual(page.$$('.menuitem .itemlabel').map((n) => n.textContent), ['Default', 'Explanatory']);
+  menuItem(page, 'Explanatory').click();
+  assert.deepEqual(page.last(), { type: 'setOptions', key: 'k', options: { model: null, effort: null, mode: null, style: 'Explanatory' } });
+  page.$('#more').click();
+  assert.equal(menuItem(page, 'Suggest my next message').getAttribute('role'), 'menuitemcheckbox');
+  assert.equal(menuItem(page, 'Suggest my next message').getAttribute('aria-checked'), 'true');
+  menuItem(page, 'Suggest my next message').click();
+  assert.equal(page.last().name, 'toggleSuggestions');
+  assert.equal(ghost(page), '');
+  page.type('/goal');
+  page.key('Enter');
+  assert.equal(page.last().name, 'goal');
+});
+
+test('connected tools are a view with a way back, in words and as text', () => {
+  const page = open({ about: rich });
+  page.$('#more').click();
+  menuItem(page, 'Connected tools…').click();
+  assert.equal(page.last().name, 'tools');
+  assert.equal(page.$('#connected-note').textContent, 'Checking…');
+  page.host({ type: 'tools', key: 'other', tools: [] });
+  assert.equal(page.$('#connected-note').textContent, 'Checking…');
+  page.host({ type: 'tools', key: 'k', tools: [{ name: '<b>x</b>', status: 'signIn', tools: 1, note: 'ask' }] });
+  assert.equal(page.$('#connected-list strong').textContent, '<b>x</b>');
+  assert.equal(page.$('#connected-list .programstate').textContent, 'Needs sign-in · 1 tool');
+  assert.equal(page.$('#connected-note').hidden, true);
+  page.event({ type: 'busy', busy: true });
+  const before = page.sent.length;
+  page.key('Escape');
+  assert.equal(page.$('#connected').hidden, true);
+  assert.equal(page.sent.length, before);
+  assert.equal(page.$('#scroll').hasAttribute('inert'), false);
+  page.host({ type: 'tools', key: 'k', error: 'late' });
+  assert.equal(page.$('#connected').hidden, true);
+});
+
+test('what was put away in one chat is not put away in the next', () => {
+  const page = asked();
+  page.key('Escape', {}, page.$('#input'));
+  assert.equal(ghost(page), '');
+  page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [you('x'), answer('Shall I?')], about });
+  assert.equal(ghost(page), 'Yes, go ahead.');
 });

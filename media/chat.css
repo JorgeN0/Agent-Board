@@ -264,6 +264,61 @@ input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 
 .composer[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); border-width: 2px; }
 .composer textarea { width: 100%; min-width: 0; resize: none; border: 0; outline: 0; padding: 4px 8px; font: inherit; line-height: 20px; color: var(--vscode-input-foreground); background: transparent; }
 .composer textarea:focus-visible { outline: 0; }
+/* The grey text lies where typed text would, over the box, and lets every click through. */
+.inputbox { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.ghost { position: absolute; top: 0; left: 0; overflow: hidden; pointer-events: none; }
+.ghosttext { padding: 4px 8px; line-height: 20px; white-space: pre-wrap; overflow-wrap: break-word; }
+.ghosttext .typed { visibility: hidden; }
+.greytext { color: var(--vscode-input-placeholderForeground, var(--muted)); }
+textarea.ghosted::placeholder { color: transparent; }
+.tabkey { display: inline-block; margin-left: 6px; padding: 0 4px; font: inherit; font-size: .75em; line-height: 13px; vertical-align: 1px; white-space: nowrap; color: var(--muted); border: 1px solid var(--vscode-contrastBorder, var(--vscode-input-placeholderForeground, var(--line))); border-bottom-width: 2px; border-radius: var(--radius-s); }
+.typedin { animation: typedin 90ms ease-out backwards; }
+@keyframes typedin { from { opacity: 0; } }
+/* The effort, and beside it the fast speed of the models that have one. */
+.effortrow { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.effortrow .effort { flex: 1 1 auto; }
+.fast { margin-left: auto; color: var(--muted); border-radius: var(--pill); border-color: var(--vscode-contrastBorder, var(--line)); }
+.fast[aria-pressed="true"] { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border-color: var(--vscode-contrastActiveBorder, var(--vscode-button-background)); }
+.fast.quiet[aria-pressed="true"]:not(:disabled):hover { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)); }
+.fast[aria-pressed="true"] .icon { fill: currentColor; animation: zap 420ms ease-out; }
+@keyframes zap { 30% { transform: scale(1.5) rotate(-12deg); } 60% { transform: scale(.85) rotate(6deg); } }
+.vscode-reduce-motion :is(.typedin, .fast .icon, .helpers, .helpers .sign, .helpers .sign .icon, .goal .goalstate) { animation: none; }
+
+/* The helpers and the goal, above everything else at the bottom. */
+.helpers { flex: 0 1 auto; min-height: 30px; display: flex; flex-direction: column; margin-bottom: 6px; border: 1px solid var(--vscode-contrastBorder, var(--line)); border-radius: var(--radius); animation: rise 220ms ease-out; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.helpers .toggle { flex: none; width: 100%; min-width: 0; text-align: left; }
+.helpers .toggle .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helpers.busy .toggle::after { content: ""; flex: none; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--vscode-charts-blue, var(--vscode-focusBorder)); animation: pulse 1.4s ease-in-out infinite; }
+.helpers ul { list-style: none; margin: 0; padding: 0 8px 4px; min-height: 0; max-height: 24vh; overflow-y: auto; }
+.helpers li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 6px; align-items: center; padding: 2px 0; border-top: 1px solid var(--line); }
+.helpers .sign { display: grid; place-items: center; width: 14px; height: 14px; }
+.helpers li[data-status="running"] .sign { width: 9px; height: 9px; justify-self: center; border: 2px solid var(--vscode-charts-blue, var(--vscode-focusBorder)); border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+.helpers li[data-status="done"] .sign { color: var(--vscode-charts-green, inherit); }
+.helpers li[data-status="failed"] .sign { color: var(--error-text); }
+.helpers li[data-status="stopped"] .sign { color: var(--muted); }
+.helpers .sign .icon { width: 12px; height: 12px; stroke-width: 2; animation: pop 320ms ease-out; }
+.helpers .name, .helpers .detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.helpers .detail { grid-column: 2 / -1; font-size: var(--text-s); }
+.helpers .detail:empty { display: none; }
+.helpers .used { grid-column: 3; grid-row: 1; font-size: var(--text-s); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goal { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 6px; margin-bottom: 6px; padding: 1px 2px 1px 8px; border: 1px solid var(--vscode-contrastBorder, var(--line)); border-left: 3px solid var(--vscode-charts-blue, var(--vscode-focusBorder)); border-radius: var(--radius-s); }
+.goal[data-status="done"] { border-left-color: var(--vscode-charts-green, var(--vscode-focusBorder)); }
+.goal[data-status="paused"], .goal[data-status="blocked"], .goal[data-status="limited"] { border-left-color: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
+.goaltext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goalstate { font-size: var(--text-s); white-space: nowrap; }
+.goal[data-status="done"] .goalstate { animation: cheer 520ms ease-out; }
+.goal .small { grid-row: 1; grid-column: 3; }
+/* Narrow: the state of the goal and what a helper has used get lines of their own. */
+@media (max-width: 380px) {
+  .goalstate { grid-row: 2; grid-column: 1 / -1; white-space: normal; }
+  .helpers .used { grid-row: auto; grid-column: 2 / -1; }
+}
+
+.connected { z-index: 3; }
+.connectedtool { padding: var(--s2) var(--s1); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.connectedtool .programstate { margin-top: 2px; }
+.connectedtool p { margin: 4px 0 0; }
 textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .small { display: inline-grid; grid-auto-flow: column; place-items: center; flex: none; min-width: 24px; height: 24px; padding: 0 4px; }
@@ -321,7 +376,11 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 @keyframes cheer { 30% { transform: scale(1.35); } 60% { transform: scale(.88); } }
 @keyframes spark { from { opacity: 1; transform: scale(1.4); } 60% { opacity: 1; } to { opacity: 0; transform: translate(var(--x), var(--y)) scale(.4); } }
 /* In a narrow panel the bar needs the room more than its name does. */
-@media (max-width: 260px) { .effortword { display: none; } }
+@media (max-width: 260px) {
+  .effortword { display: none; }
+  .effortrow .effort { gap: 4px; padding-inline: 2px; }
+  .effortrow .slider { min-width: 48px; }
+}
 .effort .effortname { flex: none; min-width: 64px; justify-content: flex-start; overflow: hidden; text-align: left; font-size: inherit; }
 .effortname[aria-disabled="true"] { cursor: default; background: none; opacity: 1; }
 .swap { display: inline-block; animation: swap 180ms ease-out; }
@@ -595,11 +654,11 @@ body:has(.menu) .toasts { visibility: hidden; }
   #context-meter > span:first-child { display: none; }
 }
 @media (max-height: 340px) {
-  .foot, .context, .queuehead, .start .limits, .teammembers { display: none; }
+  .foot, .context, .queuehead, .start .limits, .teammembers, .helpers ul, .goalstate { display: none; }
   /* One row again, so that a question keeps its room. Shift+Tab still changes the mode. */
   .bottom .composer { flex-direction: row; align-items: flex-end; }
-  .bottom .composer textarea { flex: 1; }
-  .bottom .composer .tools > :not(.send), .bottom .composer .effort { display: none; }
+  .bottom .composer .inputbox { flex: 1; }
+  .bottom .composer .tools > :not(.send), .bottom .composer .effortrow { display: none; }
   .head { padding-block: 3px; }
   .bottom { padding-block: 4px; }
   .pinned { margin-bottom: 4px; }

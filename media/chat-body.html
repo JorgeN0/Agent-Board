@@ -101,16 +101,41 @@
     <p class="muted">Each program signs in by itself, in your browser. Agent Board never sees your password or keys.</p>
     <div class="sr" id="connect-live" aria-live="polite"></div>
   </section>
+  <section class="changes connected" id="connected" aria-labelledby="connected-title" hidden>
+    <div class="changeshead">
+      <button type="button" class="quiet" id="connected-back" data-icon="back">Back</button>
+      <h2 id="connected-title">Connected tools</h2>
+    </div>
+    <p class="muted" id="connected-note" role="status" hidden></p>
+    <ul id="connected-list"></ul>
+    <p class="muted">To add one or sign in to one, use the agent's own program.</p>
+  </section>
   <div class="toasts" id="toasts" aria-live="polite"></div>
 </div>
 <footer class="bottom">
+  <section class="helpers" id="helpers" aria-label="Helpers" hidden>
+    <button type="button" class="quiet toggle" id="helpers-toggle" aria-expanded="false" aria-controls="helpers-list"></button>
+    <ul id="helpers-list" hidden></ul>
+  </section>
+  <div class="goal" id="goal" hidden>
+    <span class="goaltext" id="goal-text"></span>
+    <span class="goalstate muted" id="goal-state"></span>
+    <button type="button" class="quiet small" id="goal-end" data-icon="close"></button>
+  </div>
   <div class="queue" id="queue" role="region" aria-label="Messages waiting to be sent" hidden></div>
   <div class="pinned" id="pinned" role="region" aria-label="Waiting for your answer" hidden></div>
   <div class="popup" id="popup"></div>
   <div class="composer" id="composer">
     <div class="thumbs" id="thumbs" hidden></div>
-    <textarea id="input" rows="1" aria-label="Message" aria-describedby="hint"></textarea>
-    <div class="effort" id="effort" hidden></div>
+    <div class="inputbox">
+      <textarea id="input" rows="1" aria-label="Message" aria-describedby="hint"></textarea>
+      <div class="ghost" id="ghost" aria-hidden="true" hidden><div class="ghosttext"></div></div>
+    </div>
+    <div class="effortrow">
+      <div class="effort" id="effort" hidden></div>
+      <button type="button" class="quiet small fast" id="fast" data-icon="bolt" aria-pressed="false" hidden></button>
+    </div>
+    <div class="sr" id="ghost-live" aria-live="polite"></div>
     <div class="tools">
       <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
       <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>

@@ -22,7 +22,7 @@
    * The list that opens while a command or a file name is typed. The focus stays in the box.
    * `commands()` returns the agent's own; `run(name)` does one of Agent Board's.
    */
-  function suggestions({ input, container, commands, run, edited }) {
+  function suggestions({ input, container, commands, run, edited, offered = () => [] }) {
     let node;
     let items = [];
     let index = 0;
@@ -73,10 +73,11 @@
 
     function matching(typed) {
       const word = typed.toLowerCase();
+      const own = [...OWN, ...offered()];
       const all = [
-        ...OWN.map(([name, detail]) => ({ label: `/${name}`, name, detail, own: true })),
+        ...own.map(([name, detail]) => ({ label: `/${name}`, name, detail, own: true })),
         // One of Agent Board's own stands in for the program's command of the same name.
-        ...(commands() || []).filter(({ name }) => !OWN.some(([own]) => own === name.replace(/^\//, ''))).map(({ name, detail, hint }) => {
+        ...(commands() || []).filter(({ name }) => !own.some(([mine]) => mine === name.replace(/^\//, ''))).map(({ name, detail, hint }) => {
           const label = /^[$/]/.test(name) ? name : `/${name}`; // Some agents write the sign themselves.
           return { label, name: name.replace(/^[$/]/, ''), detail: detail || hint, insert: `${label} ` };
         }),

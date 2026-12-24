@@ -6,7 +6,7 @@
 (() => {
   const ui = window.AgentBoardUI;
   const { h, button, post, visible } = ui;
-  const STATE = { working: ['working', 'working'], 'needs you': ['needs', 'needs you'], idle: ['idle', 'idle'] };
+  const STATE = { working: ['working', 'working'], 'needs you': ['needs', 'needs you'], background: ['working', 'helpers at work'], idle: ['idle', 'idle'] };
   const ACTIONS = [['retry', 'Try Again'], ['skip', 'Go On Without It'], ['end', 'End']];
 
   const sentence = (all) => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`);
@@ -59,7 +59,7 @@
         return { line: ['The team has finished.', reason, where].filter(Boolean).join(' ') };
       }
       if (team.status === 'ended') {
-        const busy = names(members.filter((m) => m.status === 'working' || m.status === 'needs you'));
+        const busy = names(members.filter((m) => ['working', 'background', 'needs you'].includes(m.status)));
         return { line: busy.length ? `The teamwork has ended. ${sentence(busy)} ${busy.length > 1 ? 'are' : 'is'} still working.` : '' };
       }
       if (team.status === 'paused') return { line: `Team · ${at} · Paused`, reason: reason || 'The team waits for you.' };

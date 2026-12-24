@@ -41,6 +41,7 @@
   let switching = 0; // The timer of a change of agent that the host has not answered yet.
   const moved = new Map(); // key -> who took its draft over, so that it happens once per switch.
   let limitsShown = '';
+  let suggests = true; // The setting for suggestions in an empty box.
 
   ui.holdStill = () => { follow = false; };
   ui.agentLabel = () => task.agentLabel;
@@ -96,10 +97,15 @@
     if (pin !== before) fit();
   }
 
+  /** No turn, but helpers that go on without one. */
+  const inBackground = () => !state.busy && ui.running(state.helpers).some((one) => one.background);
+  const atWork = () => state.busy || inBackground();
+
   function drawChrome() {
     const none = task === NO_TASK;
+    const background = inBackground();
     const [name, word] = state.ended ? ['ended', 'Ended'] : pin ? ['ask', 'Needs you']
-      : state.busy ? ['working', 'Working'] : ['idle', 'Idle'];
+      : state.busy ? ['working', 'Working'] : background ? ['working', 'Helpers at work'] : ['idle', 'Idle'];
     byId('state').title = word;
     byId('state').dataset.state = name;
     byId('state-word').textContent = word;
@@ -110,7 +116,7 @@
 
     const text = input.value.trim();
     input.placeholder = `Message ${task.agentLabel}`;
-    const stop = state.busy && !text && !images.count();
+    const stop = atWork() && !text && !images.count();
     const action = stop ? 'Stop' : 'Send';
     if (send.dataset.mode !== action) {
       send.dataset.mode = action;
@@ -122,14 +128,18 @@
 
     byId('hint').textContent = state.ended ? `${task.agentLabel}'s program has stopped. A message starts it again.`
       : !text && images.count() ? 'Write a few words to go with the images.'
-        : !state.busy ? 'Enter to send · Shift+Enter for a new line'
-          : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
+        : background ? (text ? 'Enter to send · Esc to stop' : 'Helpers are still at work · Esc to stop')
+          : !state.busy ? 'Enter to send · Shift+Enter for a new line'
+            : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
     drawContext({
       usage: state.usage, label: task.agentLabel, isBusy: state.busy || !state.session,
       isCompacting: state.compact?.status === 'running',
       canCompact: task.canCompact !== false || !!about[task.agent]?.commands?.some(({ name }) => name === '/compact'),
     });
     picks.draw();
+    drawHelpers(state.helpers, ui.key);
+    drawGoal(state.goal);
+    ghost.draw();
     byId('composer').dataset.mode = task.isReview ? '' : state.options?.mode || 'ask';
     if (queueShown !== state.queue) {
       queueShown = state.queue;
@@ -182,11 +192,15 @@
   function init(message) {
     inited = true;
     const isBack = !message.task && task !== NO_TASK; // From a chat to the home page.
-    if (message.key !== ui.key) ui.closeMenu(); // The same page is also drawn again, as news arrives.
+    if (message.key !== ui.key) { // The same page is also drawn again, as news arrives.
+      ui.closeMenu();
+      ghost.changed(); // What was put away belongs to the chat that goes.
+    }
     clearTimeout(switching);
     switching = 0;
     takeOver(message.cameFrom, message.key);
     task = message.task || NO_TASK;
+    suggests = message.suggestions !== false;
     ui.key = message.key;
     vscode.setState({ ...vscode.getState(), chat: message.chat, drafts });
     state = transcript.create();
@@ -253,10 +267,10 @@
 
   // ---------------------------------------------------------------- What the user does
 
-  function fit() {
-    // A question in a low view needs the room more than a long draft does.
-    ui.grow(input, !!pin && innerHeight <= 420);
-  }
+  // A question in a low view needs the room more than a long draft does.
+  const grow = (atLeast) => ui.grow(input, !!pin && innerHeight <= 420, atLeast);
+  // The grey text belongs to the height of the box.
+  const fit = () => ghost.draw(true);
 
   function keepDraft(of, text) {
     if (text) drafts[of] = text;
@@ -265,6 +279,7 @@
   }
 
   function edited() {
+    ghost.changed();
     keepDraft(ui.key, input.value);
     fit();
     drawChrome();
@@ -299,7 +314,7 @@
   }
 
   const picks = ui.pickers({
-    model: byId('model'), mode: byId('mode'), effort: byId('effort'), container: bottom,
+    model: byId('model'), mode: byId('mode'), effort: byId('effort'), fast: byId('fast'), container: bottom,
     get: () => ({
       agent: task.agent || 'claude', agents, label: task.agentLabel, about, options: state.options || {},
       noMode: task.isReview, isReview: task.isReview, others,
@@ -319,7 +334,9 @@
     },
     set(options) {
       state.options = options;
-      post('setOptions', { options: { model: options.model, effort: options.effort, mode: options.mode } });
+      const { model, effort, mode } = options;
+      const more = { ...('fast' in options && { fast: !!options.fast }), ...('style' in options && { style: options.style }) };
+      post('setOptions', { options: { model, effort, mode, ...more } });
       drawChrome();
     },
   });
@@ -328,12 +345,83 @@
     container: bottom,
     commands: () => about[task.agent]?.commands,
     edited,
+    offered: () => extras().map(({ command, detail }) => [command, detail]),
     run(name) {
-      if (name === 'model') picks.openModels();
+      const extra = extras().find((one) => one.command === name);
+      if (extra) extra.run();
+      else if (name === 'model') picks.openModels();
       else if (name === 'plan') picks.setMode('plan');
       else action({ new: 'newChat', review: task.isReview ? 'newChat' : 'handOver' }[name] || name);
     },
   });
+
+  /** What only some agents offer, for the menu and the "/" list. */
+  function extras() {
+    const offers = about[task.agent] || {};
+    const can = (name) => !!offers.can?.includes(name);
+    const isAlone = !task.isReview && !strip.isOn();
+    return [
+      can('goal') && isAlone && { command: 'goal', label: 'Set a goal…', detail: 'Work on until a goal is reached', run: () => action('goal') },
+      can('review') && !task.isReview && { command: 'own-review', label: `${visible(task.agentLabel)}'s own review…`, detail: 'Have it look over its work', run: () => action('ownReview') },
+      offers.styles?.length && { command: 'style', label: 'Answer style', detail: 'How the answers are written', run: chooseStyle },
+      can('tools') && { command: 'tools', label: 'Connected tools…', detail: 'See what is connected', run: () => ui.openTools() },
+      can('suggest') && {
+        command: 'suggestions', label: 'Suggest my next message', detail: `${suggests ? 'Turn off' : 'Turn on'} the grey text in an empty box`,
+        isToggle: true, checked: suggests,
+        run() {
+          suggests = !suggests;
+          action('toggleSuggestions');
+          drawChrome();
+        },
+      },
+    ].filter(Boolean);
+  }
+
+  function chooseStyle() {
+    const now = state.options?.style || null;
+    const names = [null, ...about[task.agent].styles.filter((name) => String(name).toLowerCase() !== 'default')];
+    menu(byId('more'), byId('head'), 'Answer style', [{
+      title: 'Answer style',
+      items: names.map((name) => ({
+        label: name === null ? 'Default' : visible(name),
+        checked: name === now,
+        run() {
+          state.options = { model: null, effort: null, mode: null, ...state.options, style: name };
+          picks.save(state.options);
+        },
+      })),
+    }]);
+  }
+
+  const ghost = ui.greyText({
+    input, node: byId('ghost'), live: byId('ghost-live'), fit: grow,
+    read() {
+      if (task === NO_TASK || task.isReview || switching || checking || transcript.openAsks(state).length) return null;
+      const rules = ui.suggestRules;
+      const isFree = suggests && !state.busy && !state.ended && !state.queue.length;
+      return {
+        chat: ui.key,
+        next: isFree ? state.suggestion || rules.freeSuggestion(state.entries) : '',
+        earlier: [...rules.messages(state.entries), ...ui.savedPrompts().map(({ text }) => rules.beforeHole(text))],
+      };
+    },
+    taken() {
+      edited();
+      suggest.close(); // What was taken is not a command being typed.
+    },
+  });
+  const earlier = ui.history({
+    input,
+    list: () => ui.suggestRules.messages(state.entries),
+    put(text) {
+      input.value = text;
+      input.setSelectionRange(text.length, text.length);
+      edited();
+      if (text) ghost.putAway(); // Tab keeps its meaning on a message that was brought back.
+    },
+  });
+  const drawHelpers = ui.helpersCard();
+  const drawGoal = ui.goalLine();
   const drawContext = ui.contextMeter(() => action('compact'));
   const start = ui.startPage({
     about: () => about,
@@ -372,6 +460,7 @@
         ...(strip.isRunning() ? [{ label: 'End the teamwork', run: () => post('team', { name: 'end' }) }] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
+        ...extras(),
         item('Past conversations', 'history'),
         ...(task.canCopy === false ? [] : [item('Continue in a copy of this conversation', 'fork')]),
         item('Compact: sum up to make room', 'compact'),
@@ -393,7 +482,7 @@
     suggest.update();
   });
   input.addEventListener('keydown', (event) => {
-    if (suggest.key(event)) return;
+    if (suggest.key(event) || ghost.key(event) || earlier(event)) return;
     if (event.key === 'Tab' && event.shiftKey) {
       if (picks.nextMode()) event.preventDefault();
       return;
@@ -409,7 +498,7 @@
       if (ui.changesOpen()) return;
       event.preventDefault();
       find.open();
-    } else if (event.key === 'Escape' && !event.defaultPrevented && state.busy && !event.isComposing && !event.repeat) {
+    } else if (event.key === 'Escape' && !event.defaultPrevented && atWork() && !event.isComposing && !event.repeat) {
       post('stop');
     }
   });

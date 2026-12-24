@@ -92,5 +92,5 @@
     drawRow();
   }
 
-  Object.assign(ui, { promptRow, promptMenu, setPrompts });
+  Object.assign(ui, { promptRow, promptMenu, setPrompts, savedPrompts: () => prompts });
 })();

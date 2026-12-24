@@ -193,7 +193,7 @@
    * for a model of another agent. `others` can be turned on with `turnOn(agent)`. `waitWord` is what the
    * button says while `isSwitching`.
    */
-  function pickers({ model, mode, effort, container, get, set, other, turnOn }) {
+  function pickers({ model, mode, effort, fast, container, get, set, other, turnOn }) {
     const list = () => {
       const { agent, about } = get();
       const [first, ...others] = [].concat(agent).map((id) => modesOf(offerOf(about, id)));
@@ -214,10 +214,29 @@
       // What was in use says nothing about a new choice.
       if ('model' in more) delete next.modelInUse;
       if ('model' in more || 'effort' in more) delete next.effortInUse;
+      // Not every model has a fast speed.
+      if ('model' in more && next.fast && !modelFor(models(), next)?.fast) next.fast = false;
       set(next);
       draw();
     };
     const showEffort = effortSlider(effort, (level) => change({ effort: level }));
+
+    /** The button for the fast speed, which only some models have. */
+    function drawFast(current, options, isOff) {
+      if (!fast) return;
+      fast.hidden = !current?.fast;
+      if (!current?.fast) return;
+      const { label, detail } = current.fast;
+      const about = visible(detail || '');
+      const cost = /uses more of your plan/i.test(about) ? '' : 'Uses more of your plan';
+      fast.title = [about, cost].filter(Boolean).join(about.endsWith('.') ? ' ' : '. ');
+      fast.setAttribute('aria-label', visible(label || 'Fast'));
+      fast.setAttribute('aria-pressed', String(!!options.fast));
+      fast.setAttribute('aria-disabled', String(!!isOff));
+    }
+    fast?.addEventListener('click', () => {
+      if (fast.getAttribute('aria-disabled') !== 'true') change({ fast: !get().options.fast });
+    });
 
     function draw() {
       const { options, noModel, noMode, isSwitching, waitWord } = get();
@@ -243,6 +262,7 @@
       showEffort({
         efforts: effortsOf(current), chosen: options.effort, used: options.effortInUse || current?.defaultEffort, isOff: isSwitching,
       });
+      drawFast(current, options, isSwitching);
       const modes = list();
       const now = modes.find((m) => m.id === (options.mode || 'ask'));
       mode.hidden = !!noMode || !modes.length;
@@ -307,6 +327,8 @@
 
     return {
       draw,
+      /** For a choice that is made elsewhere. */
+      save: (options) => change(options),
       openModels,
       offers: (id) => list().some((m) => m.id === id),
       setMode: (id) => { if (list().some((m) => m.id === id)) change({ mode: id }); },

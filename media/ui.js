@@ -33,6 +33,7 @@
     pin: 'M6 2h4l-.5 5 2.5 2.5H4L6.5 7zM8 9.5V14',
     plug: 'M5.5 2v3M10.5 2v3M3.5 5h9v2a4.5 4.5 0 01-9 0zM8 11.5V14',
     refresh: 'M13 8a5 5 0 11-1.5-3.5M13 2v3h-3',
+    bolt: 'M9.2 1.5L3.5 9H8l-1.2 5.5L12.5 7H8z',
     gauge: 'M2.5 12a5.5 5.5 0 1111 0M8 12l3-4',
     more: 'M3.5 8h.1M8 8h.1M12.5 8h.1',
     warning: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.1',
@@ -77,14 +78,14 @@
   /** For what belongs to the page and not to the chat it shows. */
   const tell = (type, more) => vscode.postMessage({ type, ...more });
 
-  /** Makes a text box as high as its text: at most ten lines or 30% of the height, but always one. */
-  function grow(input, isCramped) {
+  /** Makes a text box as high as its text, or `atLeast`: at most ten lines or 30% of the height, but always one. */
+  function grow(input, isCramped, atLeast = 0) {
     input.style.height = 'auto';
     const style = getComputedStyle(input);
     const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     const line = parseFloat(style.lineHeight);
     const most = isCramped ? line + extra : Math.max(line + extra, Math.min(line * 10 + extra, innerHeight * 0.3));
-    input.style.height = `${Math.min(input.scrollHeight, most)}px`;
+    input.style.height = `${Math.min(Math.max(input.scrollHeight, atLeast), most)}px`;
     input.style.overflowY = input.scrollHeight > most ? 'auto' : 'hidden';
   }
 
@@ -161,7 +162,7 @@
           anchor.focus();
           item.run();
         });
-        entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
+        entry.setAttribute('role', item.checked === undefined ? 'menuitem' : item.isToggle ? 'menuitemcheckbox' : 'menuitemradio');
         if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
         if (item.mode) entry.dataset.mode = item.mode;
         if (item.disabled) entry.setAttribute('aria-disabled', 'true');
