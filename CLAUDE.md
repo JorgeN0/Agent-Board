@@ -72,7 +72,7 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - VS Code throws a hidden page away. It says `ready` again when it is shown, and gets the whole conversation again.
 - `git read-tree -m -u` and `git merge` overwrite ignored files without a word (seen in Git 2.56.1). `ignoredInTheWay` looks for them first.
 - `git status` says nothing about files marked "assume unchanged" or "skip worktree", and `git worktree remove` deletes them. `unwatchedFile` refuses.
-- Claude's `apply_flag_settings`, `get_settings` and `--effort ultracode` were tried with Claude Code 2.1.358 without a message. `background_tasks_changed`, the `task_*` messages, `stop_task`, `active_goal`, `prompt_suggestion` and `mcp_status` come from the types of the Agent SDK only.
+- Claude's `apply_flag_settings`, `get_settings` and `--effort ultracode` were tried with Claude Code 2.1.358 without a message. `background_tasks_changed`, the `task_*` messages, `stop_task`, `active_goal` and `prompt_suggestion` come from the types of the Agent SDK only; `mcp_status` was tried too.
 - Claude's `get_usage`, `set_model` and `set_permission_mode` requests were tried with Claude Code 2.1.357, without sending a message. The shape of an answer to `AskUserQuestion` was not: it comes from public documentation.
 - `git diff` ignores `GIT_OPTIONAL_LOCKS=0` (seen in Git 2.56.1) and can lock an agent's index. `withIndexCopy` gives it a copy, which must keep the original's modification time or very recent edits are missed.
 - After a window reload VS Code reconnects terminals but forgets their options, so tabs are found by name only.
