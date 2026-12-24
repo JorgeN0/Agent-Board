@@ -622,6 +622,16 @@ test('stop while starting sends nothing', async (t) => {
   assert.deepEqual(chat.events, [{ type: 'busy', busy: true }, { type: 'turn', status: 'stopped' }, { type: 'busy', busy: false }]);
 });
 
+test('a program that never gets ready is ended, with a message', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chat = start(t, { fake: 'mute' });
+  chat.session.send('hello');
+  chat.session.stop(); // Stopping does not make it answer.
+  t.mock.timers.tick(60_000);
+  assert.match(chat.of('end')[0].error, /did not answer in time, so nothing was sent/);
+  t.mock.timers.reset();
+});
+
 test('a crash ends the session with what the program said', async (t) => {
   const chat = start(t);
   chat.session.send('crash');
