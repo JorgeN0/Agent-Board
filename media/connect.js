@@ -25,7 +25,8 @@
   function controls(program, state) {
     const { id } = program;
     const make = (className, text, key, name, more) => {
-      const one = button(className, text, () => send(name, { id, ...more }));
+      // Sign in becomes Cancel in place: the second click of a double click must not press it.
+      const one = button(className, text, (event) => { if (!(event.detail > 1)) send(name, { id, ...more }); });
       one.dataset.key = key;
       return one;
     };

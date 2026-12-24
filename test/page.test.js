@@ -979,6 +979,14 @@ test('each state of a program has its word, its buttons and its messages', () =>
   assert.deepEqual(press(0), { type: 'connect', name: 'off', id: 'p' });
 });
 
+test('the second click of a double click on Sign in does not press Cancel', () => {
+  const page = start();
+  connect(page, [program('signingIn')], { open: true });
+  const before = page.last();
+  buttons(page)[0].click({ detail: 2 });
+  assert.deepEqual(page.last(), before);
+});
+
 test('what a program says is only text', () => {
   const page = start();
   const hostile = `${HOSTILE}\u202E`;
