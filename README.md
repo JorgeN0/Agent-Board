@@ -157,4 +157,4 @@ Plain JavaScript, with no dependencies and no build step.
 Tests:
 
 - `npm test`: quick tests on throwaway repos, with a stand-in for VS Code.
-- `npm run test:vscode`: opens two real VS Code windows for about 15 seconds, with temporary profiles, throwaway repos and fake agents. Your own settings and logins are not used.
+- `npm run test:vscode`: runs two real VS Codes for about 15 seconds, with temporary profiles, throwaway repos and fake agents. On Linux you see no windows, unless you set `SHOW=1`. Your own settings and logins are not used.

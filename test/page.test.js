@@ -635,6 +635,44 @@ test('a text box sends with Enter, and keeps what was typed when it is refused',
   assert.equal(page.$('.dialogerror').textContent, HOSTILE);
 });
 
+test('the focus is held in a question card until it is answered, never on a danger button', () => {
+  const page = open();
+  const active = () => page.document.activeElement;
+  // The stand-in sends no focusout by itself, so the events are sent here.
+  const leave = (node, type) => {
+    page.document.activeElement = page.document.body;
+    node.dispatch(type);
+    page.tick();
+  };
+  const events = [[page.document.body, 'focusout'], [page.window, 'focus']];
+
+  page.host(confirm());
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), labelled(page, '.dialog button', 'Cancel'), type);
+    assert.notEqual(active(), page.$('.dialog .danger'), type);
+  }
+  labelled(page, '.dialog button', 'Cancel').click();
+  assert.equal(page.$('.dialog'), null);
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), page.document.body, type);
+  }
+
+  page.host({ type: 'dialog', id: 'n', kind: 'input', title: 'Name' });
+  const box = page.$('.dialog input');
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), box, type);
+  }
+  labelled(page, '.dialog button', 'OK').click();
+  assert.equal(page.$('.dialog'), null);
+  for (const [node, type] of events) {
+    leave(node, type);
+    assert.equal(active(), page.document.body, type);
+  }
+});
+
 test('picking: arrows and Enter, a filter above 8, and at most so many', () => {
   const page = open();
   page.host({ type: 'dialog', id: 'p', kind: 'pick', title: 'Which?', items: pickItems(3) });

@@ -8,14 +8,14 @@ Agent Board is a personal-use VS Code extension that runs Claude Code and Codex 
 
 ```sh
 npm test                 # quick tests: throwaway repos and a stand-in for `vscode`
-npm run test:vscode      # opens two real VS Code windows for ~15 s, with temporary profiles and fake agents
+npm run test:vscode      # two real VS Codes with temporary profiles and fake agents; invisible on Linux unless SHOW=1
 npm run package          # builds agent-board-<version>.vsix (downloads vsce through npx)
 
 node --test test/git.test.js                                         # one file
 node --test --test-name-pattern="double click" test/extension.test.js  # one test
 ```
 
-There is no build step, no linter and there are no dependencies. Run `npm run test:vscode` after any change to `media/`, `package.json` or a file that imports `vscode`: the stand-in accepts things real VS Code refuses. Tell the user before opening windows; ones that open and close by themselves look like crashes.
+There is no build step, no linter and there are no dependencies. Run `npm run test:vscode` after any change to `media/`, `package.json` or a file that imports `vscode`: the stand-in accepts things real VS Code refuses. Where that opens windows (not on Linux), tell the user first; ones that open and close by themselves look like crashes.
 
 ## Rules that must not be broken
 

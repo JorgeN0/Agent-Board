@@ -11,7 +11,7 @@
   const MAX_TOASTS = 3;
   const TOAST_TIME = 8000;
 
-  let shown; // The question on the page: { id, kind, node, card, cancel, since, box? }
+  let shown; // The question on the page: { id, kind, node, card, cancel, first, since, box? }
   let before; // What had the focus before the first question.
   const typed = new Map(); // id -> the text sent, in case it is refused
 
@@ -179,9 +179,20 @@
     card.append(body, buttons);
     document.body.append(node);
     lock(true);
+    shown.first = first;
     first.focus();
     if (first === shown.box) shown.box.select();
   }
+
+  /**
+   * VS Code takes the focus out of the card when it brings the panel forward for a question. It goes
+   * back to where it began, which is never a button that does something that cannot be undone.
+   */
+  function hold() {
+    if (shown && !shown.card.contains(document.activeElement)) shown.first.focus();
+  }
+  window.addEventListener('focus', () => setTimeout(hold));
+  document.addEventListener('focusout', () => setTimeout(hold));
 
   // Loaded before the chat, so that a key that was for a question goes no further.
   document.addEventListener('keydown', (event) => {

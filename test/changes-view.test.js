@@ -90,14 +90,26 @@ test('a symbolic link is shown as its target and never followed', async (t) => {
   }
 });
 
-// Fails now: lstat follows a link that is a folder on the way to the file.
-test('a file under a folder that became a link is not read from outside', { todo: 'lib/changes-view.js readOnDisk' }, async (t) => {
+test('a file under a folder that became a link is not read from outside', async (t) => {
   const { root, folder, view } = open(t, [file('dir/secret')], { 'dir/secret': 'mine\n' });
   fs.mkdirSync(path.join(root, 'elsewhere'));
   fs.writeFileSync(path.join(root, 'elsewhere', 'secret'), 'TOPSECRET\n');
   fs.symlinkSync(path.join(root, 'elsewhere'), path.join(folder, 'dir'));
-  const found = await diffFor(view, 'dir/secret').catch(() => ({}));
-  assert.doesNotMatch(JSON.stringify(found), /TOPSECRET/);
+  await assert.rejects(diffFor(view, 'dir/secret'), (error) => {
+    assert.equal(error.message, 'It is outside the task folder.');
+    assert.doesNotMatch(`${error.stack} ${JSON.stringify(error)}`, /TOPSECRET/);
+    return true;
+  });
+});
+
+test('a file in a normal subfolder is read, also when the task folder is reached through a link', async (t) => {
+  const { root, folder, write } = open(t, []);
+  write('dir/deep/kept', 'two\n');
+  const link = path.join(root, 'link');
+  fs.symlinkSync(folder, link);
+  for (const from of [folder, link]) {
+    assert.equal(String(await readOnDisk(from, 'dir/deep/kept')), 'two\n', from);
+  }
 });
 
 test('a fifo or a folder in place of the file is refused without reading it', { timeout: 5000 }, async (t) => {

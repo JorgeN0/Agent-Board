@@ -1,7 +1,8 @@
 'use strict';
 
 // Runs suite.js inside a real VS Code, on a throwaway repo, profile and fake agent.
-// VSCODE_BINARY picks another VS Code; KEEP=1 keeps the temporary folder.
+// On Linux no window appears, unless SHOW=1. VSCODE_BINARY picks another VS Code; KEEP=1 keeps the
+// temporary folder.
 
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -10,6 +11,7 @@ const { makeRepo } = require('../helpers');
 const { STEPS } = require('./suite');
 
 const LIMIT = 60_000;
+const HIDDEN = process.platform === 'linux' && process.env.SHOW !== '1';
 const repo = path.resolve(__dirname, '../..');
 
 const fakes = path.join(repo, 'test', 'fakes');
@@ -64,6 +66,7 @@ function launch({ root, main, group, out, user }, report) {
     `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`,
     `--user-data-dir=${user}`,
     `--extensions-dir=${path.join(root, 'ext')}`,
+    ...(HIDDEN ? ['--ozone-platform=headless'] : []),
     '--disable-workspace-trust',
     '--skip-welcome',
     '--skip-release-notes',
