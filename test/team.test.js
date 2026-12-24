@@ -39,6 +39,8 @@ function fake(saved) {
     isWaiting: (one) => of(one).isWaiting,
     outcome: (one) => of(one).outcome,
     answer: (one) => of(one).answer,
+    lastText: (one) => of(one).lastText ?? of(one).answer,
+    hasStep: (one) => !of(one).isEmptied,
     changes: async (one) => `changes of ${one.label}`,
     room: () => 100_000,
     taskPrompt: (one, text, more) => `Task: ${text}\n\n${more}`,
@@ -455,4 +457,27 @@ test('a page is told who takes part', async () => {
   const shown = at.teams.describe(at.team());
   assert.deepEqual(shown.steps, ['work', 'combine', 'check', 'fix']);
   assert.deepEqual(shown.members.map((one) => [one.label, one.status, one.isActive]), [['ANN', 'working', true], ['BOB', 'working', true]]);
+});
+
+test('only what a checker wrote last says that nothing was found', async () => {
+  const at = await atCheck();
+  for (const one of [bob, cy]) {
+    Object.assign(at.host.of(one), { lastText: NOTHING_FOUND });
+    await end(at, one, `I will look at the changes first.\n\n${NOTHING_FOUND}`);
+  }
+  assert.deepEqual(state(at), ['check', 'done']);
+});
+
+test('one that was interrupted pauses the team, and gets the step again if its conversation is gone', async () => {
+  for (const isEmptied of [false, true]) {
+    const at = await begin([ann, bob]);
+    await end(at, ann);
+    to(at.host);
+    Object.assign(at.host.of(bob), { status: 'idle', outcome: undefined, isEmptied });
+    await at.teams.look(bob);
+    assert.equal(at.team().status, 'paused');
+    assert.equal(at.team().reason, 'BOB was interrupted.');
+    await at.teams.act(at.team(), 'retry');
+    assert.match(at.host.sent[0].prompt, isEmptied ? /^Task: / : /^Go on where you stopped\.$/);
+  }
 });
