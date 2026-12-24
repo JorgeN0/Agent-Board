@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 const {
   AGENTS, agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, programFor, taskPrompt, reviewPrompt, tabName,
-  checkOptions, checkImages,
+  tabNamesOf, prefixOf, checkOptions, checkImages,
 } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
@@ -18,9 +18,9 @@ test('exact arguments for each agent and action', () => {
   assert.deepEqual(args('claude', 'new'), ['claude', 'PROMPT']);
   assert.deepEqual(args('claude', 'continue'), ['claude', '--continue']);
   assert.deepEqual(args('claude', 'review'), ['claude', '--permission-mode', 'plan', 'PROMPT']);
-  assert.deepEqual(args('astra', 'new'), ['codex', '-m', 'gpt-6.3-astra', 'PROMPT']);
-  assert.deepEqual(args('astra', 'continue'), ['codex', 'resume', '--last', '-m', 'gpt-6.3-astra']);
-  assert.deepEqual(args('astra', 'review'), ['codex', '-m', 'gpt-6.3-astra', '-s', 'read-only', 'PROMPT']);
+  assert.deepEqual(args('astra', 'new'), ['codex', 'PROMPT']);
+  assert.deepEqual(args('astra', 'continue'), ['codex', 'resume', '--last']);
+  assert.deepEqual(args('astra', 'review'), ['codex', '-s', 'read-only', 'PROMPT']);
 });
 
 test('settings change the programs and model; blank settings fall back', () => {
@@ -94,7 +94,7 @@ test('exact arguments for the chat panel', () => {
   const review = [...base, '--disallowedTools', 'AskUserQuestion,ExitPlanMode,Edit,Write,NotebookEdit', ...tail, 'plan'];
   assert.deepEqual(buildChatLaunch('claude', { isReview: true }).args, review);
   assert.deepEqual(buildChatLaunch('claude', { isReview: true, options: { mode: 'auto' } }).args, review);
-  assert.deepEqual(buildChatLaunch('astra'), { program: 'codex', args: ['app-server'], env: {}, model: 'gpt-6.3-astra' });
+  assert.deepEqual(buildChatLaunch('astra'), { program: 'codex', args: ['app-server'], env: {}, model: undefined });
 });
 
 test('every way of starting Claude removes every billing variable', () => {
@@ -150,7 +150,7 @@ test('every agent has a kind and branch prefixes, and all but two ask to be conn
   assert.deepEqual(Object.keys(AGENTS), ['claude', 'astra', 'gemini', 'grok', 'local', ...ACP.slice(2)]);
   for (const [id, agent] of Object.entries(AGENTS)) {
     assert.equal(agent.kind, { claude: 'claude', astra: 'codex', local: 'codex' }[id] || 'acp', id);
-    assert.deepEqual(agent.prefixes, id === 'astra' ? ['astra', 'codex'] : [id]);
+    assert.deepEqual(agent.prefixes, id === 'astra' ? ['codex', 'astra'] : [id]);
     assert.equal(agent.asksFirst, !['claude', 'astra'].includes(id), id);
     assert.equal(agentFor({ branch: `${id}/x` }), id);
   }
@@ -208,4 +208,24 @@ test('a local model is never the one that decides what is safe', () => {
   assert.throws(() => checkOptions('local', { mode: 'auto' }), /mode/i);
   assert.equal(checkOptions('local', { mode: 'plan' }).mode, 'plan');
   assert.equal(checkOptions('astra', { mode: 'auto' }).mode, 'auto');
+});
+
+test('new branches of Codex begin with codex, those of the others with their id', () => {
+  assert.deepEqual(['claude', 'astra', 'gemini'].map(prefixOf), ['claude', 'codex', 'gemini']);
+});
+
+test('the model of Codex: the new setting wins over the old one, and blanks are ignored', () => {
+  for (const [settings, model] of [
+    [{ codexModel: 'new', astraModel: 'old' }, 'new'], [{ codexModel: ' new ' }, 'new'], [{ codexModel: '', astraModel: 'old' }, 'old'],
+    [{ codexModel: '  ' }, undefined], [{ astraModel: '  ' }, undefined], [{}, undefined],
+  ]) {
+    assert.equal(buildChatLaunch('astra', {}, settings).model, model, JSON.stringify(settings));
+    assert.deepEqual(buildResume('astra', 'id', false, settings).args, ['resume', 'id', ...(model ? ['-m', model] : [])]);
+  }
+});
+
+test('all the names a tab of Codex can have include the one from when it was called Astra', () => {
+  assert.deepEqual(tabNamesOf('astra', '/x/shop'), ['Codex: shop', 'Astra: shop']);
+  assert.deepEqual(tabNamesOf('astra', '/x/shop', true), ['Codex review: shop', 'Astra review: shop']);
+  assert.deepEqual(tabNamesOf('claude', '/x/shop'), ['Claude: shop']);
 });

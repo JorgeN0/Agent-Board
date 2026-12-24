@@ -11,7 +11,8 @@ const media = path.join(__dirname, '..', '..', 'media');
 const VOID = new Set(['input', 'br', 'hr', 'img']);
 const camel = (name) => name.replace(/-(\w)/g, (all, c) => c.toUpperCase());
 
-function createPage() {
+/** `saved`: what the page kept the last time, as after a reload. */
+function createPage(saved) {
   const sent = [];
   const timers = []; // { run, at }; those of a second or more wait for wait().
   let clock = 0;
@@ -235,7 +236,7 @@ function createPage() {
   }
 
   const window = new Element('window');
-  let state;
+  let state = saved;
   Object.assign(window, {
     window,
     document,

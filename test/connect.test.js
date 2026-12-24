@@ -52,6 +52,12 @@ ${waits ? 'setInterval(() => {}, 1000);' : `process.exit(${code});`}
 function open(t, { installed = ['claude', 'astra'], checks = {}, saved, answer, logins = {}, removing } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-connect-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })); // A program may still write there.
+  // Local also needs Ollama on the PATH, which this computer may or may not have.
+  const searchPath = process.env.PATH;
+  t.after(() => { process.env.PATH = searchPath; });
+  fs.mkdirSync(path.join(dir, 'bin'));
+  program(path.join(dir, 'bin'), 'ollama');
+  process.env.PATH = path.join(dir, 'bin');
   const at = (id) => (installed.includes(id) ? program(dir, id, logins[id]) : `/nowhere/${id}`);
   const settings = {
     claudePath: at('claude'), codexPath: at('astra'),
@@ -236,7 +242,7 @@ test('switching on asks first, and only for one that is ready', async (t) => {
   assert.deepEqual(yes.connect.available(), ['claude', 'astra', 'local']);
 });
 
-test('Claude and Astra cannot be switched off', async (t) => {
+test('Claude and Codex cannot be switched off', async (t) => {
   const { connect, send, host } = open(t);
   await connect.open();
   await send('off', 'claude');
@@ -294,4 +300,30 @@ test('closing waits until a login that will not stop has been killed', async (t)
   const { pid } = record('claude');
   await connect.dispose();
   assert.equal(isAlive(pid), false);
+});
+
+test('an agent that is installed but not turned on is among the others, and cannot be picked', (t) => {
+  const { connect } = open(t, { installed: ['claude', 'astra', 'gemini', 'qwen'] });
+  assert.deepEqual(connect.others(), ['gemini', 'local', 'qwen']);
+  assert.deepEqual(connect.available(), ['claude', 'astra']);
+});
+
+test('use asks first, turns the agent on only when the user agrees, and always answers', async (t) => {
+  const installed = ['claude', 'astra', 'gemini'];
+  for (const answer of [false, true]) {
+    const { send, connect, host } = open(t, { installed, answer });
+    await send('use', 'gemini');
+    assert.equal(host.asked.length, 1);
+    assert.equal(connect.available().includes('gemini'), answer);
+    assert.equal(connect.others().includes('gemini'), !answer);
+    assert.deepEqual(host.posted.at(-1), { type: 'used', id: 'gemini' });
+  }
+});
+
+test('use shows the Connect page instead of asking when the agent is not ready, and still answers', async (t) => {
+  const { send, host } = open(t, { installed: ['gemini'], checks: { gemini: SIGNED_OUT }, answer: true });
+  await send('use', 'gemini');
+  assert.deepEqual(host.asked, []);
+  assert.ok(host.posted.some((message) => message.open));
+  assert.ok(host.posted.some((message) => message.type === 'used' && message.id === 'gemini'));
 });

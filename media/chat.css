@@ -243,22 +243,40 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .pick { position: relative; padding-right: 18px; }
 .pick::after { content: ""; position: absolute; top: calc(50% - 4px); right: 7px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
 /* How hard the AI thinks: a slider with a stop for each level the model has. */
-.effort { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 360px; padding: 0 4px 0 8px; font-size: var(--text-s); color: var(--muted); }
+.effort { --glide: 320ms cubic-bezier(.3, 1.25, .5, 1); flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 360px; padding: 0 4px 0 8px; font-size: var(--text-s); color: var(--muted); }
 .effort[hidden] { display: none; }
-.slider { position: relative; flex: 1; min-width: 60px; height: 22px; }
-.slider input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--radius-s); appearance: none; background: transparent; cursor: pointer; }
-.slider input::-webkit-slider-runnable-track { height: 14px; background: transparent; }
-.slider input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--vscode-button-background, var(--vscode-focusBorder)); background: var(--vscode-button-foreground, var(--vscode-editor-background)); }
+/* Under the mouse it only smooths the way. When it is let go it springs to the stop. */
+.effort.moving { --glide: 70ms ease-out; }
+.slider { position: relative; flex: 1; min-width: 60px; height: 24px; }
+.slider input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: var(--pill); appearance: none; background: transparent; cursor: grab; }
+.slider input:active { cursor: grabbing; }
+.slider input::-webkit-slider-runnable-track { height: 100%; background: transparent; }
+.slider input::-webkit-slider-thumb { appearance: none; width: 16px; height: 100%; background: transparent; border: 0; }
 .slider input:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
-.slider input:disabled { cursor: default; opacity: .5; }
-/* Both leave half of the thumb free at each end, so that a stop is where the thumb stands. */
-.slider .rail { position: absolute; left: 7px; right: 7px; top: calc(50% - 2px); height: 4px; border-radius: 2px; background: var(--line); outline: 1px solid var(--vscode-contrastBorder, transparent); }
-.slider .filled { display: block; height: 100%; border-radius: inherit; background: var(--vscode-button-background, var(--vscode-focusBorder)); }
-.slider .stops { position: absolute; inset: 0 5px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
-.slider .stop { width: 4px; height: 4px; border-radius: 50%; background: var(--vscode-foreground); opacity: .55; }
-.unset .slider input::-webkit-slider-thumb { border-color: var(--muted); background: var(--vscode-input-background); }
-.effort .effortname { flex: none; min-width: 64px; justify-content: flex-start; text-align: left; font-size: inherit; }
+.slider input:disabled { cursor: default; }
+.slider:has(input:disabled) { opacity: .5; }
+/* It leaves half of the thumb free at each end, so that a stop is where the thumb stands. */
+.slider .rail { position: absolute; left: 8px; right: 8px; top: calc(50% - 3px); height: 6px; border-radius: 3px; background: var(--line); outline: 1px solid var(--vscode-contrastBorder, transparent); }
+.slider .filled { position: absolute; left: 0; top: 0; height: 100%; border-radius: inherit; background: var(--vscode-button-background, var(--vscode-focusBorder)); transition: width var(--glide); }
+.slider .stops { position: absolute; inset: 0 -2px; display: flex; align-items: center; justify-content: space-between; }
+.slider .stop { width: 4px; height: 4px; border-radius: 50%; background: var(--vscode-foreground); opacity: .45; transition: opacity 160ms, background-color 160ms; }
+.slider .stop.on { background: var(--vscode-button-foreground, var(--vscode-editor-background)); opacity: .8; }
+.slider .knob { position: absolute; top: 50%; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--vscode-button-background, var(--vscode-focusBorder)); background: var(--vscode-button-foreground, var(--vscode-editor-background)); box-shadow: 0 0 0 0 transparent; transform: translate(-50%, -50%); transition: left var(--glide), transform 160ms ease-out, box-shadow 160ms ease-out; }
+.slider:hover:not(:has(input:disabled)) .knob { box-shadow: 0 0 0 4px color-mix(in srgb, var(--vscode-button-background, var(--vscode-focusBorder)) 28%, transparent); }
+.slider:has(input:active) .knob { transform: translate(-50%, -50%) scale(1.2); box-shadow: 0 0 0 6px color-mix(in srgb, var(--vscode-button-background, var(--vscode-focusBorder)) 34%, transparent); }
+.unset .knob { border-color: var(--muted); background: var(--vscode-input-background); }
+.effort .effortname { flex: none; min-width: 64px; justify-content: flex-start; overflow: hidden; text-align: left; font-size: inherit; }
 .effortname[aria-disabled="true"] { cursor: default; background: none; opacity: 1; }
+.swap { display: inline-block; animation: swap 180ms ease-out; }
+.swap.up { --from: 7px; }
+.swap.down { --from: -7px; }
+@keyframes swap { from { opacity: 0; transform: translateY(var(--from)); } }
+.vscode-reduce-motion .effort { --glide: 0s; }
+.vscode-reduce-motion .swap { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .effort, .effort.moving { --glide: 0s; }
+  .swap { animation: none; }
+}
 .pick[data-mode="auto"], .menuitem[data-mode="auto"] .itemlabel { font-weight: 700; color: var(--warn-text); }
 .pick[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .send { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; }
@@ -439,6 +457,15 @@ body.none .toasts { max-height: 50%; }
 /* The way back is in the corner, where it is in view without scrolling. */
 .teamsetup .textbtn { position: absolute; top: var(--s1); right: var(--s1); }
 #start-who, #start-lead { display: flex; flex-wrap: wrap; column-gap: var(--s3); }
+/* One line for each AI: its box and its model, or the button that turns it on. */
+#start-who { flex-flow: column; align-items: stretch; gap: 2px; }
+#start-who > button { align-self: flex-start; margin-left: 13px; }
+.wholine { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; }
+.wholine .words { min-width: 0; }
+.wholine > .words { padding-left: 21px; }
+.modelpick { flex: 0 1 150px; min-width: 0; height: 24px; padding: 0 4px; border-radius: var(--radius-s); border: 1px solid var(--vscode-dropdown-border, var(--line)); color: var(--vscode-dropdown-foreground, var(--vscode-foreground)); background: var(--vscode-dropdown-background, var(--vscode-input-background)); font: inherit; font-size: var(--text-s); text-overflow: ellipsis; }
+.modelpick[hidden] { display: none; }
+.modelpick:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 
 /* The team of a chat, under its head. */
 .team { flex: none; max-height: 40vh; overflow-y: auto; padding: var(--s1) 10px; border-bottom: 1px solid var(--line); font-size: var(--text-s); }

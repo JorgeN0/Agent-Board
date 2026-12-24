@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.5.0.vsix
+code --install-extension agent-board-0.6.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -33,7 +33,7 @@ If you would rather have the panel on the right, drag its icon to the bar on tha
 
 ### Start a task
 
-Write what should be done and press Enter. The button in the box, such as **Claude**, shows which AI gets it. Click it to choose another AI or model. "Astra" is Codex.
+Write what should be done and press Enter. The button in the box, such as **Claude**, shows which AI gets it. Click it to choose another AI or model.
 
 Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
 
@@ -50,7 +50,11 @@ The new AI's maker gets that conversation. This also counts for a chat that ran 
 
 ### Use several AIs at once
 
-**Use several AIs** above the box gives one task to two, three or four of them. Each works in a folder of its own, all at the same time. There are two ways:
+**Use several AIs** above the box gives one task to two, three or four of them. Each works in a folder of its own, all at the same time.
+
+Tick the ones you want, and choose a model for each if you do not want its default. An AI whose program is on your computer but that is still off has a **Turn on** button there. **Connect another AI...** shows the rest.
+
+There are two ways:
 
 - **Compare**: each does it alone. Look at the results with **Compare with...** and keep the one you like.
 - **Work together**: they are a team, and one of them leads.
@@ -61,7 +65,7 @@ The new AI's maker gets that conversation. This also counts for a chat that ran 
 
 The result is in the lead's task. The other tasks stay in the list until you remove them. A team uses your plans more than one agent does: at most 5 messages for two AIs, 7 for three and 9 for four. You see the number before you start. A bar at the top of the chat shows the step and who is at work. If one of them fails or you stop it, the team waits until you choose **Try Again**, **Go On Without It** or **End**. After **End** nothing more is sent, but an AI that is in the middle of something finishes it, unless you stop it in its chat. It also waits after you reload VS Code.
 
-To have work checked that is already there, choose **Have Another AI Check This...** in the **...** menu of its chat. Claude or Astra reads the changes, and what it finds goes back to the first AI, which fixes it. That takes at most 2 messages.
+To have work checked that is already there, choose **Have Another AI Check This...** in the **...** menu of its chat. Claude or Codex reads the changes, and what it finds goes back to the first AI, which fixes it. That takes at most 2 messages.
 
 ### Connect AI models
 
@@ -70,7 +74,7 @@ To have work checked that is already there, choose **Have Another AI Check This.
 | Name | Program | What it uses |
 |---|---|---|
 | **Claude** | Claude Code | Your Claude plan |
-| **Astra** | Codex | Your ChatGPT plan |
+| **Codex** | Codex CLI, `codex` | Your ChatGPT plan |
 | **Gemini** | Antigravity, `agy` | Your Google account. Google ended personal sign-in for the older Gemini CLI on 18 June 2026. |
 | **Grok** | Grok Build, `grok` | Your Grok account. Not tried yet. |
 | **Local** | Ollama, through Codex | Models on this computer. Free. |
@@ -78,10 +82,10 @@ To have work checked that is already there, choose **Have Another AI Check This.
 GitHub Copilot, Cursor, Qwen, Kimi and Mistral Vibe appear too if their programs are installed. They have not been tried yet.
 
 - **Sign in** starts the program's own sign-in, in your browser. Agent Board does not see your password or keys.
-- Claude and Astra are always on. The others stay off until you turn them on, and you can turn them off again. An agent that you turn off finishes what it is doing first.
-- Agent Board can check that Claude, Astra and Gemini use a plan. For the others it cannot see what they charge, so look at your account there first. Environment variables that look like keys are not passed on to any agent but Claude and Astra.
+- Claude and Codex are always on. The others stay off until you turn them on, and you can turn them off again. An agent that you turn off finishes what it is doing first.
+- Agent Board can check that Claude, Codex and Gemini use a plan. For the others it cannot see what they charge, so look at your account there first. Environment variables that look like keys are not passed on to any agent but Claude and Codex.
 - Every agent sends your code to its maker, except Local.
-- Agents other than Claude and Astra have no terminal, cannot continue in a copy of a chat, and cannot review, because nothing holds them to reading only. In a team they check the result from a folder of their own.
+- Agents other than Claude and Codex have no terminal, cannot continue in a copy of a chat, and cannot review, because nothing holds them to reading only. In a team they check the result from a folder of their own.
 
 **Local** needs [Ollama](https://ollama.com/download) and a model that can use tools, for example `ollama pull qwen3.5`. Ollama gives a model too little room for this work, so Agent Board adds a copy with more room of each model you use. The copies start with `agent-board/`, take almost no space, and go away when you turn Local off. It asks before every command, also one that only reads. The parts of Codex that go online, such as your ChatGPT apps, plugins and web search, are switched off.
 
@@ -105,7 +109,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 
 The **Effort** slider in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, and is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level with your next message, for which it starts again by itself.
 
-The status bar and the bottom of the panel show how much of your Claude and ChatGPT plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. The numbers come from Claude Code and Codex themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
+The bottom of the panel and the status bar show how much of your Claude, ChatGPT and Gemini plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. Gemini is there once you have turned it on. The numbers come from the programs themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
 
 While the panel is hidden, VS Code shows a short message when an agent finishes or needs an answer. You can switch off the first kind with `agentBoard.notifyWhenDone`.
 
@@ -117,7 +121,7 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 - Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
 - **Mode and model** are below the box. Every new chat starts in the mode that asks:
 
-| Mode | Claude | Astra |
+| Mode | Claude | Codex |
 |---|---|---|
 | **Ask** | Asks before it changes files or runs commands | Your own Codex settings |
 | **Plan** | Reads and makes a plan, changes nothing | The same |
@@ -173,7 +177,7 @@ These can only be set for your computer, not by a project, so a project cannot c
 | `agentBoard.openIn`: where agents open: `sideBar` (the panel), `tab` or `terminal` | `sideBar` |
 | `agentBoard.claudePath` | `claude` |
 | `agentBoard.codexPath` | `codex` |
-| `agentBoard.astraModel` | `gpt-6.3-astra` |
+| `agentBoard.codexModel`: the model Codex uses. If empty, Codex picks its own default | empty |
 | `agentBoard.programs`: where the other agents' programs are, such as `{ "gemini": "/home/you/bin/agy" }` | empty |
 | `agentBoard.groupTasks`: sort the tasks into groups | on |
 | `agentBoard.notifyWhenDone`: say so when an agent finishes | on |
@@ -184,7 +188,7 @@ If Agent Board says it could not find a program, put its full path here (`comman
 
 ## Billing
 
-This is about Claude and Astra. For the others, see [Connect AI models](#connect-ai-models).
+This is about Claude and Codex. For the others, see [Connect AI models](#connect-ai-models).
 
 Claude starts without `ANTHROPIC_API_KEY` and the other environment variables that make Claude Code bill something other than your plan.
 

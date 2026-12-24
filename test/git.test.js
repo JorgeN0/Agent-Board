@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const lib = require('../lib/git');
 const { run, makeRepo, write, commitAll } = require('./helpers');
+const { agentFor } = require('../lib/agents');
 
 const mainOf = async (folder) => (await lib.listTasks(folder)).main;
 
@@ -22,13 +23,13 @@ test('creates a task beside the main folder and remembers its agent and base', a
   const task = await lib.createTask(await mainOf(main), 'astra', 'Coordinator limits!');
   assert.deepEqual(task, {
     folder: path.join(root, 'project-coordinator-limits'),
-    branch: 'astra/coordinator-limits',
+    branch: 'codex/coordinator-limits',
     agent: 'astra',
     base: 'main',
   });
-  assert.equal(run(task.folder, 'branch', '--show-current'), 'astra/coordinator-limits');
-  assert.equal(run(main, 'config', '--local', 'branch.astra/coordinator-limits.agentBoardAgent'), 'astra');
-  assert.equal(run(main, 'config', '--local', 'branch.astra/coordinator-limits.agentBoardBase'), 'main');
+  assert.equal(run(task.folder, 'branch', '--show-current'), 'codex/coordinator-limits');
+  assert.equal(run(main, 'config', '--local', 'branch.codex/coordinator-limits.agentBoardAgent'), 'astra');
+  assert.equal(run(main, 'config', '--local', 'branch.codex/coordinator-limits.agentBoardBase'), 'main');
   // The same task is seen from the main folder and from inside the task folder.
   assert.deepEqual((await lib.listTasks(main)).tasks, [task]);
   assert.deepEqual((await lib.listTasks(task.folder)).tasks, [task]);
@@ -64,7 +65,7 @@ test('a name that is already taken is refused and nothing is changed', async (t)
   fs.mkdirSync(path.join(root, 'project-other'));
   await assert.rejects(lib.createTask(project, 'claude', 'other'), /folder .* already exists/);
   assert.equal((await lib.listTasks(main)).tasks.length, 1);
-  assert.equal(run(main, 'branch', '--list', 'astra/*', 'claude/other'), '');
+  assert.equal(run(main, 'branch', '--list', 'codex/*', 'claude/other'), '');
 });
 
 test('explains why a task cannot be created', async (t) => {
@@ -197,6 +198,14 @@ test('notices an edit made in the same instant as the index was written', async 
   assert.deepEqual((await lib.listChanges(task, await mainOf(main))).files, [{ path: 'a.txt', status: 'M' }]);
 });
 
+test('a new Codex task gets a codex branch, and an old astra branch is still Codex\'s', async (t) => {
+  const { root, main } = makeRepo(t);
+  run(main, 'worktree', 'add', '-q', '-b', 'astra/old', path.join(root, 'project-old'));
+  await lib.createTask(await mainOf(main), 'astra', 'new');
+  const { tasks } = await lib.listTasks(main);
+  assert.deepEqual(tasks.map((task) => [task.branch, agentFor(task)]).sort(), [['astra/old', 'astra'], ['codex/new', 'astra']]);
+});
+
 test('refuses places that only look free, before creating anything', async (t) => {
   const { root, main } = makeRepo(t);
   const project = await mainOf(main);
@@ -205,9 +214,9 @@ test('refuses places that only look free, before creating anything', async (t) =
   run(main, 'worktree', 'add', '-q', '-b', 'old', path.join(root, 'project-old'));
   fs.rmSync(path.join(root, 'project-old'), { recursive: true });
   await assert.rejects(lib.createTask(project, 'claude', 'old'), /still remembers a deleted task/);
-  run(main, 'branch', 'astra');
-  await assert.rejects(lib.createTask(project, 'astra', 'x'), /A branch called "astra" exists/);
-  assert.equal(run(main, 'branch', '--list', 'claude/*', 'astra/*'), '');
+  run(main, 'branch', 'codex');
+  await assert.rejects(lib.createTask(project, 'astra', 'x'), /A branch called "codex" exists/);
+  assert.equal(run(main, 'branch', '--list', 'claude/*', 'codex/*'), '');
 });
 
 test('refuses a submodule and a project whose Git data is elsewhere', async (t) => {

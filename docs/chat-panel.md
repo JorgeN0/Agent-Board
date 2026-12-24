@@ -57,7 +57,7 @@ Unknown messages are ignored. An unknown request gets an error or a refusal, nev
 | `auto` | `auto` | `approvalPolicy: 'on-request'`, `approvalsReviewer: 'auto_review'`, own sandbox |
 
 - Claude takes `--permission-mode` at the start, always. While running: `set_model` and `set_permission_mode` (`ask` is called `default` there). Effort needs a new start.
-- Codex takes everything with the next `turn/start`, and **it sticks to later turns**. So model, effort and mode that were changed are sent back as the values `thread/start` reported (the model: the `astraModel` setting if there is one). Without a known effort, only a new start gets back to it.
+- Codex takes everything with the next `turn/start`, and **it sticks to later turns**. So model, effort and mode that were changed are sent back as the values `thread/start` reported (the model: the `codexModel` setting if there is one). Without a known effort, only a new start gets back to it.
 - A resumed or forked Codex conversation may report a mode as the user's own. So the log keeps `own` (the settings of a new conversation) and `modeUsed`. With `modeUsed` the host passes `earlier`, and those values count.
 - `never ask` and `no sandbox` are never sent. If the user's settings have them, the mode shows as `other` until a mode is chosen. `other` is never asked of a program.
 - A review ignores the mode and stays read-only. Claude: plan mode, `--disallowedTools`, and `ExitPlanMode` is refused. Codex: a read-only sandbox.
@@ -108,7 +108,7 @@ Host to page:
 
 | Message | Meaning |
 |---|---|
-| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}`. `agents`: `[{id, label}]` |
+| `{type:'init', place, key, task?, chat?, events, about, options, limits, agents}` | Draw from the start. `place`: `sideBar`, `tab`. `task`: `{name, branch, agent, agentLabel, isReview}`; without it, this is the start page, and `about` is per agent. `chat`: `{task, agent, isReview}`, kept by `setState` for a reload. `limits`: `{claude, astra}` (the id of Codex: tasks from before 0.6 have it stored). `agents`: `[{id, label}]` |
 | `{type:'event', event}` | One new event |
 | `{type:'insert', key, text, images?}` | Put this into the message box. `images`: `[{name, mime, data}]` |
 | `{type:'notSent', key, text}` | The box gets the message back |
@@ -239,7 +239,7 @@ Host to page:
 | `{type:'connect', programs, open?}` | Something on the Connect page changed. With `open` the page also shows it, for when it was asked for from elsewhere |
 
 A program: `{id, label, tool, state, detail, isOn, isFixed, signIn?: [{id, label}], install?: {text, command?}, models?: number}`.
-`state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Astra, which cannot be switched off.
+`state` is `checking`, `ready`, `signedOut`, `signingIn`, `missing` or `failed`. `detail` is one or two sentences for the user. `isFixed` is true for Claude and Codex, which cannot be switched off.
 
 Page to host, only accepted from the page in the side bar:
 
@@ -253,7 +253,7 @@ Page to host, only accepted from the page in the side bar:
 ### Rules for connecting
 
 - **Agent Board never sees a login.** Signing in is done by the program itself, in the browser. Its output is not read, kept or shown. Only ways to sign in with an account are offered: never one that takes a key.
-- **No API charges.** An agent other than Claude and Astra is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
+- **No API charges.** An agent other than Claude and Codex is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
 - **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
 - **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
 - **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.

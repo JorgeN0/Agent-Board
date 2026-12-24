@@ -17,10 +17,14 @@
 
   const SWITCH_LIMIT = 10_000;
   const NO_TASK = { name: '', agentLabel: 'the agent', isReview: false };
-  const AGENTS = [{ id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }];
-  const PLANS = AGENTS.map((a) => a.id); // Their use of the plan is always shown.
+  const AGENTS = [
+    { id: 'claude', label: 'Claude', canReview: true, hasPlan: true },
+    { id: 'astra', label: 'Codex', canReview: true, hasPlan: true },
+  ];
   let task = NO_TASK;
   let agents = AGENTS;
+  let others = []; // Agents that are on this computer but not turned on.
+  let checking = ''; // One of these, while it is being turned on.
   let about = {}; // agent -> what its program offers
   let limits = {}; // agent -> use of its subscription
   let inited = false;
@@ -39,7 +43,7 @@
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
-  // Claude's work is reviewed by Astra, all other work by Claude. A review does not say whose work it is.
+  // Claude's work is reviewed by Codex, all other work by Claude. A review does not say whose work it is.
   ui.otherLabel = () => {
     if (task.isReview) return 'the agent that did the work';
     const other = task.agent === 'claude' ? 'astra' : 'claude';
@@ -124,7 +128,7 @@
     if (next !== limitsShown) {
       limitsShown = next;
       // Not every program says how much of its plan is used.
-      const shown = agents.filter(({ id }) => PLANS.includes(id) || limits[id]?.windows?.length);
+      const shown = agents.filter(({ id, hasPlan }) => hasPlan || limits[id]?.windows?.length);
       ui.drawLimits(byId('limits'), shown, limits);
       ui.drawLimits(byId('start-limits'), shown, limits);
     }
@@ -186,6 +190,7 @@
     log.replaceChildren();
     pinned.replaceChildren();
     if (message.agents?.length) agents = message.agents;
+    others = message.others || [];
     // For a chat, what its program offers; without one, that of each agent.
     const offers = message.about;
     Object.assign(about, message.offers);
@@ -285,9 +290,15 @@
     model: byId('model'), mode: byId('mode'), effort: byId('effort'), container: bottom,
     get: () => ({
       agent: task.agent || 'claude', agents, label: task.agentLabel, about, options: state.options || {},
-      noMode: task.isReview, isReview: task.isReview, isSwitching: !!switching,
+      noMode: task.isReview, isReview: task.isReview, others,
+      isSwitching: !!switching || !!checking, waitWord: !switching && checking ? 'Checking…' : '',
       canConnect: document.body.classList.contains('sideBar'),
     }),
+    turnOn(id) {
+      checking = id;
+      ui.turnOn(id);
+      drawChrome();
+    },
     other(agent, model) {
       post('switchAgent', { agent, model });
       // The host answers with the new chat. When it refuses, the button must come back anyway.
@@ -314,6 +325,7 @@
   const start = ui.startPage({
     about: () => about,
     agents: () => agents,
+    others: () => others,
     memory: { get: () => vscode.getState()?.who, set: (who) => vscode.setState({ ...vscode.getState(), who }) },
     draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
   });
@@ -432,6 +444,17 @@
     else if (data.type === 'event') {
       receive(data.event);
       schedule();
+    } else if (data.type === 'agents') {
+      // Which agents there are has changed. The conversation stays as it is.
+      if (data.agents?.length) agents = data.agents;
+      others = data.others || [];
+      Object.assign(about, data.offers);
+      drawChrome();
+      start.draw();
+    } else if (data.type === 'used') {
+      if (checking === data.id) checking = '';
+      drawChrome();
+      start.used(data.id);
     } else if (data.type === 'completions') {
       if (data.key === ui.key) suggest.completions(data);
     } else if (data.type === 'notSent' && !data.key) {

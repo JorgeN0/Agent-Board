@@ -14,7 +14,7 @@ const { run: git } = require('../helpers');
 const STEPS = {
   terminals: [
     'the commands are registered',
-    'New Task starts Claude and Astra in their task folders',
+    'New Task starts Claude and Codex in their task folders',
     'the two tabs are side by side in the editor area',
     'a hostile description arrives unchanged and runs nothing',
     'Review Changes shows the changes in the panel, and opens the diff with the original text',
@@ -24,7 +24,7 @@ const STEPS = {
     'Finish Task merges the work and removes the folder and branch',
   ],
   chats: [
-    'New Task shows the chats of Claude and Astra in the side bar',
+    'New Task shows the chats of Claude and Codex in the side bar',
     'the list in the panel shows the tasks',
     'a task for both agents opens no editor tab',
     'Open in tab puts two chats side by side',
@@ -139,7 +139,7 @@ async function run() {
     return agentsLib.buildLaunch(agent, 'new', prompt, {
       claudePath: config.get('claudePath'),
       codexPath: config.get('codexPath'),
-      astraModel: config.get('astraModel'),
+      codexModel: config.get('codexModel'),
     }).args;
   }
 
@@ -151,7 +151,7 @@ async function run() {
     const got = await startedIn(task.folder);
     assert.equal(got.tty, true);
     assert.deepEqual(got.args, expectedArgs(agent, task, name, description));
-    // Astra keeps the variable: that shows the dummy key did reach the terminals.
+    // Codex keeps the variable: that shows the dummy key did reach the terminals.
     assert.equal(got.key, agent === 'claude' ? null : 'must-not-arrive');
     return got;
   }
@@ -202,7 +202,7 @@ async function run() {
       await newTask('two', 'astra', 'second');
     },
     async () => {
-      assert.notEqual(await columnOf('Claude: project-one'), await columnOf('Astra: project-two'));
+      assert.notEqual(await columnOf('Claude: project-one'), await columnOf('Codex: project-two'));
     },
     async () => {
       const bait = path.join(root, 'BAIT');
@@ -247,9 +247,9 @@ async function run() {
     async () => {
       const row = await rowFor('one');
       await command('handOver', row);
-      await until(() => terminal('Astra review: project-one'), 'the review terminal');
+      await until(() => terminal('Codex review: project-one'), 'the review terminal');
       await startedIn(row.task.folder, (r) => r.args.join(' ').includes('-s read-only'));
-      assert.notEqual(await columnOf('Astra review: project-one'), await columnOf('Claude: project-one'));
+      assert.notEqual(await columnOf('Codex review: project-one'), await columnOf('Claude: project-one'));
     },
     async () => {
       const row = await rowFor('one');
@@ -308,7 +308,7 @@ async function run() {
       const tabs = () => vscode.window.tabGroups.all.flatMap((group) => group.tabs).map((tab) => tab.label);
       const had = tabs();
       await command('newTask', { name: 'pair', agents: ['claude', 'astra'], text: 'say hello' });
-      for (const [agent, name] of [['claude', 'pair-claude'], ['astra', 'pair-astra']]) {
+      for (const [agent, name] of [['claude', 'pair-claude'], ['astra', 'pair-codex']]) {
         await answered(findChat(agent, (await rowFor(name)).task.folder));
       }
       assert.deepEqual(tabs(), had);
@@ -317,7 +317,7 @@ async function run() {
       await openIn('tab');
       try {
         for (const name of ['three', 'four']) await command('openAgent', await rowFor(name));
-        const columns = [await chatColumn('Claude: three'), await chatColumn('Astra: four')];
+        const columns = [await chatColumn('Claude: three'), await chatColumn('Codex: four')];
         assert.notEqual(...columns);
       } finally {
         await openIn(undefined);
@@ -342,7 +342,7 @@ async function run() {
     async () => {
       const row = await rowFor('four');
       const chat = findChat('astra', row.task.folder);
-      await vscode.window.tabGroups.close(chatTabs().find((tab) => tab.label === 'Astra: four'));
+      await vscode.window.tabGroups.close(chatTabs().find((tab) => tab.label === 'Codex: four'));
       await command('openAgent', row);
       assert.equal(findChat('astra', row.task.folder), chat);
       await until(() => chat.isReady(), 'the page in the side bar');
@@ -366,7 +366,7 @@ async function run() {
     async () => {
       await vscode.window.tabGroups.close(chatTabs());
       await command('sideBySide', undefined, ['three', 'four']);
-      assert.notEqual(await chatColumn('Claude: three'), await chatColumn('Astra: four'));
+      assert.notEqual(await chatColumn('Claude: three'), await chatColumn('Codex: four'));
     },
     async () => {
       await vscode.window.tabGroups.close(chatTabs());
@@ -377,7 +377,7 @@ async function run() {
       await until(() => chat.isReady() && lastPosted('init')?.key === chat.key, 'the chat in the side bar');
       errors = [];
       await fromPage({ type: 'switchAgent', key: chat.key, agent: 'astra', model: null });
-      await until(() => lastPosted('init')?.task?.agent === 'astra', 'the chat of Astra');
+      await until(() => lastPosted('init')?.task?.agent === 'astra', 'the chat of Codex');
       const next = findChat('astra', folder);
       assert.equal(findChat('claude', folder), undefined);
       await until(() => next.isReady(), 'the page');
@@ -393,7 +393,7 @@ async function run() {
       await until(() => team()?.status === 'done', `the end of the team, not ${JSON.stringify(team())}`);
       const lead = findChat('claude', (await rowFor('crew-claude')).task.folder);
       assert.equal(eventsOf(lead, 'user').length, 3);
-      assert.equal(eventsOf(findChat('astra', (await rowFor('crew-astra')).task.folder), 'user').length, 2);
+      assert.equal(eventsOf(findChat('astra', (await rowFor('crew-codex')).task.folder), 'user').length, 2);
     },
   ];
 

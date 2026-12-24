@@ -4,14 +4,14 @@
 
 (() => {
   const ui = window.AgentBoardUI;
-  const { h, post, visible } = ui;
+  const { h, button, post, visible } = ui;
   const MOST = 4; // Tasks at once.
 
   /**
-   * `about()` returns what each agent offers, `agents()` those that can be picked. `draft` keeps the
-   * text across reloads, and `memory` who was chosen.
+   * `about()` returns what each agent offers, `agents()` those that can be picked and `others()` those
+   * that can be turned on. `draft` keeps the text across reloads, and `memory` who was chosen.
    */
-  function startPage({ about, agents, draft, memory }) {
+  function startPage({ about, agents, others, draft, memory }) {
     const byId = (id) => document.getElementById(id);
     const node = byId('start');
     const list = byId('tasks');
@@ -26,13 +26,15 @@
     const leads = byId('start-lead');
     const cost = byId('start-cost');
     const hows = { together: byId('start-together'), compare: byId('start-comparing') };
-    const boxes = new Map(); // agent -> { row, box, name }
-    // `several`: the area is open. `one`: who it was before. `ids`: who is ticked.
+    const boxes = new Map(); // agent -> { line, row, box, words, model }
+    const offers = new Map(); // agent that is not turned on -> { line, name, turnOn }
+    // `several`: the area is open. `one`: who it was before. `ids`: who is ticked. `models`: agent -> model.
     let who = memory.get() || { ids: [] };
     who = { ...who, ids: who.ids || [], several: !!(who.several ?? who.compare), together: who.together ?? !who.compare };
     let last = ''; // Who was chosen when the options were last looked at.
     let options = { model: null, effort: null, mode: null };
     let sent = false; // A task is being made.
+    let waiting = ''; // The agent that is being turned on.
     let scrolled = 0; // Where the list was.
 
     const isSeveral = () => who.several && agents().length > 1;
@@ -41,6 +43,12 @@
     const single = () => known([who.one])[0] || agents()[0]?.id;
     const chosen = () => (isSeveral() ? known(who.ids).slice(0, MOST) : [single()]);
     const leadOf = (ids) => (ids.includes(who.lead) ? who.lead : ids[0]);
+    const modelsOf = (id) => about()[id]?.models || [];
+    /** The model that was picked for one of several AIs, or null if it uses its own. */
+    function modelOf(id) {
+      const picked = who.models && Object.hasOwn(who.models, id) ? who.models[id] : null;
+      return picked !== 'default' && modelsOf(id).some((m) => m.id === picked) ? picked : null;
+    }
 
     const images = ui.attachments({
       thumbs: byId('start-thumbs'), refused: byId('start-refused'), attach,
@@ -52,13 +60,15 @@
         const ids = chosen();
         return {
           agent: ids.length ? ids : [single()], agents: agents(), about: about(), options,
-          noModel: isSeveral(), canConnect: true,
+          noModel: isSeveral(), canConnect: true, others: others(),
+          isSwitching: !!waiting, waitWord: 'Checking…',
         };
       },
       set: (next) => {
         options = next;
         paint();
       },
+      turnOn: (id) => turnOn(id),
       // Another agent's model: the text stays, and the mode if it is offered there.
       other: (id, chosenModel) => {
         choose({ one: id });
@@ -70,7 +80,7 @@
     const fit = () => ui.grow(input);
 
     function enable() {
-      for (const control of [input, short, attach, several, ...setup.querySelectorAll('input'), ...setup.querySelectorAll('button')]) control.disabled = sent;
+      for (const control of [input, short, attach, several, ...['input', 'button', 'select'].flatMap((kind) => [...setup.querySelectorAll(kind)])]) control.disabled = sent;
       go.disabled = sent || !input.value.trim() || (isSeveral() && chosen().length < 2);
       go.title = sent ? 'Starting…' : 'Start the task';
       go.setAttribute('aria-label', go.title);
@@ -94,8 +104,56 @@
       let one = boxes.get(id);
       if (one) return one;
       one = choice('checkbox', 'start-who', id, (box) => tick(id, box));
+      one.model = h('select', 'modelpick');
+      one.model.addEventListener('change', () => choose({ models: { ...who.models, [id]: one.model.value } }));
+      one.line = h('div', 'wholine');
+      one.line.append(one.row, one.model);
       boxes.set(id, one);
       return one;
+    }
+
+    /** The models of one of several AIs, once it is ticked and has more than one. */
+    function drawModels(one, id, label) {
+      const known = modelsOf(id);
+      one.model.hidden = !one.box.checked || known.length < 2;
+      const all = [{ id: 'default', label: 'Default model' }, ...known.filter((m) => m.id !== 'default')];
+      const made = JSON.stringify(all.map((m) => [m.id, m.label]));
+      if (made !== one.made) {
+        one.made = made;
+        one.model.replaceChildren(...all.map((m) => {
+          const option = h('option', '', visible(m.label || m.id));
+          option.value = m.id;
+          return option;
+        }));
+      }
+      one.model.value = modelOf(id) ?? 'default';
+      one.model.setAttribute('aria-label', `Model of ${visible(label || id)}`);
+    }
+
+    /** An AI whose program is on this computer, but which the user has not turned on. */
+    function offerLine({ id, label }) {
+      let one = offers.get(id);
+      if (!one) {
+        one = { line: h('div', 'wholine'), name: h('span', 'words muted'), turnOn: button('secondary small', '', () => turnOn(id)) };
+        one.line.append(one.name, one.turnOn);
+        offers.set(id, one);
+      }
+      const name = visible(label || id);
+      one.name.textContent = name;
+      one.turnOn.textContent = waiting === id ? 'Checking…' : 'Turn on';
+      one.turnOn.setAttribute('aria-label', `${one.turnOn.textContent} ${name}`);
+      one.turnOn.setAttribute('aria-disabled', String(!!waiting));
+      return one.line;
+    }
+    const connectMore = button('quiet small', 'Connect another AI…', () => ui.openConnect());
+
+    /** The host checks the program and asks the user. It says `used` when that is over. */
+    function turnOn(id) {
+      if (waiting) return;
+      waiting = id;
+      drawWho();
+      picks.draw();
+      ui.turnOn(id);
     }
 
     const names = (ids) => ids.map((id) => visible(agents().find((a) => a.id === id)?.label || id));
@@ -125,9 +183,13 @@
         one.words.textContent = visible(label || id);
         if (isLocal) one.words.append(h('span', 'muted', ' · on this computer'));
         one.box.checked = ids.includes(id);
-        return one.row;
+        drawModels(one, id, label);
+        return one.line;
       });
+      const more = others();
+      nodes.push(...more.map(offerLine), connectMore);
       for (const id of boxes.keys()) if (!all.some((a) => a.id === id)) boxes.delete(id);
+      for (const id of offers.keys()) if (!more.some((a) => a.id === id)) offers.delete(id);
       // Only when the agents changed: moving a box takes the focus from it.
       if (nodes.length !== group.children.length || nodes.some((n, i) => group.children[i] !== n)) group.replaceChildren(...nodes);
       for (const [how, box] of Object.entries(hows)) box.checked = (how === 'together') === who.together;
@@ -201,8 +263,10 @@
       if (sent || !text || !attached || (isSeveral() && ids.length < 2)) return;
       sent = true; // The text stays until a chat is shown, in case no task could be made.
       enable();
+      const models = Object.fromEntries(ids.map((id) => [id, modelOf(id)]).filter(([, model]) => model));
       post('newTask', {
         text, agents: ids, images: attached,
+        ...(ids.length > 1 && Object.keys(models).length && { models }),
         ...(ids.length > 1 && who.together && { together: true, lead: leadOf(ids) }),
         ...(short.value.trim() && { name: short.value.trim() }),
         options: ids.length > 1 ? { ...options, model: null, effort: null } : options,
@@ -263,7 +327,26 @@
         if (text && !input.value) input.value = text;
         edited();
       },
-      draw: picks.draw,
+      /** What can be picked has changed, or what it offers. */
+      draw() {
+        drawWho();
+        picks.draw();
+        enable();
+      },
+      /** The host is done with turning an agent on, or the user said no. */
+      used(id) {
+        if (waiting !== id) return;
+        waiting = '';
+        const isOn = agents().some((a) => a.id === id);
+        if (!isOn || sent) {
+          drawWho();
+          picks.draw();
+        } else if (!isSeveral()) choose({ one: id });
+        else {
+          choose({ ids: [...chosen(), id].slice(0, MOST) });
+          boxes.get(id).box.focus();
+        }
+      },
       put: images.put,
     };
   }

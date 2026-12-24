@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const test = require('node:test');
@@ -94,7 +95,8 @@ function open(t, settings, more) {
   };
 }
 
-const make = (board, name, label, text) => board.run('newTask', { name, agents: [label.toLowerCase()], text });
+const idOf = (label) => (label === 'Codex' ? 'astra' : label.toLowerCase());
+const make = (board, name, label, text) => board.run('newTask', { name, agents: [idOf(label)], text });
 
 /** New Task, and the page that then shows its chat says that it is there. */
 async function newTask(board, agent, text, name = 'fix') {
@@ -135,7 +137,7 @@ function shown(page) {
 const aboutChat = (page) => page.posted.filter((m) => m.type !== 'tasks');
 const said = (page) => shown(page).entries.filter((e) => e.type === 'user').map((e) => e.text);
 
-for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Astra']]) {
+for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Codex']]) {
   test(`${label}: New Task shows the chat in the side bar, and the agent gets the rules too`, async (t) => {
     const { board, folder, started, told } = open(t);
     const page = await newTask(board, label, 'Say hello');
@@ -284,7 +286,7 @@ test('a review opens beside the work it reviews, also when the task has a title 
   tabGroups.push(...['Claude: one', 'Claude: Second'].map((label, index) => ({ viewColumn: index + 1, tabs: [{ label }] })));
   fs.writeFileSync(path.join(root, 'project-two', 'new.txt'), 'new\n');
   await board.run('handOver', await rowOf(board, 'two'));
-  assert.deepEqual([board.panels[2].title, board.panels[2].column], ['Astra review: Second', 1]);
+  assert.deepEqual([board.panels[2].title, board.panels[2].column], ['Codex review: Second', 1]);
 });
 
 test('with openIn set to tab, two chats are side by side; a tab comes back after a reload', async (t) => {
@@ -314,7 +316,7 @@ test('with openIn set to tab, two chats are side by side; a tab comes back after
 test('the other agent gets its tab beside one that VS Code does not list yet', async (t) => {
   const { board } = open(t, { openIn: 'tab' }); // The stand-in never lists a chat's tab.
   await make(board, 'one', 'Claude', 'Say hello');
-  await make(board, 'two', 'Astra', 'Say hello');
+  await make(board, 'two', 'Codex', 'Say hello');
   assert.deepEqual(board.panels.map((p) => p.column), [-1, -2]);
 });
 
@@ -345,7 +347,7 @@ test('Hand Over starts a review beside the work, shows it again, or reviews agai
   await page.tell({ type: 'action', name: 'handOver' });
   assert.deepEqual(board.errors, []);
   await page.tell({ type: 'ready' });
-  assert.equal(page.title, 'Astra review · fix');
+  assert.equal(page.title, 'Codex review · fix');
   assert.equal(lastInit(page).task.isReview, true);
   assert.deepEqual(said(page), ['Review the changes in this task.']);
   assert.equal(chatOf('claude', folder).status(), 'working');
@@ -359,7 +361,7 @@ test('Hand Over starts a review beside the work, shows it again, or reviews agai
   assert.equal(started()[1].thread.sandbox, 'read-only');
 
   await board.run('handOver', row, 'Show the last review');
-  assert.equal(board.asked.at(-1).title, 'Astra review: fix');
+  assert.equal(board.asked.at(-1).title, 'Codex review: fix');
   await board.run('handOver', row, undefined);
   assert.equal(started().length, 2);
   await board.run('handOver', row, 'Review again');
@@ -426,14 +428,27 @@ test('a running chat keeps a terminal and the other agent out of its folder', as
   board.answers = ['New Conversation']; // Ends Claude's program.
   await page.tell({ type: 'action', name: 'newChat' });
   await board.run('openAgent', await rowOf(board));
-  assert.equal(page.title, 'Astra · fix');
+  assert.equal(page.title, 'Codex · fix');
   await page.tell({ type: 'ready' });
   await page.tell({ type: 'send', text: 'slow please' });
   await until(() => pids().length === 2, 'the second program');
   await claudeTab.tell({ type: 'send', text: 'me too' });
-  assert.match(board.errors[0], /Astra is already working/);
+  assert.match(board.errors[0], /Codex is already working/);
   assert.equal(claudeTab.posted.at(-1).type, 'notSent');
   assert.equal(pids().length, 2);
+});
+
+test('a tab from when Codex was called Astra keeps another agent out of its folder', async (t) => {
+  const { board, reload, started } = open(t);
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  const after = await reload();
+  after.terminals.push({ name: 'Astra: project-fix' });
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await after.sideBar.tell({ type: 'send', text: 'go on' });
+  assert.match(after.errors.at(-1), /open in a terminal tab/);
+  assert.equal(started().length, 1);
 });
 
 test('a terminal that appears while a question is open is shown, not joined', async (t) => {
@@ -441,7 +456,7 @@ test('a terminal that appears while a question is open is shown, not joined', as
   await make(board, 'fix', 'Claude', '');
   const row = await rowOf(board);
   board.terminals.length = 0;
-  const other = { name: 'Astra: project-fix', shown: 0, show() { this.shown += 1; } };
+  const other = { name: 'Codex: project-fix', shown: 0, show() { this.shown += 1; } };
   board.answers = ['Continue last conversation'];
   board.answers.shift = () => {
     board.terminals.push(other);
@@ -503,7 +518,7 @@ test('after a crash the chat is shown again, and the next message starts the pro
 test('closing VS Code ends every program', async (t) => {
   const { board, pids } = open(t);
   await newTask(board, 'Claude', 'slow please', 'one');
-  await newTask(board, 'Astra', 'slow please', 'two');
+  await newTask(board, 'Codex', 'slow please', 'two');
   await newTask(board, 'Claude', 'run it', 'three');
   await until(() => board.sideBar.badge && pids().length === 3, 'three programs');
   assert.deepEqual(pids().map(isAlive), [true, true, true]);
@@ -630,7 +645,7 @@ test('a connected agent is offered, has no terminal and no copy, and opens in a 
   const page = board.sideBar;
   await page.tell({ type: 'ready' });
   assert.deepEqual(lastInit(page).agents, [
-    { id: 'claude', label: 'Claude', canReview: true }, { id: 'astra', label: 'Astra', canReview: true }, { id: 'gemini', label: 'Gemini', canReview: false },
+    { id: 'claude', label: 'Claude', canReview: true, hasPlan: true }, { id: 'astra', label: 'Codex', canReview: true, hasPlan: true }, { id: 'gemini', label: 'Gemini', canReview: false, hasPlan: true },
   ]);
   assert.deepEqual(Object.keys(lastInit(page).about), ['claude', 'astra', 'gemini']);
   run(main, 'worktree', 'add', '-q', '-b', 'gemini/g', path.join(main, '..', 'project-g'));
@@ -645,6 +660,58 @@ test('a connected agent is offered, has no terminal and no copy, and opens in a 
   assert.equal(board.terminals.length, 0);
 });
 
+/** Gemini's program: `usage` tells how much is used, or with `waits` never answers. All else is the fake chat. */
+function geminiProgram(t, { waits = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-agy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const file = path.join(dir, 'agy');
+  const asked = path.join(dir, 'asked');
+  const groups = [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', window: '5h', remaining_fraction: 0.75 }] }];
+  fs.writeFileSync(file, `#!${process.execPath}
+if (process.argv[2] === 'usage') {
+  require('fs').writeFileSync(${JSON.stringify(asked)}, String(process.pid));
+  ${waits ? 'setInterval(() => {}, 1000);' : `console.log(${JSON.stringify(JSON.stringify({ command: { data: { groups } } }))});`}
+} else require(${JSON.stringify(path.join(__dirname, 'fakes', 'acp.js'))});
+`, { mode: 0o755 });
+  return { file, pid: () => (fs.existsSync(asked) ? Number(fs.readFileSync(asked, 'utf8')) : 0) };
+}
+
+test('an installed agent that is off is among the others, its usage is not read, and use turns it on', async (t) => {
+  const gemini = geminiProgram(t);
+  const { board } = open(t, { programs: { gemini: gemini.file } });
+  await chatLib().showStart();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  assert.ok(lastInit(page).others.some(({ id }) => id === 'gemini'));
+  assert.ok(!lastInit(page).agents.some(({ id }) => id === 'gemini'));
+  await chatLib().refreshLimits();
+  assert.equal(gemini.pid(), 0);
+
+  board.answers = [undefined];
+  await page.tell({ type: 'connect', name: 'use', id: 'gemini' });
+  assert.equal(board.asked.at(-1).message, 'Use Gemini in Agent Board?');
+  assert.ok(page.posted.some((m) => m.type === 'used' && m.id === 'gemini'));
+  assert.equal(gemini.pid(), 0);
+
+  page.posted.length = 0;
+  board.answers = ['Use Gemini'];
+  await page.tell({ type: 'connect', name: 'use', id: 'gemini' });
+  assert.ok(page.posted.some((m) => m.type === 'used' && m.id === 'gemini'));
+  assert.ok(chatLib().available().includes('gemini'));
+  await until(() => chatLib().limits().gemini?.windows.length, 'the use of Gemini');
+  assert.deepEqual(chatLib().limits().gemini.windows, [{ label: '5 hours', usedPercent: 25 }]);
+});
+
+test('closing cancels a read of Gemini\'s usage that has not been answered', async (t) => {
+  const gemini = geminiProgram(t, { waits: true });
+  const { board } = withGemini(t, { programs: { gemini: gemini.file } });
+  await chatLib().showStart();
+  await board.sideBar.tell({ type: 'ready' });
+  const pid = await until(() => gemini.pid(), 'the read');
+  await board.deactivate();
+  await until(() => !isAlive(pid), 'the end of the program');
+});
+
 test('New Task takes 1 to 4 different agents that can be picked', async (t) => {
   const { board, main } = withGemini(t);
   await chatLib().showStart();
@@ -652,7 +719,7 @@ test('New Task takes 1 to 4 different agents that can be picked', async (t) => {
   await page.tell({ type: 'ready' });
   for (const agents of [undefined, 'claude', [], ['claude', 'claude'], ['grok'], ['constructor'], ['claude', 'astra', 'gemini', 'grok', 'local']]) {
     await page.tell({ type: 'newTask', text: 'do it', agents, images: [], key: '' });
-    assert.match(board.errors.at(-1), /Choose 1 to 4 different agents from: Claude, Astra, Gemini\./, JSON.stringify(agents));
+    assert.match(board.errors.at(-1), /Choose 1 to 4 different agents from: Claude, Codex, Gemini\./, JSON.stringify(agents));
   }
   assert.equal(run(main, 'branch', '--list', '*/*'), '');
 });
@@ -739,7 +806,7 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d', 'hex').toString('base64');
 async function oneTurn(board, folder, text = 'Say hello', agent = 'Claude') {
   const page = await newTask(board, agent, text);
   await turnEnds(page);
-  await isIdle(agent.toLowerCase(), folder);
+  await isIdle(idOf(agent), folder);
   return page;
 }
 
@@ -845,7 +912,7 @@ test('Undo is refused while an agent works in the folder, here or elsewhere', as
   await page.tell({ type: 'stop' });
   await isIdle('claude', folder);
 
-  board.terminals.push({ name: 'Astra review: project-fix' });
+  board.terminals.push({ name: 'Codex review: project-fix' });
   await refused(/terminal tab/);
   board.terminals.length = 0;
 
@@ -1030,7 +1097,7 @@ test('an answer can be handed to the other agent, and is never sent by that', as
   fs.writeFileSync(path.join(folder, 'new.txt'), 'x\n');
   await page.tell({ type: 'toOther', text: 'What do you make of this?' });
   await page.tell({ type: 'ready' });
-  assert.equal(page.title, 'Astra review · fix');
+  assert.equal(page.title, 'Codex review · fix');
   assert.equal(page.posted.findLast((m) => m.type === 'insert').text, 'What do you make of this?');
   assert.deepEqual(said(page), [], 'no review was started');
   assert.doesNotMatch(told(), /What do you make/);
@@ -1055,7 +1122,7 @@ test('the start page asks for a new task, and checks what it was given first', a
   await page.tell({ type: 'ready' });
   const init = lastInit(page);
   assert.equal(init.task, undefined);
-  assert.deepEqual(init.agents.map((a) => a.label), ['Claude', 'Astra']);
+  assert.deepEqual(init.agents.map((a) => a.label), ['Claude', 'Codex']);
   assert.deepEqual(Object.keys(init.limits), ['claude', 'astra']);
   await page.tell({ type: 'newTask', text: 'do it', agents: ['nobody'] });
   await page.tell({ type: 'newTask', text: 'do it', agents: ['claude'], images: [{ data: 'bm8=' }] });
@@ -1226,12 +1293,12 @@ test('every page hears of both subscriptions, and of what every agent offers', a
   await chatLib().refreshLimits();
   await until(() => tab.events('limits').some((e) => e.agent === 'claude'), 'the limits on the other page');
   await until(() => page.events('limits').some((e) => e.agent === 'astra'), 'the limits on this page');
-  await until(() => page.events('about').some((e) => e.agent === 'astra'), 'what Astra offers on a Claude chat');
+  await until(() => page.events('about').some((e) => e.agent === 'astra'), 'what Codex offers on a Claude chat');
 });
 
 test('Codex: a mode is taken back after the program was ended and started again', async (t) => {
   const { board, folder, told, reload } = open(t);
-  const page = await oneTurn(board, folder, 'hi', 'Astra');
+  const page = await oneTurn(board, folder, 'hi', 'Codex');
   const [first] = turnsOf(told);
   assert.equal(first.approvalsReviewer, undefined);
   for (const [n, mode] of [[2, 'auto'], [3, 'plan']]) {
@@ -1253,7 +1320,7 @@ test('Codex: a mode is taken back after the program was ended and started again'
 
 test('a mode chosen while the agent works holds for the waiting message', async (t) => {
   const { board, folder, told } = open(t);
-  const page = await newTask(board, 'Astra', 'run it');
+  const page = await newTask(board, 'Codex', 'run it');
   const ask = await asked(page);
   await page.tell({ type: 'send', text: 'next' });
   await page.tell({ type: 'setOptions', options: { mode: 'plan' } });
@@ -1519,7 +1586,7 @@ test('the use of the plans is read without a chat, but not while the user works 
   assert.deepEqual(chatLib().limits(), { claude: null, astra: null });
   board.focus(true);
   await until(() => chatLib().limits().claude?.windows.length, 'the use of Claude');
-  await until(() => chatLib().limits().astra?.windows.length, 'the use of Astra');
+  await until(() => chatLib().limits().astra?.windows.length, 'the use of Codex');
   // No chat was started for it, and none was told anything.
   assert.deepEqual([pids(), started(), told()], [[], [], '']);
 });
@@ -1827,6 +1894,15 @@ test('Local switched off and on again: the deleted copy of the model is made aga
   t.mock.method(ollama, 'listModels', async () => [{ id: 'qwen', label: 'qwen', detail: '', efforts: [], images: false }]);
   const made = t.mock.method(ollama, 'makeRoom', async () => {});
   t.mock.method(ollama, 'removeCopies', async () => {});
+  // Only has to be there: without it on the PATH, Local counts as not installed.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-ollama-'));
+  const searchPath = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = searchPath;
+    fs.rmSync(bin, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(bin, 'ollama'), '#!/bin/sh\n', { mode: 0o755 });
+  process.env.PATH = `${bin}${path.delimiter}${searchPath}`;
   const page = await newTask(board, 'Local', 'hi');
   await turnEnds(page);
   const chat = chatOf('local', path.join(main, '..', 'project-fix'));
@@ -1845,9 +1921,9 @@ test('Local switched off and on again: the deleted copy of the model is made aga
 
 test('several tasks, one of which cannot be made: the message names all that were', async (t) => {
   const { board, main } = withGemini(t);
-  write(main, '.git/refs/heads/astra/fix-astra.lock', '');
+  write(main, '.git/refs/heads/codex/fix-codex.lock', '');
   await board.run('newTask', { name: 'fix', agents: ['claude', 'astra', 'gemini'], text: 'hi' });
-  assert.match(board.errors[0], /^Only the Claude and Gemini tasks were created\. The Astra task could not be/);
+  assert.match(board.errors[0], /^Only the Claude and Gemini tasks were created\. The Codex task could not be/);
 });
 
 test('pictures for an agent that is known not to see them: refused before any task is made', async (t) => {
@@ -1893,17 +1969,17 @@ test('a new agent gets the conversation and the rules once, and the page only th
   assert.equal(pids().length, 1, 'a switch starts nothing');
   assert.equal(isAlive(pids()[0]), false);
   const init = lastInit(page);
-  assert.deepEqual([init.task.agent, init.cameFrom, init.team, page.title], ['astra', oldKey, null, 'Astra · fix']);
+  assert.deepEqual([init.task.agent, init.cameFrom, init.team, page.title], ['astra', oldKey, null, 'Codex · fix']);
   assert.deepEqual(Object.keys(init.offers), ['claude', 'astra']);
-  assert.deepEqual(dividers(page), ['Astra goes on from here. It gets the conversation so far with your next message.']);
+  assert.deepEqual(dividers(page), ['Codex goes on from here. It gets the conversation so far with your next message.']);
   assert.deepEqual(said(page), ['Say hello']);
   assert.equal(storedAgent(main), 'astra');
-  assert.match(await describe(board), /^Astra · /);
+  assert.match(await describe(board), /^Codex · /);
   assert.equal((await rowOf(board)).unread, false);
   assert.equal(chatOf('claude', folder), undefined);
   assert.equal(chatOf('astra', folder).log().sessionId(), undefined);
   await page.tell({ type: 'action', name: 'openInTerminal' });
-  assert.match(board.errors.pop(), /Send a message first, so that Astra gets the conversation\./);
+  assert.match(board.errors.pop(), /Send a message first, so that Codex gets the conversation\./);
 
   await send(page, 'and now you');
   const first = prompts(told).at(-1);
@@ -1979,7 +2055,7 @@ test('going back goes on in the own session with only what is new, and leaves no
   await send(page, 'back again');
   assert.deepEqual(started().at(-1).args.slice(-2), ['--resume', id]);
   const prompt = prompts(told).at(-1);
-  assert.match(prompt, /^Handover: you are back[^]*User: told to astra\nAstra: \*\*Hello\*\*[^]*\nback again$/);
+  assert.match(prompt, /^Handover: you are back[^]*User: told to astra\nCodex: \*\*Hello\*\*[^]*\nback again$/);
   assert.doesNotMatch(prompt, /the first words|Rules:/);
   assert.equal(history('claude').length, 1);
 
@@ -2010,7 +2086,7 @@ test('switching while the agent works asks first, and the old program ends befor
   board.answers = [undefined];
   await switchTo(page, 'astra');
   assert.deepEqual([board.asked.at(-1).message, board.asked.at(-1).buttons],
-    ['Stop Claude and go on with Astra?', ['Stop and Switch']]);
+    ['Stop Claude and go on with Codex?', ['Stop and Switch']]);
   assert.equal(isAlive(pids()[0]), true);
   assert.equal(chatOf('claude', folder).status(), 'working');
   assert.equal(storedAgent(main), 'claude');
@@ -2130,7 +2206,7 @@ test('a chat that cannot be taken over is opened again', async (t) => {
   const { task } = chatOf('claude', folder);
   chatLib().getChat(task, 'astra').takeOver = async () => { throw new Error('no room'); };
   await switchTo(page, 'astra');
-  assert.match(board.errors[0], /could not be handed to Astra: no room/);
+  assert.match(board.errors[0], /could not be handed to Codex: no room/);
   assert.equal(storedAgent(main), 'claude');
   assert.equal(page.title, 'Claude · fix');
   await send(page, 'go on');
@@ -2189,7 +2265,7 @@ test('Default model of another agent is none, also where it had one here before,
   assert.deepEqual(board.errors, []);
   assert.equal(chatOf('astra', folder).options().model, null);
   await send(page, 'hello again');
-  await make(board, 'other', 'Astra', 'hi');
+  await make(board, 'other', 'Codex', 'hi');
   assert.equal(chatOf('astra', path.join(root, 'project-other')).options().model, null);
 });
 
@@ -2216,7 +2292,7 @@ test('a tab is named after the agent that has the chat now', async (t) => {
   const [tab] = board.panels;
   await tab.tell({ type: 'ready' });
   await switchTo(tab, 'astra');
-  assert.equal(tab.title, 'Astra: fix');
+  assert.equal(tab.title, 'Codex: fix');
 });
 
 test('a tab that shows the chat an agent had here before is drawn again when that agent gets the chat', async (t) => {

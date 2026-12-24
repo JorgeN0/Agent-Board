@@ -40,36 +40,58 @@
     return find(options.model) || find(options.modelInUse) || (options.model ? undefined : find('default'));
   }
 
+  const STEPS = { ArrowLeft: -1, ArrowDown: -1, PageDown: -1, ArrowRight: 1, ArrowUp: 1, PageUp: 1, Home: -Infinity, End: Infinity };
+
+  /** Where the thumb is drawn for a value: near a stop it stays behind a little, so the stop can be felt. */
+  function held(value) {
+    const stop = Math.round(value);
+    const off = value - stop;
+    return stop + 2 * off * Math.abs(off);
+  }
+
   /**
-   * A slider in `node` for how hard the AI thinks, with a stop for each level of the model. `pick(level)`
-   * is called when the user lets go, and `pick(null)` to leave it to the model again.
+   * A slider in `node` for how hard the AI thinks, with a stop for each level of the model. The thumb
+   * follows the mouse and glides to the nearest stop when it is let go: only then `pick(level)` is
+   * called. `pick(null)` leaves it to the model again.
    */
   function effortSlider(node, pick) {
     const range = h('input');
     range.type = 'range';
     range.min = '0';
-    range.step = '1';
+    range.step = 'any'; // It moves freely between the stops.
     range.setAttribute('aria-label', 'Effort');
     const filled = h('span', 'filled');
+    const knob = h('span', 'knob'); // The browser's own cannot glide, so it is there but not seen.
     const rail = h('span', 'rail');
-    rail.append(filled);
     const stops = h('span', 'stops');
+    rail.append(filled, stops, knob);
     const slider = h('span', 'slider');
-    slider.append(rail, stops, range);
+    slider.append(rail, range);
     const name = button('quiet small effortname', '', () => { if (isChosen) pick(null); });
     node.append(h('span', 'effortword', 'Effort'), slider, name);
     let levels = [];
     let made = '';
+    let level = -1; // The stop whose name is shown.
     let isChosen = false; // By the user, and not by the model.
     let isUnknown = false; // The model does not say what it uses by itself.
-    let isMoving = false;
+    let isMoving = false; // The mouse button is down.
+    let isDragged = false; // And the mouse has moved since.
+
+    const last = () => levels.length - 1;
+    const nearest = () => Math.min(last(), Math.max(0, Math.round(Number(range.value))));
 
     function paint() {
-      const at = Number(range.value);
+      const at = nearest();
       const text = isUnknown ? 'Default' : effortName(levels[at]);
+      const place = `${(held(Number(range.value)) / last()) * 100}%`;
       node.classList.toggle('unset', isUnknown);
-      filled.style.width = isUnknown ? '0%' : `${(at / (levels.length - 1)) * 100}%`;
-      name.textContent = text;
+      node.classList.toggle('moving', isDragged);
+      knob.style.left = place;
+      filled.style.width = isUnknown ? '0%' : place;
+      [...stops.children].forEach((stop, i) => stop.classList.toggle('on', !isUnknown && i <= at));
+      // A new node each time, so that its small animation begins again.
+      if (name.textContent !== text) name.replaceChildren(h('span', `swap ${at < level ? 'down' : 'up'}`, text));
+      level = at;
       range.setAttribute('aria-valuetext', text);
       range.title = isUnknown ? 'The model decides by itself how hard it thinks. Move the slider to choose.'
         : `Effort: ${text}${isChosen ? '' : ', the model\'s own choice'}. More effort takes longer and uses more of your plan`;
@@ -78,23 +100,33 @@
       name.setAttribute('aria-disabled', String(!isChosen));
     }
 
-    function choose() {
-      isMoving = false;
+    function choose(at = nearest()) {
+      isMoving = isDragged = false;
+      range.value = String(at);
       made = ''; // If the choice is refused, the slider goes back to where it was.
-      pick(levels[Number(range.value)]);
+      pick(levels[at]);
     }
     range.addEventListener('input', () => {
+      isDragged = isMoving; // The first press may be far from the thumb, which then glides there.
       isMoving = true;
       isChosen = true;
       isUnknown = false;
       paint();
     });
-    range.addEventListener('change', choose);
+    range.addEventListener('change', () => choose());
     // A click where the slider already stands changes nothing, but it is a choice.
     range.addEventListener('click', () => { if (!isChosen && !range.disabled) choose(); });
+    range.addEventListener('keydown', (event) => {
+      const { key, altKey, ctrlKey, metaKey } = event;
+      if (!Object.hasOwn(STEPS, key) || altKey || ctrlKey || metaKey) return;
+      event.preventDefault(); // The browser would move it by a hundredth.
+      const at = Math.min(last(), Math.max(0, nearest() + STEPS[key]));
+      if (at !== nearest() || !isChosen) choose(at);
+    });
     range.addEventListener('blur', () => {
-      if (isMoving) made = '';
-      isMoving = false;
+      if (!isMoving) return;
+      isMoving = isDragged = false;
+      made = '';
     });
 
     /** `chosen`: by the user. `used`: what the model uses otherwise, if that is known. */
@@ -109,8 +141,8 @@
       const at = levels.indexOf(chosen || used);
       isChosen = levels.includes(chosen);
       isUnknown = at < 0;
-      range.max = String(levels.length - 1);
-      range.value = String(isUnknown ? Math.floor((levels.length - 1) / 2) : at);
+      range.max = String(last());
+      range.value = String(isUnknown ? Math.floor(last() / 2) : at);
       range.disabled = !!isOff;
       paint();
     };
@@ -123,9 +155,10 @@
    * `get()` returns { agent, agents, label, about: {agent -> offers}, options, noModel, noMode,
    * isReview, isSwitching, canConnect }. `agent` may be a list, for one task each. `agents` are those
    * that can be picked. `set(options)` gets the whole new set, and `other(agent, model)` is called
-   * for a model of another agent.
+   * for a model of another agent. `others` can be turned on with `turnOn(agent)`. `waitWord` is what the
+   * button says while `isSwitching`.
    */
-  function pickers({ model, mode, effort, container, get, set, other }) {
+  function pickers({ model, mode, effort, container, get, set, other, turnOn }) {
     const list = () => {
       const { agent, about } = get();
       const [first, ...others] = [].concat(agent).map((id) => modesOf(offerOf(about, id)));
@@ -152,23 +185,24 @@
     const showEffort = effortSlider(effort, (level) => change({ effort: level }));
 
     function draw() {
-      const { options, noModel, noMode, isSwitching } = get();
+      const { options, noModel, noMode, isSwitching, waitWord } = get();
       const all = models();
       const labelOf = (id) => visible(all.find((m) => m.id === id)?.label || id);
       model.hidden = !!noModel;
       const name = agentLabel();
       const rest = options.model ? ` · ${labelOf(options.model)}` : '';
-      const made = JSON.stringify([isSwitching, name, rest]);
+      const wait = isSwitching && (waitWord || 'Switching…');
+      const made = JSON.stringify([wait, name, rest]);
       // Only when it changed: this runs with every word an agent writes.
       if (made !== model.dataset.made) {
         model.dataset.made = made;
-        model.replaceChildren(h('span', 'agentname', isSwitching ? 'Switching…' : name),
+        model.replaceChildren(h('span', 'agentname', wait || name),
           ...(rest && !isSwitching ? [h('span', 'modelname', rest)] : []));
       }
       model.setAttribute('aria-disabled', String(!!isSwitching));
       const inUse = !options.model && options.modelInUse && labelOf(options.modelInUse);
-      model.title = isSwitching ? 'Switching…'
-        : `${name}${rest || ' · Default model'}${inUse ? ` (in use: ${inUse})` : ''}. Change the AI or the model`;
+      model.title = wait
+        || `${name}${rest || ' · Default model'}${inUse ? ` (in use: ${inUse})` : ''}. Change the AI or the model`;
       model.setAttribute('aria-label', model.title);
       const current = noModel ? undefined : modelFor(all, options);
       showEffort({
@@ -204,7 +238,7 @@
     }
 
     function openModels() {
-      const { agent, agents, isReview, isSwitching, canConnect } = get();
+      const { agent, agents, isReview, isSwitching, canConnect, others = [] } = get();
       if (model.hidden || isSwitching) return;
       const here = [].concat(agent)[0];
       const offered = agents.some((a) => a.id === here) ? agents : [{ id: here, label: agentLabel(), canReview: true }, ...agents];
@@ -216,7 +250,15 @@
         groups.push({ title, note, name: note ? `${title}, ${note}` : title, items: itemsOf(one.id, one.id === here, refused) });
       }
       const count = groups.reduce((sum, group) => sum + group.items.length, 0);
-      if (canConnect) groups.push({ always: true, items: [{ label: 'Connect more AIs…', run: () => ui.openConnect() }] });
+      if (canConnect) {
+        groups.push({
+          always: true,
+          items: [
+            ...others.map(({ id, label }) => ({ label: `Turn on ${visible(label || id)}…`, run: () => turnOn(id) })),
+            { label: 'Connect more AIs…', run: () => ui.openConnect() },
+          ],
+        });
+      }
       menu(model, container, 'AI and model', groups, { search: count > SEARCH_ABOVE && 'Search models' });
     }
 

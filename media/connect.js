@@ -139,6 +139,8 @@
     if (before && document.body.contains(before)) before.focus();
   }
 
+  /** Turns on an agent that is on this computer. The host asks first, and answers with `used`. */
+  ui.turnOn = (id) => send('use', { id });
   ui.openConnect = (why) => {
     show(why);
     send('open');
