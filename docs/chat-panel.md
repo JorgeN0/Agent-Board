@@ -130,6 +130,40 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
 
+## Everything happens in the panel
+
+The owner wants no popups, editor tabs, diff editors or terminals unless they choose one on purpose. So the page in the side bar also shows the list of tasks, every question of the extension itself, its messages and the changes. `lib/dialogs.js` is the only file that asks or tells the user something; no other file calls `showQuickPick`, `showInputBox` or `show...Message`. The save dialog of the export stays, and a VS Code message is used only for news while the panel is hidden.
+
+These messages belong to the page, not to a chat, so they carry no `key` that must match.
+
+Host to page:
+
+| Message | Meaning |
+| --- | --- |
+| `{type:'dialog', id, kind:'confirm', title, detail?, buttons:[{id, label, danger?}], cancel?}` | A question over the page. The page adds Cancel (`cancel` is its label). `detail` may have several lines |
+| `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?}` | Choose one, or with `many` up to `most`. More than 8 items get a filter box |
+| `{type:'dialog', id, kind:'input', title, detail?, value?, placeholder?, error?}` | A line of text. The same `id` again, with `error`: the text was refused, and what was typed stays |
+| `{type:'dialogGone', id}` | The question is withdrawn |
+| `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
+| `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `message` says why there is no list |
+| `{type:'changes', id, title, detail?, files:[{path, status, note?}]}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff |
+| `{type:'fileDiff', id, path, diff?, note?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
+
+Page to host:
+
+| Message | Meaning |
+| --- | --- |
+| `{type:'dialog', id, value}` | The `id` of a button or item, a list of them with `many`, the text, or `null` for Cancel and Escape |
+| `{type:'toast', id}` | Its button was pressed |
+| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion` |
+| `{type:'fileDiff', id, path}` | A file was unfolded |
+| `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
+| `{type:'changesClosed', id}` | Back to the conversation |
+
+- An answer only counts if it names something that was offered. The host never acts on a label.
+- A question must not be answered by accident: no button that does something has the focus when a question appears, and Enter is ignored for its first 400 ms.
+- One question at a time; the next waits. After the page was hidden, the host sends the open question, the list and the changes again.
+
 ## Rules in the conversation
 
 - **One agent per folder** (`mayStart`): no other work chat with a running program, even an idle one, no terminal tab, and the folder not reserved (`reserve` and `isReserved` in `folder-lock.js`: the files are being changed). `folder-lock.js` also covers other windows. Reviews are read-only and counted apart.
