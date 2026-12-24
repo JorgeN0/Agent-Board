@@ -678,8 +678,21 @@ test('a program that is not found names the setting to change', async (t) => {
   assert.match(board.errors.at(-1), /agentBoard\.programs, under "gemini"/);
 });
 
+test('a branch made by hand cannot start an agent that was not turned on', async (t) => {
+  const { board, main, root } = open(t, { programs: { grok: process.execPath } }, { global: new Map() });
+  const folder = path.join(root, 'project-x');
+  run(main, 'worktree', 'add', '-q', '-b', 'grok/x', folder);
+  await board.run('openAgent', await rowOf(board, 'x'));
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  assert.equal(lastInit(page).task.agent, 'grok');
+  await page.tell({ type: 'send', text: 'hello', images: [] });
+  assert.match(board.errors.at(-1), /Grok is not turned on in Agent Board/);
+  assert.equal(chatLib().findChat('grok', folder).isRunning(), false);
+});
+
 test('a conversation that ends for want of signing in offers to connect', async (t) => {
-  const { board, root } = open(t);
+  const { board, root } = withGemini(t);
   const agy = path.join(root, 'agy');
   fs.writeFileSync(agy, `#!${process.execPath}
 require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
