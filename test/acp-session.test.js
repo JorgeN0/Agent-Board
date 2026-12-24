@@ -16,13 +16,16 @@ const temp = (t) => {
 };
 
 function start(t, { agent = 'gemini', fake = '', env = {}, ...options } = {}) {
+  let session;
+  // First the program, then its folder: it may still be writing there, and an error would skip the rest.
+  t.after(() => session?.dispose(true));
   const root = temp(t);
   const folder = path.join(root, 'task');
   const log = path.join(root, 'received.log');
   fs.mkdirSync(folder);
   const events = [];
   let check = () => {};
-  const session = startAcpSession({
+  session = startAcpSession({
     agent,
     program: FAKE,
     args: [],
@@ -34,7 +37,6 @@ function start(t, { agent = 'gemini', fake = '', env = {}, ...options } = {}) {
     },
     ...options,
   });
-  t.after(() => session.dispose(true));
   const of = (type) => events.filter((event) => event.type === type);
   /** Waits for the `count`th event of a type. */
   const next = (type, count = 1) => new Promise((resolve) => {

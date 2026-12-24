@@ -178,7 +178,13 @@ test('the chat of the other agents starts their server, and they cannot review',
     assert.throws(() => buildChatLaunch(agent, { isReview: true }), /cannot be held to reading only/);
   }
   assert.deepEqual(buildChatLaunch('local'), {
-    program: 'codex', args: ['app-server', '-c', 'model_provider="ollama"'], env: { CODEX_OSS_BASE_URL: null, CODEX_OSS_PORT: null }, isLocal: true,
+    program: 'codex',
+    args: ['app-server', ...[
+      'model_provider="ollama"', 'model_context_window=32768', 'web_search="disabled"',
+      ...['apps', 'plugins', 'multi_agent', 'image_generation', 'goals', 'browser_use', 'browser_use_external', 'computer_use', 'in_app_browser']
+        .map((feature) => `features.${feature}=false`),
+    ].flatMap((one) => ['-c', one])],
+    env: { CODEX_OSS_BASE_URL: null, CODEX_OSS_PORT: null }, isLocal: true,
   });
 });
 

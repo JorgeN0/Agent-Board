@@ -240,7 +240,9 @@ function handle({ id, method, params, result, error }) {
     const modelProvider = process.env.CODEX_FAKE_PROVIDER || params.modelProvider || 'openai';
     const kept = method === 'thread/start' ? sticky(threadId, {}) : sticky(params.threadId);
     if (method === 'thread/fork') sticky(threadId, kept);
-    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...kept } });
+    const { approvalPolicy, approvalsReviewer } = params; // It reports what it was started with.
+    const given = { ...(approvalPolicy && { approvalPolicy }), ...(approvalsReviewer && { approvalsReviewer }) };
+    send({ id, result: { thread: { id: threadId }, model: params.model, modelProvider, ...CONFIG, ...given, ...kept } });
   } else if (method === 'model/list') {
     send({ id, result: { data: MODELS, nextCursor: null } });
   } else if (method === 'skills/list') {

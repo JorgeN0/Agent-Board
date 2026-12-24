@@ -13,7 +13,7 @@ function run(cwd, ...args) {
 /** Makes a throwaway repo on branch "main" with one commit. Removed when the test ends. */
 function makeRepo(t, files = { 'a.txt': 'one\n' }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-')));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })); // A program may still write there.
   const main = path.join(root, 'project');
   fs.mkdirSync(main);
   run(main, 'init', '-q', '-b', 'main');

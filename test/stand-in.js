@@ -305,4 +305,10 @@ function fakeChats() {
   return fake;
 }
 
+// No test may reach the Ollama of this computer.
+const ollama = require('../lib/ollama');
+for (const name of ['listModels', 'makeRoom', 'removeCopies']) {
+  ollama[name] = async () => { throw new Error('Ollama is not running on this computer.'); };
+}
+
 module.exports = { start, Panel, fakeChats };

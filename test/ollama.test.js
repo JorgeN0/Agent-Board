@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { listModels, PROVIDER } = require('../lib/ollama');
+const { listModels, copyOf, makeRoom, removeCopies, PROVIDER, ROOM } = require('../lib/ollama');
 
 /** A stand-in for Ollama on a free port, which answers in the given way. */
 async function serve(t, answer) {
@@ -77,4 +77,82 @@ test('not running is a clear message', async () => {
   const { port } = server.address();
   await new Promise((resolve) => server.close(resolve));
   await assert.rejects(listModels(port), /Ollama is not running/);
+});
+
+/** A stand-in that answers by address, and writes down what it was sent. */
+async function serveApi(t, answers) {
+  const got = [];
+  const server = http.createServer((request, response) => {
+    let text = '';
+    request.on('data', (chunk) => { text += chunk; });
+    request.on('end', () => {
+      got.push([request.method, request.url, ...(text ? [JSON.parse(text)] : [])]);
+      const [status, body] = answers[request.url] || [404, 'not found'];
+      response.writeHead(status);
+      response.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return { port: server.address().port, got };
+}
+
+const holds = (length) => [200, { model_info: { 'general.architecture': 'qwen', 'qwen.context_length': length } }];
+
+test('the copies are not listed', async (t) => {
+  const models = [{ name: 'agent-board/qwen:latest' }, { name: 'qwen:latest' }];
+  const { port } = await serveApi(t, { '/api/tags': [200, { models }] });
+  assert.deepEqual((await listModels(port)).map((one) => one.id), ['qwen:latest']);
+});
+
+test('the name of a copy has one "/"', () => {
+  assert.equal(copyOf('qwen:7b'), 'agent-board/qwen:7b');
+  assert.equal(copyOf('x/y:tag'), 'agent-board/x-y:tag');
+  assert.equal(copyOf('hf.co/x/y:tag'), 'agent-board/hf.co-x-y:tag');
+});
+
+test('making room asks what the model can hold, then makes its copy', async (t) => {
+  const { port, got } = await serveApi(t, { '/api/show': holds(ROOM), '/api/create': [200, { status: 'success' }] });
+  await makeRoom('x/y:tag', port);
+  assert.equal(ROOM, 32768);
+  assert.deepEqual(got, [
+    ['POST', '/api/show', { model: 'x/y:tag' }],
+    ['POST', '/api/create', { model: 'agent-board/x-y:tag', from: 'x/y:tag', parameters: { num_ctx: 32768 }, stream: false }],
+  ]);
+});
+
+test('a model that holds too little is refused, and nothing is made', async (t) => {
+  const { port, got } = await serveApi(t, { '/api/show': holds(32767) });
+  await assert.rejects(makeRoom('tiny', port), /"tiny" can only keep 32,767 tokens in mind, and 32,768 are needed\. Choose another one\./);
+  assert.deepEqual(got.map(([, url]) => url), ['/api/show']);
+});
+
+test('removing the copies deletes them and nothing else', async (t) => {
+  const models = [{ name: 'agent-board/a:latest' }, { name: 'qwen' }, { name: 'me/agent-board/x' }, { name: 'agent-boards' }, { name: 'agent-board/b' }, null];
+  const { port, got } = await serveApi(t, { '/api/tags': [200, { models }], '/api/delete': [200] });
+  await removeCopies(port);
+  assert.deepEqual(got, [
+    ['GET', '/api/tags'],
+    ['DELETE', '/api/delete', { model: 'agent-board/a:latest' }],
+    ['DELETE', '/api/delete', { model: 'agent-board/b' }],
+  ]);
+});
+
+test('without copies nothing is deleted', async (t) => {
+  const { port, got } = await serveApi(t, { '/api/tags': [200, { models: [{ name: 'qwen' }] }] });
+  await removeCopies(port);
+  assert.deepEqual(got, [['GET', '/api/tags']]);
+});
+
+test('an error status rejects', async (t) => {
+  const copies = [200, { models: [{ name: 'agent-board/a' }] }];
+  for (const [answers, run] of [
+    [{}, (port) => makeRoom('a', port)],
+    [{ '/api/show': holds(ROOM), '/api/create': [500, {}] }, (port) => makeRoom('a', port)],
+    [{ '/api/tags': [500, {}] }, removeCopies],
+    [{ '/api/tags': copies, '/api/delete': [500, {}] }, removeCopies],
+  ]) {
+    const { port } = await serveApi(t, answers);
+    await assert.rejects(run(port), /status (404|500)/);
+  }
 });

@@ -48,16 +48,16 @@ ${waits ? 'setInterval(() => {}, 1000);' : `process.exit(${code});`}
 }
 
 /** `checks` says what the check of an agent finds. No program is installed unless `installed` names it. */
-function open(t, { installed = ['claude', 'astra'], checks = {}, saved, answer, logins = {} } = {}) {
+function open(t, { installed = ['claude', 'astra'], checks = {}, saved, answer, logins = {}, removing } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-board-connect-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })); // A program may still write there.
   const at = (id) => (installed.includes(id) ? program(dir, id, logins[id]) : `/nowhere/${id}`);
   const settings = {
     claudePath: at('claude'), codexPath: at('astra'),
     programs: Object.fromEntries(['gemini', 'grok', ...EXTRAS].map((id) => [id, at(id)])),
   };
   const host = {
-    posted: [], asked: [], links: [], checked: [], changes: 0,
+    posted: [], asked: [], links: [], checked: [], removed: [], changes: 0,
     memory: new Map(saved === undefined ? [] : [['agentBoard.connected', saved]]),
     record: (id) => JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8')),
     hasStarted: (id) => fs.existsSync(path.join(dir, `${id}.json`)),
@@ -77,6 +77,10 @@ function open(t, { installed = ['claude', 'astra'], checks = {}, saved, answer, 
     openLink: (address) => host.links.push(address),
     post: (message) => host.posted.push(structuredClone(message)),
     onChange: () => { host.changes += 1; },
+    removeCopies: async () => {
+      host.removed.push(host.memory.get('agentBoard.connected'));
+      await removing?.();
+    },
   });
   t.after(() => connect.dispose());
   const programs = () => host.posted.at(-1).programs;
@@ -224,9 +228,9 @@ test('switching on asks first, and only for one that is ready', async (t) => {
   const yes = open(t, { installed, answer: true });
   await yes.connect.open();
   await yes.send('on', 'gemini');
-  await yes.send('on', 'local'); // It costs nothing, so nothing is asked.
+  await yes.send('on', 'local');
   assert.deepEqual(yes.connect.available(), ['claude', 'astra', 'gemini', 'local']);
-  assert.deepEqual([yes.host.asked.length, yes.host.changes, yes.one('gemini').isOn], [1, 2, true]);
+  assert.deepEqual([yes.host.asked.length, yes.host.changes, yes.one('gemini').isOn], [2, 2, true]);
   await yes.send('off', 'gemini');
   assert.deepEqual(yes.connect.available(), ['claude', 'astra', 'local']);
 });
@@ -258,3 +262,24 @@ test('nothing is posted while the page is closed', async (t) => {
   await send('check', 'claude');
   assert.equal(host.posted.length, posted);
 });
+
+test('Local asks too, and says what it adds to Ollama', async (t) => {
+  const no = open(t);
+  await no.connect.open();
+  await no.send('on', 'local');
+  assert.equal(no.host.asked.length, 1);
+  assert.match(no.host.asked[0].detail, /copy with more room.*"agent-board\/".*Turning this off deletes the copies/s);
+  assert.deepEqual([no.one('local').isOn, no.host.memory.size, no.host.changes, no.host.removed], [false, 0, 0, []]);
+});
+
+for (const [name, removing] of [['', undefined], [', also when that fails', async () => { throw new Error('Ollama is not running'); }]]) {
+  test(`switching Local off removes the copies${name}`, async (t) => {
+    const { connect, send, one, host } = open(t, { saved: ['local', 'gemini'], removing });
+    await connect.open();
+    await send('off', 'gemini');
+    assert.deepEqual(host.removed, []);
+    await send('off', 'local');
+    assert.deepEqual(host.removed, [[]]);
+    assert.deepEqual([one('local').isOn, connect.available(), host.changes], [false, ['claude', 'astra'], 2]);
+  });
+}

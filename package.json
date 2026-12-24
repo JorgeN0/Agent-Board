@@ -1,8 +1,8 @@
 {
   "name": "agent-board",
   "displayName": "Agent Board",
-  "description": "Run two coding agents on one Git project, each in its own folder and branch.",
-  "version": "0.3.0",
+  "description": "Run several coding agents on one Git project, each in its own folder and branch.",
+  "version": "0.4.0",
   "publisher": "local",
   "private": true,
   "license": "MIT",
