@@ -94,6 +94,7 @@
   let width = 0;
   let isNew = true; // The lines have not been seen yet.
   const lines = new Map(); // agent -> what is drawn of it
+  let fades = 0; // Every fade has an id of its own, also after a line has gone.
 
   const svg = (tag, className) => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -181,14 +182,15 @@
     const node = svg('g', 'workline');
     node.setAttribute('data-agent', id);
     const fade = svg('linearGradient');
-    fade.setAttribute('id', `work-${lines.size}`);
+    fades += 1;
+    fade.setAttribute('id', `work-${fades}`);
     for (const [name, value] of [['x1', 0], ['y1', 0], ['x2', 0], ['y2', 1]]) fade.setAttribute(name, String(value));
     const from = svg('stop', 'from');
     const to = svg('stop', 'to');
     to.setAttribute('offset', '1');
     fade.append(from, to);
     const area = svg('path', 'area');
-    area.setAttribute('fill', `url(#work-${lines.size})`);
+    area.setAttribute('fill', `url(#work-${fades})`);
     const [glow, core, spark] = ['glow', 'core', 'spark'].map((name) => svg('path', name));
     spark.setAttribute('data-agent', id);
     const dot = h('span', 'workdot');
@@ -305,12 +307,12 @@
       lines.delete(id);
     }
     const drawn = ids.map(lineOf);
+    ui.arrange(legend, drawn.map((line) => line.chip));
     drawn.forEach((line, i) => {
       const id = ids[i];
       const total = values.get(id).reduce((sum, steps) => sum + steps, 0);
       if (line.node.parentNode !== sheet) sheet.append(line.node);
       if (line.dot.parentNode !== dots) dots.append(line.dot);
-      if (line.chip.parentNode !== legend) legend.append(line.chip);
       const isBusy = data.busy.includes(id);
       const isDim = !!only && only !== id;
       line.node.setAttribute('class', isDim ? 'workline dim' : 'workline');

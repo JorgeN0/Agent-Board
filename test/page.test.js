@@ -2662,6 +2662,18 @@ test('a later message replaces the numbers of its minutes and keeps the others',
   assert.deepEqual(chipsOf(page), ['Codex: 4 steps in the last hour'], 'another project begins from nothing');
 });
 
+test('an agent that joins or leaves the graph takes its place, its chip and its own fade', () => {
+  const now = minuteNow();
+  const page = withWork({ minutes: { astra: { [now]: 1 }, gemini: { [now]: 1 } } });
+  page.host({ type: 'work', now: Date.now(), isAll: false, minutes: { claude: { [now]: 1 } }, hours: {}, busy: [] });
+  assert.deepEqual(chipsOf(page).map((label) => label.split(':')[0]), ['Claude', 'Codex', 'Gemini']);
+  page.host({ type: 'work', now: Date.now(), isAll: true, minutes: { gemini: { [now]: 1 } }, hours: {}, busy: [] });
+  page.host({ type: 'work', now: Date.now(), isAll: true, minutes: { gemini: { [now]: 1 }, claude: { [now]: 1 } }, hours: {}, busy: [] });
+  assert.deepEqual(chipsOf(page).map((label) => label.split(':')[0]), ['Claude', 'Gemini']);
+  const fills = page.$('.worklines').children.map((line) => line.querySelector('.area').getAttribute('fill'));
+  assert.equal(new Set(fills).size, 2, String(fills));
+});
+
 test('one agent can be looked at alone, and the arrow keys read the graph out', () => {
   const now = minuteNow();
   const page = withWork({ minutes: { claude: { [now]: 6 }, astra: { [now]: 1, [now - 40]: 2 } } });
