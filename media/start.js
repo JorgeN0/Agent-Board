@@ -9,7 +9,8 @@
 
   /**
    * `about()` returns what each agent offers, `agents()` those that can be picked and `others()` those
-   * that can be turned on. `draft` keeps the text across reloads, and `memory` who was chosen.
+   * that can be turned on. `draft` keeps the text across reloads, and `memory` who was chosen,
+   * with the model and effort.
    */
   function startPage({ about, agents, others, draft, memory }) {
     const byId = (id) => document.getElementById(id);
@@ -33,6 +34,7 @@
     who = { ...who, ids: who.ids || [], several: !!(who.several ?? who.compare), together: who.together ?? !who.compare };
     let last = ''; // Who was chosen when the options were last looked at.
     let options = { model: null, effort: null, mode: null };
+    let pending = null; // What was picked before the page was made again, until the models are known.
     let sent = false; // A task is being made.
     let waiting = ''; // The agent that is being turned on.
     let scrolled = 0; // Where the list was.
@@ -65,7 +67,9 @@
         };
       },
       set: (next) => {
+        const isPick = next.model !== options.model || next.effort !== options.effort;
         options = next;
+        if (isPick) keep();
         paint();
       },
       turnOn: (id) => turnOn(id),
@@ -73,6 +77,7 @@
       other: (id, chosenModel) => {
         choose({ one: id });
         options = { ...options, model: chosenModel };
+        keep();
         picks.draw();
       },
     });
@@ -208,13 +213,38 @@
       cost.textContent = many ? price(ids) : '';
     }
 
+    /** Saves what the user picked, without the mode: that is for one chat. */
+    function keep() {
+      pending = null;
+      who = { ...who, picked: { of: chosen().join(), model: options.model, effort: options.effort } };
+      memory.set(who);
+    }
+
+    /** Puts back what was picked, as far as it is still offered. */
+    function restore() {
+      if (!pending || pending.of !== chosen().join()) return;
+      const models = modelsOf(pending.of);
+      if (!models.length) return;
+      const model = models.find((m) => m.id === pending.model)?.id ?? null;
+      const effort = ui.modelFor(models, { model })?.efforts?.find((id) => id === pending.effort) ?? null;
+      options = { ...options, model, effort };
+      pending = null;
+    }
+
     /** Model and effort belong to one agent, and a mode may not be offered by the new ones. */
     function settle() {
       const now = chosen().join();
-      if (now === last || !now) return;
+      if (!now) return;
+      if (now === last) return restore();
       const was = options.mode;
-      if (last) options = { model: null, effort: null, mode: was };
+      if (last) {
+        options = { model: null, effort: null, mode: was };
+        pending = null;
+        who = { ...who, picked: undefined };
+        memory.set(who);
+      } else if (who.picked?.of === now && chosen().length === 1) pending = who.picked;
       last = now;
+      restore();
       note.hidden = !was || picks.offers(was);
       if (!note.hidden) {
         options.mode = null;
@@ -329,6 +359,7 @@
       },
       /** What can be picked has changed, or what it offers. */
       draw() {
+        restore();
         drawWho();
         picks.draw();
         enable();
