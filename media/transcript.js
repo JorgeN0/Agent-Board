@@ -118,6 +118,8 @@
       const known = type === 'user' && event.id !== undefined && find('user', event.id);
       if (known) changed.push(Object.assign(known, event));
       else add({ ...event }, type === 'user' && event.id !== undefined ? `user ${event.id}` : undefined);
+    } else if (type === 'changes') {
+      add({ ...event });
     } else if (type === 'agent') {
       // Another agent goes on. The session was that of the one before, and its ids may come again.
       closePlan();

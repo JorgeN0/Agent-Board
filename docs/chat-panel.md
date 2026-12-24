@@ -13,7 +13,7 @@ The rules in CLAUDE.md apply everywhere.
 | File | Does |
 |---|---|
 | `lib/claude-session.js`, `lib/codex-session.js` | One program's protocol. No other file knows it |
-| `lib/conversation.js` | Keeps and saves the events, starts and ends the program, queues messages, takes checkpoints |
+| `lib/conversation.js` | Keeps and saves the events, starts and ends the program, queues messages, takes checkpoints, makes the card of what an answer changed |
 | `lib/chat.js` | The set of chats, `mayStart`, what a page is told, what the board may ask for |
 | `lib/chat-actions.js` | What the user does in a page |
 | `lib/chat-agents.js` | What is true per agent and not per chat: what its program offers, and the limits |
@@ -85,6 +85,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
 | `{type:'agent', agent, label, from, fromLabel, text, unseen?}` | Added by the host: another agent goes on. `unseen`: the one before had not got the conversation |
 | `{type:'check', id, kind, status, command, output, seconds, note?, tree?}` | Added by the host: a command of the user. `kind`: `checks`, `setup`. `status`: `running`, `passed`, `failed`, `stopped`. Each update has all fields |
+| `{type:'changes', id, message, from, to, files, added, removed, more?}` | Added by the host: what a turn changed, see below. `message`: the `user` event that began the turn. `from`, `to`: the checkpoints before and after it. `files`: `[{path, status, added?, removed?, note?}]`, at most 200; `more` is how many are left out. `added` and `removed` count all files |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
 | `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |
@@ -119,6 +120,7 @@ Host to page:
 | `{type:'insert', key, text, images?}` | Put this into the message box. `images`: `[{name, mime, data}]` |
 | `{type:'notSent', key, text}` | The box gets the message back |
 | `{type:'completions', key, seq, items:[{label, insert, detail}]}` | Files for `@` |
+| `{type:'turnDiff', key, id, path, diff?, note?}` | The answer to `turnDiff` |
 | `{type:'agents', agents, offers, others}` | The set of agents changed while a chat or the start page is shown. The conversation stays. `others`: `[{id, label}]`, on this computer but not turned on; `init` has it too |
 | `{type:'used', id}` | The answer to `connect` with name `use`: the page stops waiting, and picks the agent if it is on now |
 | `{type:'prompts', prompts:[{name, text}]}` | The saved prompts, when they have changed. `init` has them too |
@@ -133,6 +135,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'prompts', name, text?}` | `save` (with what is in the box) or `remove`. The host asks for the name, or which one. The `key` does not matter |
 | `{type:'setOptions', options}` | Changed model and effort become the agent's default for new chats. The mode does not |
 | `{type:'complete', seq, query}` | Ask for files |
+| `{type:'turnDiff', id, path}` | A file of a card of changes was unfolded. The host takes the copies from the card `id` in its own log, never from the page |
 | `{type:'queue', name, id}` | `remove`, `edit` (answered with `insert`), `sendNow` |
 | `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
 | `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
@@ -197,7 +200,8 @@ Page to host:
 
 All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no shell, four at a time. Commands that touch an index only get a copy (`withIndexCopy`).
 
-- **Checkpoint** (`lib/checkpoints.js`): taken before each message of a work chat. A commit on no branch, under `refs/agent-board/`, of all files that are not ignored. No hooks run. The last 50 per folder are kept. Skipped when the new files are over 200 MB. A failure never stops the message.
+- **Checkpoint** (`lib/checkpoints.js`): taken before each message of a work chat, and after each turn. If the files are those of the newest checkpoint, that one is used, so the copy after a turn is also the one before the next message. A commit on no branch, under `refs/agent-board/`, of all files that are not ignored. No hooks run. The last 50 per folder are kept. Skipped when the new files are over 200 MB. A failure never stops the message.
+- **What an answer changed**: when a turn ends (done, stopped or failed), or the program does, `conversation.js` saves the files and compares them with the checkpoint of the message that began the turn (not one that joined it). No difference, no checkpoint before, a review or a compaction: no card, and an error here is silent. No message leaves in that folder and no undo begins until the copy is made. A message that joined a turn and then gets one of its own is compared from the copy between them. The card shows both sides from Git, so later changes, commits and renamed branches change nothing. Another agent is not told of it, and the saved Markdown gets one line.
 - **Undo** asks first, needs every agent in the folder to be idle, and saves a checkpoint of the present files (a note offers to get them back). It refuses to overwrite an ignored file. HEAD, branches, the index and ignored files stay. No popup afterwards. The agent, not the chat bubble, gets a sentence about it with the next message.
 - **Merge** (`lib/finish.js`): checks that both folders are on the expected branches, nothing is uncommitted or half done, and `merge-tree` finds no conflict. After the user agrees it checks again, then merges that commit with `--no-ff`. A failed merge is aborted.
 - **Removal**: only a task whose commits are all in the base branch. The user sees the ignored files that will be lost. After checking again: `worktree remove` and `branch -d`, without force, then the checkpoint refs.

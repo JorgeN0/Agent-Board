@@ -1989,3 +1989,57 @@ test('a box for several lines: Shift+Enter is a new line, Enter answers', () => 
   page.key('Enter');
   assert.deepEqual(page.last(), { type: 'dialog', id: 'n', value: 'npm test' });
 });
+
+const changed = (path, added, removed, more) => ({ path, status: 'M', added, removed, ...more });
+const card = (files, more) => ({ type: 'changes', id: 'c1', message: 'u1', from: 'a', to: 'b', files, added: 42, removed: 7, ...more });
+const cardRows = (page) => page.$$('.turnchanges .changed');
+const isOpen = (row) => row.querySelector('.toggle').getAttribute('aria-expanded') === 'true';
+
+test('the card of an answer: totals in words, small files open, and its buttons', () => {
+  const page = open();
+  page.event(card([
+    changed('a.js', 30, 7), { path: 'logo.png', status: 'A', note: 'This file is not text.' }, changed('b.js', 40, 0), changed('c.js', 1, 0),
+  ], { more: 2 }));
+  assert.equal(page.$('.turnchanges .sr').textContent, '6 files changed, 42 lines added, 7 removed');
+  assert.equal(page.$('.cardtotal').querySelector('strong').textContent, '6 files changed');
+  const rows = cardRows(page);
+  assert.deepEqual(rows.map(isOpen), [true, false, false, false], 'files in order while the lines stay under 80');
+  assert.deepEqual(rows[2].querySelector('.counts').textContent, '+40−0');
+  assert.match(page.$('.turnchanges').textContent, /and 2 more files, not listed here/);
+  assert.deepEqual(page.sent.filter((m) => m.type === 'turnDiff'), [{ type: 'turnDiff', key: 'k', id: 'c1', path: 'a.js' }]);
+
+  const [all, undo] = page.$$('.turnchanges .choices button');
+  all.click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'reviewChanges' });
+  undo.click();
+  assert.deepEqual(page.last(), { type: 'undo', key: 'k', id: 'u1' });
+
+  rows[1].querySelector('.toggle').click();
+  assert.match(rows[1].textContent, /This file is not text/);
+});
+
+test('the lines of a card have their numbers, and what the user unfolds stays while words arrive', () => {
+  const page = open();
+  page.event(card([changed('a.js', 100, 0), changed('b.js', 1, 1)]));
+  const [first, second] = cardRows(page);
+  assert.equal(isOpen(second), false);
+  second.querySelector('.toggle').click();
+  page.host({ type: 'turnDiff', key: 'other', id: 'c1', path: 'b.js', diff: '@@ -1 +1 @@\n+no' });
+  page.host({ type: 'turnDiff', key: 'k', id: 'c1', path: 'b.js', diff: '@@ -4,3 +4,3 @@\n one\n-two\n+<b>\n last' });
+  assert.deepEqual(second.querySelectorAll('.line').map((n) => n.dataset.line), [undefined, '4', '5', '5', '6']);
+  assert.equal(second.querySelectorAll('.line.add')[0].textContent, '+<b>');
+  page.event({ type: 'text', id: 't', delta: 'more words' });
+  assert.equal(cardRows(page)[1], second);
+  assert.equal(isOpen(second), true);
+  assert.equal(isOpen(first), false);
+  second.querySelector('.toggle').click();
+  second.querySelector('.toggle').click();
+  assert.equal(page.sent.filter((m) => m.type === 'turnDiff').length, 1, 'asked once');
+});
+
+test('the saved file says what an answer changed, and another agent is not told', () => {
+  const events = [{ type: 'user', id: 'u1', text: 'go' }, card([changed('a.js', 42, 7)])];
+  assert.match(require('../lib/chat-content').toMarkdown(events, { title: 't', label: 'Claude' }), /\n_1 file changed: 42 lines added, 7 removed\._\n/);
+  assert.equal(require('../lib/handover').conversationText(events), 'User: go');
+  assert.deepEqual(run(...events).entries.map((e) => e.type), ['user', 'changes']);
+});

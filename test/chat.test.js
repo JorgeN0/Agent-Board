@@ -2645,3 +2645,201 @@ test('in terminal mode the setup has no card, and a description that was not sen
   assert.equal(board.asked.at(-1).value, 'Do it');
   assert.equal(board.terminals.length, 1);
 });
+
+// ---------------------------------------------------------------------------------------------
+// What an answer changed
+
+const gitLibrary = require('../lib/git');
+const cardsOf = (page) => shown(page).entries.filter((e) => e.type === 'changes');
+const cardNames = (card) => card.files.map((file) => `${file.status} ${file.path}`).sort();
+const aCard = (page, n = 1) => until(() => cardsOf(page).length >= n && cardsOf(page), 'the card of changes');
+const lines = (page, id, file) => page.tell({ type: 'turnDiff', id, path: file })
+  .then(() => page.posted.findLast((m) => m.type === 'turnDiff' && m.path === file));
+
+/** A turn that is at work, in which the test itself writes the files. */
+async function atWork(t, text = 'slow please') {
+  const opened = open(t);
+  const page = await newTask(opened.board, 'Claude', text);
+  await until(() => page.events('text').length, 'the first word');
+  return { ...opened, page };
+}
+
+async function stopped(page, folder) {
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+}
+
+test('a turn that changed files gets a card, which stays the same after commits, a new branch name and a reload', async (t) => {
+  const { board, folder, page, reload } = await atWork(t);
+  write(folder, 'a.txt', 'two\n');
+  write(folder, 'new file.txt', 'n\n');
+  await stopped(page, folder);
+  const [card] = await aCard(page);
+  assert.deepEqual(cardNames(card), ['A new file.txt', 'M a.txt']);
+  assert.deepEqual([card.added, card.removed], [2, 1]);
+  assert.equal(card.message, userEvents(page)[0].id);
+  assert.equal(card.from, userEvents(page)[0].checkpoint);
+  const diff = '@@ -1 +1 @@\n-one\n+two';
+  assert.equal((await lines(page, card.id, 'a.txt')).diff, diff);
+  assert.equal(await lines(page, card.id, '../project/a.txt'), undefined, 'only files of the card');
+
+  write(folder, 'a.txt', 'three\n');
+  run(folder, 'commit', '-q', '-am', 'by the agent');
+  run(folder, 'branch', '-m', 'claude/renamed');
+  assert.equal((await lines(page, card.id, 'a.txt')).diff, diff);
+
+  const after = await reload();
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  assert.deepEqual(cardsOf(after.sideBar), [card]);
+  assert.equal((await lines(after.sideBar, card.id, 'a.txt')).diff, diff);
+
+  after.answers = ['Change Files Back'];
+  await after.sideBar.tell({ type: 'undo', id: card.message });
+  assert.equal(fs.readFileSync(path.join(folder, 'a.txt'), 'utf8'), 'one\n');
+  assert.equal(fs.existsSync(path.join(folder, 'new file.txt')), false);
+  assert.equal(board.errors.length + after.errors.length, 0);
+});
+
+test('no card without a change or in a review, and the copy after a turn is the one before the next message', async (t) => {
+  const { board, folder, main } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'edit the file' });
+  const ask = await asked(page);
+  await page.tell({ type: 'send', text: 'and on' }); // Waits, and goes as soon as the turn ends.
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await turnEnds(page, 3);
+  await isIdle('claude', folder);
+  const [first, second, third] = userEvents(page);
+  const [card] = await aCard(page);
+  assert.equal(cardsOf(page).length, 1);
+  assert.equal(card.message, second.id);
+  assert.equal(third.checkpoint, card.to);
+  assert.equal(second.checkpoint, first.checkpoint, 'nothing changed in the first turn');
+  const order = shown(page).entries.filter((e) => e.type === 'changes' || e.type === 'user').map((e) => e.id);
+  assert.deepEqual(order, [first.id, second.id, card.id, third.id]);
+  assert.equal(run(main, 'for-each-ref', '--format=%(objectname)', 'refs/agent-board/').split('\n').length, 2);
+
+  // Undo to before the edit gives a note that names the same copy as the last message: it is still the undo's.
+  board.answers = ['Change Files Back'];
+  await page.tell({ type: 'undo', id: card.message });
+  const note = shown(page).entries.findLast((e) => e.undo);
+  assert.equal(note.undo, third.checkpoint);
+  board.answers = [undefined];
+  await page.tell({ type: 'undo', id: note.undo });
+  assert.match(board.asked.at(-1).message, /Get the files back/);
+
+  write(folder, 'a.txt', 'something to review\n');
+  await page.tell({ type: 'action', name: 'handOver' });
+  const review = () => chatOf('astra', folder, true);
+  await until(() => review()?.status() === 'needs you', 'the review to ask');
+  const [asks] = transcript.openAsks(shown(page));
+  write(folder, 'a.txt', 'changed during the review\n');
+  await page.tell({ type: 'answer', id: asks.id, choice: 'deny' });
+  await until(() => review().status() === 'idle', 'the end of the review');
+  await sleep(100);
+  assert.equal(review().log().events().some((e) => e.type === 'changes'), false);
+});
+
+test('a message that joined the turn does not start a new count', async (t) => {
+  const { folder, page } = await atWork(t);
+  write(folder, 'first.txt', 'x\n');
+  await page.tell({ type: 'send', text: 'also this' });
+  await page.tell({ type: 'queue', name: 'sendNow', id: inQueue(page)[0].id });
+  write(folder, 'second.txt', 'x\n');
+  await stopped(page, folder);
+  const [card] = await aCard(page);
+  assert.equal(userEvents(page).length, 2);
+  assert.equal(card.message, userEvents(page)[0].id);
+  assert.deepEqual(cardNames(card), ['A first.txt', 'A second.txt']);
+});
+
+test('a program that crashed, and a turn during which the agent was switched, still get their card', async (t) => {
+  const { folder, page, pids } = await atWork(t);
+  write(folder, 'first.txt', 'x\n');
+  process.kill(pids()[0], 'SIGKILL');
+  const [crashed] = await aCard(page);
+  assert.deepEqual(cardNames(crashed), ['A first.txt']);
+
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => chatOf('claude', folder).status() === 'working' && pids().length === 2, 'the next turn');
+  await until(() => userEvents(page).length === 2, 'the next message');
+  write(folder, 'second.txt', 'x\n');
+  t.mock.method(require('../lib/dialogs'), 'confirm', async () => 'Stop and Switch');
+  await switchTo(page, 'astra');
+  const cards = await aCard(page, 2);
+  assert.deepEqual(cardNames(cards[1]), ['A second.txt']);
+  assert.equal(cards[1].message, userEvents(page)[1].id);
+  const kinds = shown(page).entries.map((e) => e.type);
+  assert.ok(kinds.lastIndexOf('changes') < kinds.indexOf('agent'));
+});
+
+test('the next message waits for the copy after the turn, Stop still works, and a failure of Git shows nothing', async (t) => {
+  const { folder, page, told } = await atWork(t);
+  const { filesBetween } = gitLibrary;
+  let release;
+  let isBroken = false;
+  t.mock.method(gitLibrary, 'filesBetween', async (...args) => {
+    if (isBroken) throw new Error('Git broke');
+    await new Promise((resolve) => { release = resolve; });
+    return filesBetween(...args);
+  });
+  write(folder, 'first.txt', 'x\n');
+  await stopped(page, folder);
+  await until(() => release, 'the copy');
+
+  const early = page.tell({ type: 'send', text: 'much too early' });
+  await until(() => chatOf('claude', folder).status() === 'working', 'the message to be on its way');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  const later = page.tell({ type: 'send', text: 'after the copy' });
+  await sleep(100);
+  assert.doesNotMatch(told(), /after the copy/);
+  release();
+  await Promise.all([early, later]);
+  await until(() => /after the copy/.test(told()), 'the message');
+  assert.doesNotMatch(told(), /much too early/);
+  assert.equal(cardsOf(page).length, 1);
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+
+  isBroken = true;
+  await page.tell({ type: 'send', text: 'edit it' });
+  const ask = await asked(page);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await isIdle('claude', folder);
+  await page.tell({ type: 'send', text: 'still there' });
+  await until(() => /still there/.test(told()), 'the message');
+  assert.equal(cardsOf(page).length, 1);
+  assert.equal(shown(page).entries.some((e) => /Git broke/.test(e.text || '')), false);
+});
+
+test('a card whose copies Git has thrown away says so', async (t) => {
+  const { folder, main, page } = await atWork(t);
+  write(folder, 'a.txt', 'two\n');
+  await stopped(page, folder);
+  const [card] = await aCard(page);
+  for (const ref of run(main, 'for-each-ref', '--format=%(refname)', 'refs/agent-board/').split('\n')) run(main, 'update-ref', '-d', ref);
+  run(main, 'gc', '-q', '--prune=now');
+  assert.equal((await lines(page, card.id, 'a.txt')).note, 'This copy of the files is gone. Agent Board keeps the last 50 of each task.');
+});
+
+test('a message that joined a turn and then got one of its own: each turn has its card', async (t) => {
+  const gemini = geminiProgram(t);
+  const { board, folder } = withGemini(t, { programs: { gemini: gemini.file } });
+  const page = await newTask(board, 'Gemini', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'slow again' });
+  await page.tell({ type: 'queue', name: 'sendNow', id: inQueue(page)[0].id });
+  write(folder, 'first.txt', 'x\n');
+  await page.tell({ type: 'stop' });
+  await aCard(page);
+  await until(() => chatOf('gemini', folder).status() === 'working', 'the turn of the second message');
+  await sleep(300);
+  write(folder, 'second.txt', 'x\n');
+  await page.tell({ type: 'stop' });
+  await isIdle('gemini', folder);
+  const cards = await aCard(page, 2);
+  assert.deepEqual(cards.map(cardNames), [['A first.txt'], ['A second.txt']]);
+  assert.deepEqual(cards.map((card) => card.message), userEvents(page).map((e) => e.id));
+});

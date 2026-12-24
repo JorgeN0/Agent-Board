@@ -6,9 +6,11 @@
   const ui = window.AgentBoardUI;
   const {
     h, icon, button, iconButton, post, ICONS, visible, pathButton, setText, patch, renderMarkdown, diffLines, diffs, warnings,
-    disclosure,
+    disclosure, fileRow,
   } = ui;
   const OPEN_DIFF_LINES = 20;
+  const OPEN_CARD_LINES = 80; // Small changes of an answer are open from the start, up to this many lines.
+  const AROUND = 6; // The unchanged lines that are shown around a change.
   const IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,/;
 
   function thinkingView(entry) {
@@ -122,6 +124,52 @@
         } else node.append(head, list);
       },
     };
+  }
+
+  const rows = new Map(); // card and path -> its row, which waits for the lines
+  window.addEventListener('message', ({ data }) => {
+    if (data.type === 'init') rows.clear();
+    else if (data.type === 'turnDiff' && data.key === ui.key) rows.get(JSON.stringify([data.id, data.path]))?.fill(data);
+  });
+
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+  /** What one answer changed. It is made once: what the user unfolds stays. */
+  function changesView(entry) {
+    const node = h('section', 'turnchanges');
+    const { files = [], more = 0, added, removed } = entry;
+    const head = h('div', 'cardtotal');
+    const title = `${plural(files.length + more, 'file')} changed`;
+    const shown = [h('strong', '', title), h('span', 'added', `+${added}`), h('span', 'removed', `−${removed}`)];
+    for (const part of shown) part.setAttribute('aria-hidden', 'true');
+    head.append(...shown, h('span', 'sr', `${title}, ${plural(added, 'line')} added, ${removed} removed`));
+    const list = h('ul');
+    const small = [];
+    let lines = 0;
+    for (const file of files) {
+      const row = fileRow(file, () => post('turnDiff', { id: entry.id, path: file.path }));
+      rows.set(JSON.stringify([entry.id, file.path]), row);
+      list.append(row.box);
+      if (file.note) continue;
+      lines += file.added + file.removed + AROUND;
+      if (lines < OPEN_CARD_LINES) small.push(row);
+    }
+    const actions = h('div', 'choices');
+    const undo = button('secondary', 'Undo', () => post('undo', { id: entry.message }));
+    undo.title = 'Change the files back to how they were before this answer';
+    actions.append(button('secondary', 'All changes of this task', () => post('action', { name: 'reviewChanges' })), undo);
+    node.append(head, list, ...(more ? [h('p', 'muted', `and ${plural(more, 'more file')}, not listed here`)] : []), actions);
+    const open = () => small.forEach((row) => row.set(true));
+    // Only a card that comes into view reads its files: a long conversation has many.
+    if (window.IntersectionObserver) {
+      const seen = new window.IntersectionObserver((found) => {
+        if (!found.some((one) => one.isIntersecting)) return;
+        seen.disconnect();
+        open();
+      }, { rootMargin: '200px' });
+      seen.observe(node);
+    } else open();
+    return { node, update() {} };
   }
 
   let latestUndo; // Only the last undo can be taken back.
@@ -305,7 +353,7 @@
   ui.createView = (entry) => {
     const make = {
       user: userView, text: answerView, thinking: thinkingView, tool: toolView, plan: planView, ask: ui.askView,
-      compact: compactView, check: checkView,
+      compact: compactView, check: checkView, changes: changesView,
     }[entry.type] || lineView;
     return make(entry);
   };

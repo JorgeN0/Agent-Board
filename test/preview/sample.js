@@ -26,6 +26,12 @@
     { type: 'tool', id: 't3', kind: 'command', title: 'Run npm test', detail: 'npm test', status: 'failed', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1' },
     { type: 'check', id: 'c1', kind: 'setup', status: 'passed', command: 'npm ci', output: 'added 120 packages in 8s\n', seconds: 9 },
     { type: 'check', id: 'c2', kind: 'checks', status: 'failed', command: 'npm test\nnpm run lint', note: '"npm test" ended with exit code 1.', output: '✖ submits once (4.1ms)\n  AssertionError: 0 !== 1\n<img src=x onerror=alert(1)>\n', seconds: 74 },
+    { type: 'changes', id: 'card', message: 'u1', from: 'a', to: 'b', added: 14, removed: 3, files: [
+      { path: 'src/login.js', status: 'M', added: 1, removed: 3 },
+      { path: 'test/forms/login/submits-only-once-when-enter-is-pressed.test.js', status: 'A', added: 13, removed: 0 },
+      { path: 'docs/old-notes.md', status: 'D', added: 0, removed: 90 },
+      { path: 'assets/logo.png', status: 'M', note: 'This file is not text, so its changes cannot be shown here.' },
+    ] },
     { type: 'compact', status: 'done', before: 158000, size: 200000, after: 24000 },
     { type: 'usage', used: 68000, size: 200000, compactsAt: 167000, parts: [
       { name: 'Messages', tokens: 41000 }, { name: 'System prompt', tokens: 3000 }, { name: 'Tools', tokens: 18000 }, { name: 'Memory files', tokens: 6000 },
@@ -145,6 +151,11 @@
         }, 100);
       } else if (message.type === 'connect' && message.name === 'use') {
         setTimeout(() => send({ type: 'used', id: message.id }), 1000);
+      } else if (message.type === 'turnDiff') {
+        const diff = message.path === 'src/login.js'
+          ? "@@ -12,7 +12,4 @@\n   form.addEventListener('submit', onSubmit);\n-  form.addEventListener('keydown', (event) => {\n-    if (event.key === 'Enter') onSubmit(event);\n-  });\n+  // Enter already submits a form, so no key handler is needed.\n }"
+          : `@@ -0,0 +1,13 @@\n+const test = require('node:test');\n${'+// a line of the test\n'.repeat(12)}`;
+        send({ type: 'turnDiff', key: message.key, id: message.id, path: message.path, diff });
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {

@@ -181,8 +181,11 @@
 
   const diffLines = (diff) => (diff ? diff.replace(/\n$/, '').split('\n') : []);
 
-  /** `whole` shows every line: what the user is asked to allow must all be there. */
-  function diffs(files, withPaths, whole) {
+  /**
+   * `whole` shows every line: what the user is asked to allow must all be there. `numbered` marks each
+   * line with its number in the file, a removed line with the one it had before.
+   */
+  function diffs(files, withPaths, whole, numbered) {
     const all = h('div', 'diffs');
     for (const file of files) {
       const lines = diffLines(file.diff);
@@ -203,10 +206,20 @@
         const pre = h('pre');
         pre.tabIndex = 0;
         const code = h('code');
+        let old = 1;
+        let now = 1;
         const add = (some) => {
           for (const line of some) {
             const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : line.startsWith('@@') ? 'hunk' : '';
-            code.append(h('span', `line ${kind}`, visible(line.replace(/\r$/, '')) || ' '));
+            const node = h('span', `line ${kind}`, visible(line.replace(/\r$/, '')) || ' ');
+            const hunk = numbered && kind === 'hunk' && /^@@ -(\d+)\S* \+(\d+)/.exec(line);
+            if (hunk) [old, now] = [Number(hunk[1]), Number(hunk[2])];
+            else if (numbered) {
+              node.dataset.line = String(kind === 'del' ? old : now);
+              if (kind !== 'add') old += 1;
+              if (kind !== 'del') now += 1;
+            }
+            code.append(node);
           }
         };
         add(whole ? lines : lines.slice(0, MAX_DIFF_LINES));
@@ -250,7 +263,55 @@
     return set;
   }
 
+  const STATUS = { A: 'Added', M: 'Changed', D: 'Deleted' };
+
+  /**
+   * A changed file as a row that unfolds to its changed lines. `load` asks the host for them, the first
+   * time it is opened; `fill` takes the answer. `added` and `removed` are shown if the file says them.
+   */
+  function fileRow(file, load) {
+    const box = h('li', 'changed');
+    const toggle = button('quiet toggle');
+    const status = h('span', `letter ${file.status}`, file.status);
+    status.title = STATUS[file.status] || '';
+    const counts = h('span', 'counts');
+    const count = (added, removed) => counts.replaceChildren(h('span', 'added', `+${added}`), h('span', 'removed', `−${removed}`));
+    const isCounted = file.added !== undefined && !file.note;
+    if (isCounted) count(file.added, file.removed);
+    const body = h('div', 'filebody');
+    toggle.append(icon('chevron'), status, h('span', 'sr', STATUS[file.status] || ''),
+      h('span', 'filepath', visible(file.path)), counts);
+    toggle.title = visible(file.path);
+    box.append(toggle, body);
+    let asked = false;
+    const open = () => {
+      if (asked || file.note) return;
+      asked = true;
+      body.append(h('p', 'muted', 'Loading…'));
+      load();
+    };
+    if (file.note) body.append(h('p', 'muted', visible(file.note)));
+    const set = disclosure(toggle, body, open);
+    set(false);
+    return {
+      box,
+      set,
+      text: String(file.path).toLowerCase(),
+      fill({ diff, note }) {
+        const lines = diffLines(diff);
+        body.replaceChildren(lines.length
+          ? diffs([{ path: file.path, diff }], false, false, true)
+          : h('p', 'muted', visible(note || 'No lines changed.')));
+        if (lines.length && note) body.append(h('p', 'muted', visible(note)));
+        if (lines.length && !isCounted) {
+          count(lines.filter((l) => l[0] === '+').length, lines.filter((l) => l[0] === '-').length);
+        }
+      },
+    };
+  }
+
   Object.assign(ui, {
+    fileRow,
     visible, pathButton, setText, patch, renderMarkdown, diffLines, diffs, warnings, disclosure, copyButton,
     forgetHeld: () => held.clear(),
   });

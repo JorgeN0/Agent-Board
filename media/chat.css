@@ -149,6 +149,15 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .line.add { background: var(--vscode-diffEditor-insertedTextBackground, rgba(80, 160, 60, .18)); }
 .line.del { background: var(--vscode-diffEditor-removedTextBackground, rgba(220, 60, 60, .18)); }
 .line.hunk { color: var(--muted); }
+/* The number is no part of the text: it is not copied with it. */
+.line[data-line]::before { content: attr(data-line); display: inline-block; min-width: 3ch; margin-right: 1ch; text-align: right; color: var(--muted); user-select: none; }
+
+.turnchanges { border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s2) var(--s2) 0; }
+.cardtotal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.turnchanges ul { list-style: none; margin: var(--s1) 0 0; padding: 0; border-top: 1px solid var(--line); }
+.turnchanges .filebody .diff pre { max-height: 340px; }
+.turnchanges > p { margin: var(--s1) 0 0; }
+.turnchanges > .choices { margin: var(--s2) 0; }
 
 .plan { padding: 0 2px; }
 .planhead { display: flex; justify-content: space-between; margin-bottom: 4px; }
