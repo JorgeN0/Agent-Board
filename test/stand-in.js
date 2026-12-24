@@ -206,6 +206,16 @@ function start(folder, { settings = {}, tabGroups = [], storage = '/nowhere', me
   board.focusChat = () => {
     if (board.sideBar) return board.sideBar.show();
     board.sideBar = new Panel('agentBoard.chat', 'Agent Board');
+    // VS Code's own title stays the same, so this is what the header of the page says.
+    Object.defineProperty(board.sideBar, 'title', {
+      get() {
+        const { task } = this.posted.findLast((message) => message.type === 'init') || {};
+        return task ? `${task.agentLabel}${task.isReview ? ' review' : ''} · ${task.name}` : 'Agent Board';
+      },
+      set(title) {
+        if (title !== 'Agent Board') throw new Error('The title of the view repeats what the page says.');
+      },
+    });
     board.viewProvider.resolveWebviewView(board.sideBar);
   };
   board.window = vscode.window;
