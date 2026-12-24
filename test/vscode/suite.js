@@ -33,6 +33,8 @@ const STEPS = {
     'closing a tab stops nothing, and the chat goes on in the side bar',
     'the list takes groups and a pin',
     'Show Agents Side by Side opens two chats in two columns',
+    'a chat goes from one agent to another',
+    'a team of two does a task from start to end',
   ],
 };
 
@@ -63,6 +65,7 @@ async function run() {
   };
   // What the side bar page is sent. Its view is only made once it is shown, so this is set up first.
   const posted = [];
+  let fromPage; // Hands the extension what the side bar page would send.
   const register = vscode.window.registerWebviewViewProvider;
   vscode.window.registerWebviewViewProvider = (id, provider, options) => register(id, {
     resolveWebviewView(view, ...rest) {
@@ -70,6 +73,11 @@ async function run() {
       view.webview.postMessage = (message) => {
         posted.push(message);
         return post(message);
+      };
+      const listen = view.webview.onDidReceiveMessage;
+      view.webview.onDidReceiveMessage = (handler, ...more) => {
+        fromPage = handler;
+        return listen(handler, ...more);
       };
       return provider.resolveWebviewView(view, ...rest);
     },
@@ -359,6 +367,33 @@ async function run() {
       await vscode.window.tabGroups.close(chatTabs());
       await command('sideBySide', undefined, ['three', 'four']);
       assert.notEqual(await chatColumn('Claude: three'), await chatColumn('Astra: four'));
+    },
+    async () => {
+      await vscode.window.tabGroups.close(chatTabs());
+      const row = await rowFor('three');
+      const { folder } = row.task;
+      await command('openAgent', row);
+      const chat = findChat('claude', folder);
+      await until(() => chat.isReady() && lastPosted('init')?.key === chat.key, 'the chat in the side bar');
+      errors = [];
+      await fromPage({ type: 'switchAgent', key: chat.key, agent: 'astra', model: null });
+      await until(() => lastPosted('init')?.task?.agent === 'astra', 'the chat of Astra');
+      const next = findChat('astra', folder);
+      assert.equal(findChat('claude', folder), undefined);
+      await until(() => next.isReady(), 'the page');
+      await fromPage({ type: 'send', key: next.key, text: 'say hello' });
+      await until(() => next.status() === 'idle' && next.outcome() === 'done', 'the answer');
+      assert.deepEqual(errors, []);
+      assert.equal(eventsOf(next, 'agent').length, 1);
+    },
+    async () => {
+      posted.length = 0;
+      await command('newTask', { name: 'crew', agents: ['claude', 'astra'], text: 'say hello', together: true, lead: 'claude' });
+      const team = () => posted.findLast((message) => message.event?.type === 'team')?.event.team ?? lastPosted('init')?.team;
+      await until(() => team()?.status === 'done', `the end of the team, not ${JSON.stringify(team())}`);
+      const lead = findChat('claude', (await rowFor('crew-claude')).task.folder);
+      assert.equal(eventsOf(lead, 'user').length, 3);
+      assert.equal(eventsOf(findChat('astra', (await rowFor('crew-astra')).task.folder), 'user').length, 2);
     },
   ];
 
