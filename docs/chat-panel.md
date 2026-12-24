@@ -292,3 +292,13 @@ Host to page: `init` gets `offers` (`{ [agent]: about }` for every agent that is
 A `team` is `{ id, kind, step, steps, status, reason, members }`. `status` is `running`, `paused`, `done` or `ended`; `reason` is one line for the user. A member is `{ key, agent, label, isLead, isReview, isOut, isActive, status }`, with the `status` of its chat (`idle`, `working`, `needs you`).
 
 Page to host: `switchAgent` (`agent`, and `model` or null), `team` (`name`: `retry`, `skip`, `end` or `show`; `member`: a key, for `show`), `checkWith` (`agent`: starts a `check` team on this chat). The page without a chat sends `newTask` with `together: true` and the `lead` (one of `agents`) to start a team.
+
+### On the page
+
+- One model menu (`media/pickers.js`), in the box for a new task and in a chat: a heading for each agent of `init.agents`, its models from `offers` below (`Default model` while they are not known), `How hard it thinks` under the present agent, and `Connect more AIs…` last (only in the side bar). Above 10 entries it has a search box. The button reads agent, model, effort; the agent's name is never cut.
+- After `switchAgent` the button reads `Switching…` and nothing can be sent. The next `init`, `dialogGone` or `toast` ends that, or 10 seconds.
+- With `cameFrom`, the draft and pictures of that chat move to the new one, once, if it has none of its own.
+- Home has `Use several AIs`: 2 to 4 check boxes, `Work together` (with a lead) or `Compare`, and the most messages it sends. With one agent it opens the Connect page. After the tasks are made one AI is chosen again.
+- The team strip is `media/team.js`. `step` is a name and `steps` the list of them. A click on a member posts `team` with `name: 'show'` and `member`, its `key`.
+- A task of the list may have `team`, a short string that begins its second line.
+
