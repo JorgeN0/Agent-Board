@@ -37,7 +37,7 @@ These come from the owner's brief. Ask before changing anything that touches the
 
 `extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat.js`, `chat-actions.js`, `chat-pages.js`), the user's two commands (`lib/checks.js`, run by `lib/user-command.js`), the questions and messages to the user (`lib/dialogs.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
 
-`lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments.
+`lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments. `lib/work-log.js` counts the steps of each agent for the graph, in numbers only.
 
 A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js`, `lib/codex-session.js` and `lib/acp-session.js` each turn one protocol into the same events. The last one speaks the Agent Client Protocol, which Gemini (through Antigravity), Grok and others share. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
 

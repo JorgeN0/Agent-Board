@@ -282,6 +282,7 @@ function fakeChats() {
         task, agent, isReview,
         state: { status: 'idle', unread: false, failed: false, running: true, ...about },
         status: () => chat.state.status,
+        live: () => chat.state.live ?? {},
         summary: () => ({ unread: chat.state.unread, failed: chat.state.failed, lastText: chat.state.lastText, at: chat.state.at }),
         stop: () => fake.calls.push(['stop', agent]),
         show: () => fake.calls.push(['show', agent, task.branch]),

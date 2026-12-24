@@ -203,6 +203,8 @@ Host to page:
 | `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
 | `{type:'toastGone', id}` | The chat it was about is on the page now |
 | `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?, team?, also?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `also` says which other tasks changed the same files (`also in "dark-mode"`); the files are named in `hint`. `message` says why there is no list |
+| `{type:'live', tasks:[{id, live}]}` | What changed of `live`, see below. At most one a second: the first at once, the last never lost |
+| `{type:'work', now, isAll, minutes, hours, busy}` | How much each agent did, see below |
 | `{type:'changes', id, title, detail?, files:[{path, status, note?}]}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff |
 | `{type:'fileDiff', id, path, diff?, note?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
 
@@ -216,6 +218,18 @@ Page to host:
 | `{type:'fileDiff', id, path}` | A file was unfolded |
 | `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
 | `{type:'changesClosed', id}` | Back to the conversation |
+
+Only the page in the side bar gets `tasks`, `live` and `work`. No Git is read for the last two, and nothing is computed for them while that page is not there.
+
+Every task of `tasks` has `live: {line?, kind?, helpers?, queued?, model?, effort?}`, and each `live` is whole: a field that is missing is gone. It is that of the chat that waits for the user, also a review, else of the task's own chat.
+
+- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think`, `write`, `helpers` (`Helpers go on`). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
+- `helpers`, `queued`: how many helpers run and messages wait, left out when 0.
+- `model`: the label that `about.models` has for the chosen model, else for the one in use; or its id. `effort`: the id of the level.
+
+`work`: `minutes` and `hours` are `{[agent]: {[slot]: steps}}`, a slot being `Math.floor(ms / 60000)` or `Math.floor(ms / 3600000)`, for the last 24 hours and 7 days. `isAll` has everything and follows `tasks` whenever the page says `ready`; otherwise only the slots that changed, each with its whole number. `busy`: the agents with a chat that is `working` or `background`. At most one a second.
+
+A **step** is one tool an agent used or one answer it wrote: a new `tool` or `text` id, counted by the host as events come in (`lib/chat.js`), also in reviews. Loading a conversation counts nothing. `lib/work-log.js` keeps the numbers, no names and no text, for this project in workspace state (`agentBoard.work`), saved at most every 10 seconds and when VS Code closes.
 
 - An answer only counts if it names something that was offered. The host never acts on a label.
 - A question must not be answered by accident: no button that does something has the focus when a question appears, and Enter is ignored for its first 400 ms.

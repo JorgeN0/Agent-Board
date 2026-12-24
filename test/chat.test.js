@@ -133,8 +133,8 @@ function shown(page) {
   for (const { event } of page.posted.slice(init + 1)) if (event) transcript.apply(state, event);
   return state;
 }
-/** What was sent about the chat: the list of tasks arrives whenever it is ready. */
-const aboutChat = (page) => page.posted.filter((m) => m.type !== 'tasks');
+/** What was sent about the chat: the list, its live lines and the work arrive whenever they are ready. */
+const aboutChat = (page) => page.posted.filter((m) => !['tasks', 'live', 'work'].includes(m.type));
 const said = (page) => shown(page).entries.filter((e) => e.type === 'user').map((e) => e.text);
 
 for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Codex']]) {
@@ -206,7 +206,8 @@ test('picking another task switches the page while the first agent goes on and a
   await newTask(board, 'Claude', 'slow please', 'two');
   assert.equal(page.title, 'Claude · two');
   assert.deepEqual(said(page), ['slow please']);
-  assert.equal(await describe(board), 'Claude · 0 files changed · working');
+  assert.equal(await describe(board), 'Claude · 0 files changed'); // The live line says that it works.
+  assert.ok((await rowOf(board, 'two')).live.line);
   fs.writeFileSync(path.join(one, 'x.txt'), 'x\n');
   release();
 
@@ -215,7 +216,8 @@ test('picking another task switches the page while the first agent goes on and a
   assert.ok(board.infos.includes('Claude needs your answer in "one": Run echo hello'));
   assert.equal(page.events('ask').length, 0);
   // Only the turn's end may have changed files, so the list was not read from Git again.
-  assert.equal(await describe(board), 'Claude · 0 files changed · needs you');
+  assert.equal(await describe(board), 'Claude · 0 files changed');
+  assert.equal((await rowOf(board, 'one')).live.line, 'Asks: Run echo hello');
 
   await until(() => page.events('text').length, 'the first word');
   for (const message of [{ type: 'send', text: 'stray' }, { type: 'stop' }, { type: 'action', name: 'newChat' }]) {
@@ -494,7 +496,7 @@ test('another window at work in the folder is left alone, and keeps its review t
   const count = pids().length;
   await page.tell({ type: 'send', text: 'me too' });
   assert.match(board.errors.at(-1), /Another VS Code window/);
-  assert.equal(page.posted.at(-1).type, 'notSent');
+  assert.equal(aboutChat(page).at(-1).type, 'notSent');
   await board.run('handOver', await rowOf(board), 'Review again');
   assert.match(board.errors.at(-1), /Another VS Code window/);
   assert.equal(chatOf('astra', folder, true).log().events().filter((e) => e.type === 'user').length, 1);
@@ -1075,7 +1077,7 @@ test('side by side, insert, and ending a task', async (t) => {
   const page = await oneTurn(board, folder);
   const { task } = chatOf('claude', folder);
   assert.equal(await chatLib().insert('for you '), true);
-  assert.equal(page.posted.at(-1).text, 'for you ');
+  assert.equal(aboutChat(page).at(-1).text, 'for you ');
 
   await chatLib().openSideBySide(['claude', 'astra', 'claude', 'astra', 'claude'].map((agent, i) => ({ task, agent, isReview: i > 1 })));
   assert.ok(board.executed.some(([id]) => id === 'vscode.setEditorLayout'));
@@ -1110,7 +1112,7 @@ test('@ offers files of the task by the parts of their path', async (t) => {
   const page = await oneTurn(board, folder);
   for (const name of ['src/app/main.js', 'src/main.test.js', 'docs/domain.md']) write(folder, name, 'x\n');
   await page.tell({ type: 'complete', seq: 4, query: 'main' });
-  const reply = page.posted.at(-1);
+  const reply = aboutChat(page).at(-1);
   assert.deepEqual([reply.type, reply.seq, reply.key], ['completions', 4, lastInit(page).key]);
   assert.deepEqual(reply.items.map((i) => i.detail), ['src/app/main.js', 'src/main.test.js', 'docs/domain.md']);
   assert.deepEqual(reply.items[0], { label: 'main.js', insert: '@src/app/main.js ', detail: 'src/app/main.js' });
@@ -1129,7 +1131,7 @@ test('the start page asks for a new task, and checks what it was given first', a
   await page.tell({ type: 'newTask', text: 'do it', agents: ['nobody'] });
   await page.tell({ type: 'newTask', text: 'do it', agents: ['claude'], images: [{ data: 'bm8=' }] });
   assert.match(board.errors.at(-1), /Only PNG/);
-  assert.equal(page.posted.at(-1).type, 'notSent');
+  assert.equal(aboutChat(page).at(-1).type, 'notSent');
   assert.equal(board.asked.length, 0);
   await page.tell({ type: 'newTask', text: 'say hello to me', agents: ['claude'], options: { mode: 'plan' }, images: [] });
   assert.equal(chatOf('claude', path.join(root, 'project-say-hello-to-me')).options().mode, 'plan');
@@ -3000,7 +3002,7 @@ test('while helpers go on the task is not free: not for undo, merge, removal, ch
   assert.equal(shown(page).helpers[0].name, 'Look around');
   const [row] = await board.rows();
   assert.equal(row.state, 'working');
-  assert.match(row.description, /helpers at work/);
+  assert.equal(row.live.line, 'Helpers go on');
   const refused = async (act) => {
     board.errors.length = 0;
     await act();
@@ -3323,4 +3325,126 @@ test('nothing works on a goal after a reload, so it is shown as paused', async (
   after.focusChat();
   await after.sideBar.tell({ type: 'ready' });
   assert.equal(shown(after.sideBar).goal.status, 'paused');
+});
+
+// ---------------------------------------------------------------------------------------------
+// The live line of a task, and the steps of each agent
+
+const lastTasks = (page) => page.posted.findLast((m) => m.type === 'tasks')?.groups.flatMap((group) => group.tasks) ?? [];
+/** What the page shows of the first task: the last of the list and of what changed since. */
+function liveNow(page) {
+  let live;
+  for (const message of page.posted) {
+    if (message.type !== 'tasks' && message.type !== 'live') continue;
+    const tasks = message.type === 'live' ? message.tasks : message.groups.flatMap((group) => group.tasks);
+    live = tasks.find((task) => task.id.endsWith('-fix'))?.live ?? live;
+  }
+  return live;
+}
+const lineIs = (page, line) => until(() => liveNow(page)?.line === line, `the line ${line}`);
+const works = (page) => page.posted.filter((m) => m.type === 'work');
+/** How many steps of this agent the page has heard of. */
+function steps(page, agent = 'claude') {
+  const hours = {};
+  for (const message of works(page)) Object.assign(hours, message.hours[agent]);
+  return Object.values(hours).reduce((sum, one) => sum + one, 0);
+}
+
+test('the live line says the question, the model and the level, and is gone when the turn is over', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'run it');
+  const ask = await asked(page);
+  await lineIs(page, `Asks: ${ask.title}`);
+  assert.equal(liveNow(page).kind, 'ask');
+  await until(() => liveNow(page).model === 'fake-model', 'the model in use, by its id');
+  assert.doesNotMatch((await rowOf(board)).description, /needs you|working/);
+  await page.tell({ type: 'setOptions', options: { model: 'small' } });
+  await until(() => liveNow(page).model === 'Small', 'the chosen model');
+  await page.tell({ type: 'setOptions', options: { effort: 'low' } });
+  await until(() => liveNow(page).effort === 'low', 'the chosen level');
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+  await isIdle('claude', folder);
+  await until(() => liveNow(page).line === undefined, 'no line any more');
+  assert.equal(liveNow(page).kind, undefined);
+});
+
+test('a streaming answer and a running tool have their lines; many events make few messages', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await lineIs(page, 'Writing the answer');
+  assert.equal((await rowOf(board)).live.kind, 'write');
+  const chat = chatOf('claude', folder);
+  const before = page.posted.length;
+  const since = Date.now();
+  for (let i = 0; i < 300; i += 1) chat.note({ type: 'tool', id: 'one', title: `Read\n  file ${i} ${'x'.repeat(200)}`, status: 'running' });
+  await until(() => liveNow(page).kind === 'tool' && liveNow(page).line.startsWith('Read file 299 '), 'the last state');
+  assert.equal(liveNow(page).line.length, 120);
+  const sent = page.posted.slice(before).filter((m) => m.type === 'live');
+  assert.ok(sent.length <= 1 + Math.ceil((Date.now() - since) / 1000), `${sent.length} messages`);
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  await until(() => liveNow(page).line === undefined, 'no line any more');
+});
+
+test('helpers in the background are on the live line', async (t) => {
+  const { page, folder, board } = await helping(t);
+  await lineIs(page, 'Helpers go on');
+  assert.equal(liveNow(page).kind, 'helpers');
+  assert.equal(liveNow(page).helpers, 1);
+  assert.doesNotMatch((await rowOf(board)).description, /helpers at work/);
+  await until(() => works(page).at(-1)?.busy.includes('claude'), 'busy');
+  release(folder, 'quiet');
+  await until(() => liveNow(page).line === undefined, 'no line any more');
+  await until(() => works(page).at(-1).busy.length === 0, 'nobody busy');
+});
+
+test('a review that needs the user has the live line, and its steps count for its agent', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'x\n');
+  await page.tell({ type: 'action', name: 'handOver' });
+  await page.tell({ type: 'ready' });
+  const ask = await until(() => transcript.openAsks(shown(page))[0], 'a question');
+  await lineIs(page, `Asks: ${ask.title}`);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+  await isIdle('astra', folder, true);
+  await lineIs(page, 'Writing the answer');
+  await until(() => steps(page, 'astra') > 0, 'a step of the reviewer');
+});
+
+test('a step is a tool or an answer, counted once, and not again after a reload', async (t) => {
+  const made = open(t);
+  let page = await newTask(made.board, 'Claude', 'slow please');
+  await until(() => steps(page) === 1, 'the answer, however many words it has');
+  const chat = chatOf('claude', made.folder);
+  for (const status of ['running', 'running', 'done']) chat.note({ type: 'tool', id: 'one', title: 'Read', status });
+  chat.note({ type: 'thinking', id: 'two', delta: 'hm' });
+  await until(() => steps(page) === 2, 'the tool');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', made.folder);
+
+  const board = await made.reload();
+  board.focusChat();
+  page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  await until(() => works(page).length, 'all the work');
+  assert.equal(works(page)[0].isAll, true);
+  assert.ok(page.posted.findIndex((m) => m.type === 'tasks') < page.posted.indexOf(works(page)[0]));
+  assert.deepEqual(works(page)[0].busy, []);
+  assert.equal(steps(page), 2);
+
+  const count = works(page).length;
+  await page.tell({ type: 'ready' });
+  await until(() => works(page).length > count, 'all of it again');
+  assert.equal(works(page).at(-1).isAll, true);
+});
+
+test('nothing about the work or the live lines is sent without a ready page', async (t) => {
+  const made = open(t);
+  await make(made.board, 'fix', 'Claude', 'slow please');
+  const page = made.board.sideBar;
+  await until(() => chatOf('claude', made.folder).log().events().some((e) => e.type === 'text'), 'the first word');
+  await sleep(1200);
+  assert.deepEqual(page.posted, []);
 });
