@@ -93,11 +93,29 @@
         const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Codex was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Codex')] } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
         send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team });
-        const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Codex', state, detail: '', ...more });
+        const names = { claude: 'Claude', astra: 'Codex', gemini: 'Gemini', grok: 'Grok' };
+        const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: names[agent], state, detail: '', ...more });
+        // What the agents do now, in every kind that the host has.
+        const live = (model, effort, kind, line, more) => ({ live: { model, effort, kind, line, ...more } });
+        const needs = [
+          task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: '2 files changed', ...live('Sample large', 'high', 'ask', 'Asks: Run a command', { queued: 1 }) }),
+          task_('5', 'release-notes', 'grok', 'needs', { busy: true, detail: '1 file changed', ...live('Sample four', undefined, 'ask', 'Asks: Which browser should the test use?') }),
+        ];
+        const working = [
+          task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed', also: 'also in "dark-mode"', hint: 'Branch: codex/shopping-cart-total-is-wrong-again\nAlso changed in "dark-mode": src/cart.js', ...live('Sample one', 'xhigh', 'tool', 'Run npm test -- --runInBand --coverage src/components/checkout/cart-total.test.js', { helpers: 2, queued: 2 }) }),
+          task_('6', 'search-box', 'gemini', 'working', { busy: true, detail: 'no files changed', ...live('Sample pro', undefined, 'think', 'Thinking') }),
+          task_('7', 'tidy-config', 'claude', 'working', { busy: true, detail: '1 file changed', ...live('Sample small', 'low', 'write', 'Writing the answer') }),
+          task_('8', 'login-tests', 'astra', 'working', { busy: true, detail: '4 files changed', ...live('Sample two', 'medium', 'helpers', 'Helpers go on', { helpers: 1 }) }),
+        ];
+        // ?tasks=12 makes the list long.
+        for (let i = 9; i <= Number(query.get('tasks') || 0); i += 1) {
+          const agent = Object.keys(names)[i % 4];
+          working.push(task_(String(i), `another-task-${i}`, agent, 'working', { detail: '1 file changed', ...live('Sample', 'high', 'tool', `Read src/part-${i}.js`) }));
+        }
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
-          { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
-          { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed', also: 'also in "dark-mode"', hint: 'Branch: codex/shopping-cart-total-is-wrong-again\nAlso changed in "dark-mode": src/cart.js' })] },
-          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit' })] },
+          { id: 'needs', title: 'Needs you', tasks: needs },
+          { id: 'working', title: 'Working', tasks: working },
+          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit', live: { model: 'Sample large', effort: 'high' } })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });
         // The work of a day: bursts and pauses. ?work=none|quiet leaves it out or shows a silent hour.

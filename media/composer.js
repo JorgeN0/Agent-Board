@@ -4,7 +4,7 @@
 
 (() => {
   const ui = window.AgentBoardUI;
-  const { h, button, iconButton, post, visible } = ui;
+  const { h, button, iconButton, icon, post, visible, vscode } = ui;
   const { shortPeriod } = window.AgentBoardTranscript;
 
   const OWN = [
@@ -185,9 +185,70 @@
     return time - Date.now() < 86_400_000 ? clock : `${date.toLocaleDateString([], { weekday: 'short' })} ${clock}`;
   }
 
-  /** For each subscription a small bar with its number for every period that has a limit. */
+  const usageLines = new WeakMap(); // node -> its line and what the line opens
+
+  const isUsageOpen = () => !!vscode.getState()?.usage;
+
+  function showUsage(isOpen) {
+    for (const full of document.querySelectorAll('.usagefull')) full.hidden = !isOpen;
+    for (const line of document.querySelectorAll('.usageline')) line.setAttribute('aria-expanded', String(isOpen));
+  }
+
+  /** A thin ring around the mark of an agent: how much of a window of its plan is used. */
+  function ring(id, label, percent) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'ring');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const part of percent === undefined ? ['track'] : ['track', 'arc']) {
+      const circle = document.createElementNS(ns, 'circle');
+      const at = { class: part, cx: 12, cy: 12, r: 11 };
+      if (part === 'arc') Object.assign(at, { pathLength: 100, 'stroke-dasharray': `${Math.min(100, Math.max(0, percent))} 100`, transform: 'rotate(-90 12 12)' });
+      for (const [name, value] of Object.entries(at)) circle.setAttribute(name, value);
+      svg.append(circle);
+    }
+    const node = h('span', 'usering');
+    node.append(svg, ui.mark(id, label));
+    return node;
+  }
+
+  /** The plan of one agent on the line: its fullest window, which is named, or a dash. */
+  function useOf({ id, label }, windows, title) {
+    const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a), windows[0]);
+    const full = most?.usedPercent >= 90;
+    const node = h('span', `use${full ? ' full' : ''}`);
+    node.setAttribute('data-agent', id);
+    node.title = title;
+    node.append(ring(id, label, most?.usedPercent));
+    if (!most) node.append(h('span', 'usenum', '–'));
+    else node.append(h('span', 'usenum', `${Math.round(most.usedPercent)}%`), h('span', 'usewhen', shortPeriod(most.label)));
+    if (full) node.append(icon('warning'));
+    const said = most ? `${label} ${Math.round(most.usedPercent)}% of ${shortPeriod(most.label)}` : `${label} not known`;
+    return { node, said };
+  }
+
+  /**
+   * The use of each subscription on one line. A click on it opens a small bar with its number for every
+   * period that has a limit, and the choice is kept.
+   */
   function drawLimits(node, agents, limits) {
-    node.replaceChildren(...agents.map(({ id, label }) => {
+    let view = usageLines.get(node);
+    if (!view) {
+      const line = button('quiet usageline', undefined, () => {
+        const isOpen = !isUsageOpen();
+        vscode.setState({ ...vscode.getState(), usage: isOpen });
+        showUsage(isOpen);
+      });
+      const full = h('div', 'usagefull');
+      full.id = `${node.id}-full`;
+      line.setAttribute('aria-controls', full.id);
+      usageLines.set(node, (view = { line, full }));
+    }
+    if (!agents.length) return node.replaceChildren();
+    if (view.line.parentNode !== node) node.replaceChildren(view.line, view.full);
+    const uses = [];
+    view.full.replaceChildren(...agents.map(({ id, label }) => {
       const { note, at } = limits[id] || {};
       const windows = (limits[id]?.windows || []).filter((w) => Number.isFinite(w.usedPercent));
       const parts = windows.map((w) => `${w.label} ${Math.round(w.usedPercent)}% used${w.resetsAt ? `, resets ${when(w.resetsAt)}` : ''}`);
@@ -210,8 +271,12 @@
         part.append(h('span', '', shortPeriod(period)), bar, h('span', 'percent', `${Math.round(usedPercent)}%`));
         meter.append(part);
       }
+      uses.push(useOf({ id, label }, windows, meter.title));
       return meter;
     }));
+    view.line.replaceChildren(...uses.map((use) => use.node));
+    view.line.setAttribute('aria-label', `Plan usage: ${uses.map((use) => use.said).join(', ')}`);
+    showUsage(isUsageOpen());
   }
 
   const LOW = 0.25; // From here on it is worth looking at,

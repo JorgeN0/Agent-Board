@@ -231,6 +231,13 @@ Every task of `tasks` has `live: {line?, kind?, helpers?, queued?, model?, effor
 
 A **step** is one tool an agent used or one answer it wrote: a new `tool` or `text` id, counted by the host as events come in (`lib/chat.js`), also in reviews. Loading a conversation counts nothing. `lib/work-log.js` keeps the numbers, no names and no text, for this project in workspace state (`agentBoard.work`), saved at most every 10 seconds and when VS Code closes.
 
+How the page shows them:
+
+- A row (`media/tasks.js`) keeps its last `line` when a `live` comes without one, so that it does not jump between two tools. Only `tasks` takes the line away.
+- The strip (`media/strip.js`) has the other tasks that are `needs`, `working`, or `ready` and unread. A chip asks for `openAgent`, as a row does.
+- The graph (`media/graph.js`) adds the slots up for the chosen time. The time goes on while nobody works, so it is drawn again every 20 seconds, but only when it is visible. The curve never goes above or below the points it connects. The light over the lines is a window that moves over a finished picture: nothing is drawn again for it.
+- Rows glide to a new place (`ui.glide`), with at most 40 of them, and never with reduced motion.
+
 - An answer only counts if it names something that was offered. The host never acts on a label.
 - A question must not be answered by accident: no button that does something has the focus when a question appears, and Enter is ignored for its first 400 ms.
 - One question at a time; the next waits. After the page was hidden, the host sends the open question, the list and the changes again.

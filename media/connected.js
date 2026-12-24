@@ -17,6 +17,7 @@
     if (chat === undefined) return;
     chat = undefined;
     node.hidden = true;
+    ui.uncovered();
     if (!ui.changesOpen()) for (const id of ['scroll', 'start']) byId(id).removeAttribute('inert');
     if (before && document.body.contains(before)) before.focus();
   }
@@ -32,6 +33,7 @@
     list.replaceChildren();
     say('Checking…');
     node.hidden = false;
+    ui.enter(node, 16);
     for (const id of ['scroll', 'start']) byId(id).setAttribute('inert', '');
     byId('connected-back').focus();
     post('action', { name: 'tools' });

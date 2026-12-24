@@ -51,18 +51,7 @@
     plus.setAttribute('aria-haspopup', 'menu');
     plus.setAttribute('aria-expanded', 'false');
     node.append(plus);
-    const edges = () => {
-      node.classList.toggle('more-before', node.scrollLeft > 1);
-      node.classList.toggle('more-after', node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
-    };
-    node.addEventListener('scroll', edges);
-    new ResizeObserver(edges).observe(node);
-    // There is no scroll bar, so the wheel of a mouse has to do.
-    node.addEventListener('wheel', (event) => {
-      const was = node.scrollLeft;
-      if (!event.deltaX) node.scrollLeft += event.deltaY;
-      if (node.scrollLeft !== was) event.preventDefault();
-    }, { passive: false });
+    const edges = ui.sideways(node);
     node.addEventListener('keydown', (event) => {
       const all = [...node.children];
       const at = all.indexOf(document.activeElement);

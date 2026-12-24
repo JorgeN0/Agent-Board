@@ -3448,3 +3448,27 @@ test('nothing about the work or the live lines is sent without a ready page', as
   await sleep(1200);
   assert.deepEqual(page.posted, []);
 });
+
+test('what the host tells of the work is what the page shows', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'run it');
+  const ask = await asked(page);
+  await lineIs(page, `Asks: ${ask.title}`);
+  await until(() => works(page).at(-1)?.busy.includes('claude') === false, 'it waits, so it does not work');
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+  await isIdle('claude', folder);
+  await until(() => liveNow(page).line === undefined && steps(page, 'claude') > 1, 'the end');
+
+  const seen = require('./preview/dom').createPage();
+  let asks = 0;
+  for (const message of page.posted) {
+    seen.host(message);
+    if (seen.$('.tasknow')?.textContent.startsWith('Asks: ')) asks += 1;
+  }
+  assert.ok(asks > 0, 'the question was on the row of the task');
+  seen.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  assert.equal(seen.$('#work').hidden, false);
+  const [chip, ...others] = seen.$('.worklegend').children;
+  assert.equal(others.length, 0);
+  assert.equal(chip.getAttribute('aria-label'), `Claude: ${steps(page, 'claude')} steps in the last hour`);
+});

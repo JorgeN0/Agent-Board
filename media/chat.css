@@ -446,8 +446,21 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .meters { margin-left: auto; min-width: 0; }
 /* The hint gives way first. What does not fit beside it goes on a second line, never outside the panel. */
 #hint { flex: 1 1 0; min-width: 0; }
-.meters .limits { display: contents; }
-.meters, .limits { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; align-items: center; gap: 4px 10px; white-space: nowrap; }
+.meters, .usagefull { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; align-items: center; gap: 4px 10px; white-space: nowrap; }
+/* The use of the plans: one line, and under it all windows when it is opened. */
+.limits { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; white-space: nowrap; }
+.usageline { flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; max-width: 100%; padding: 1px 5px; font-size: inherit; }
+.use { display: inline-flex; align-items: center; gap: 4px; }
+.usering { position: relative; display: grid; place-items: center; flex: none; width: 24px; height: 24px; }
+.usering .ring { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 2; }
+.ring .track { stroke: var(--line); }
+.ring .arc { stroke: var(--vscode-charts-blue, var(--vscode-focusBorder)); }
+.usering .mark { width: auto; border: 0; background: none; }
+.usenum { font-variant-numeric: tabular-nums; color: var(--vscode-foreground); }
+.use.full .ring .arc { stroke: var(--vscode-charts-red, var(--vscode-errorForeground)); }
+.use.full .usenum, .use.full .icon { color: color-mix(in srgb, var(--vscode-charts-red, var(--vscode-errorForeground)) 85%, var(--vscode-foreground)); }
+.use.full .usenum { font-weight: 600; }
+.use .icon { width: 12px; height: 12px; }
 .limit { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; align-items: center; gap: 2px 8px; }
 .period { display: inline-flex; align-items: center; gap: 4px; }
 .percent { font-variant-numeric: tabular-nums; }
@@ -472,7 +485,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .chip { flex: none; padding: 0 8px; white-space: nowrap; font-size: var(--text-s); border-color: var(--vscode-contrastBorder, var(--line)); border-radius: var(--pill); }
 .textbtn { padding: 1px 6px; font-size: var(--text-s); color: var(--muted); }
 .composer .shortname { flex: none; margin: 2px 4px; }
-.start .limits { flex-wrap: wrap; font-size: var(--text-s); color: var(--muted); }
+.start .limits { font-size: var(--text-s); color: var(--muted); }
 
 /* One row in the side bar: the state as a dot, the names, and buttons without words. */
 body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
@@ -492,27 +505,53 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 /* The list on the home page. */
 .taskshead { flex: none; display: flex; align-items: center; gap: 4px; padding-block: 4px; }
 .taskshead h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--text-l); }
-.tasks { flex: 1 1 0; min-height: 5em; overflow-y: auto; }
+/* Positioned: what is only for a screen reader must not stretch the page around the list. */
+.tasks { position: relative; flex: 1 1 0; min-height: 5em; overflow-y: auto; }
 .welcome { margin: 24px 8px; text-align: center; }
-.tasks h3 { margin: 8px 0 2px; font-size: var(--text-s); font-weight: 600; }
+.tasks h3 { margin: 14px 0 2px; font-size: var(--text-s); font-weight: 600; }
+.taskgroup:first-child h3 { margin-top: 4px; }
 .tasks ul { list-style: none; margin: 0; padding: 0; }
 .taskline { display: flex; align-items: center; gap: 2px; }
-.taskmain { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0; text-align: left; }
+.taskrow + .taskrow { margin-top: 2px; }
+.taskmain { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding-block: 6px; text-align: left; }
 /* One highlight for the whole row, the "..." included. */
 .taskline { border-radius: var(--radius-s); }
 .taskline:hover { background: var(--vscode-list-hoverBackground, var(--soft)); }
 .taskline.current { background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
+.taskline[data-state="needs"] { box-shadow: inset 2px 0 var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
+/* The muted words stay readable on the highlight of a row too. */
+.taskline .muted { color: color-mix(in srgb, var(--muted) 82%, var(--vscode-foreground)); }
 .taskline .taskmain:hover { background: none; }
 .taskline > .small { opacity: 0; }
 .taskline:hover > .small, .taskline:focus-within > .small, .taskline.current > .small, .taskline > .small[aria-expanded="true"] { opacity: 1; }
 .tasktop { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tasktop .taskname, .taskdetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tasktop .taskagent { margin-left: auto; flex: none; font-size: var(--text-s); }
+.tasktop .taskname, .tasknow, .taskdetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tasktop .taskagent { display: flex; align-items: center; gap: 5px; margin-left: auto; flex: none; font-size: var(--text-s); }
+.tasknow { padding-left: 14px; }
 .taskdetail { font-size: var(--text-s); padding-left: 14px; min-height: 1.3em; }
 .alsomark .icon { width: 1em; height: 1em; margin-right: 3px; vertical-align: -0.125em; }
 .pinmark { flex: none; display: inline-flex; color: var(--muted); }
 .newmark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-textLink-foreground, var(--vscode-focusBorder)); border: 1px solid var(--vscode-contrastBorder, transparent); }
 .taskrow .menu { margin: 2px 0 6px; max-height: none; }
+/* Narrow: the mark says who it is, and the name of the task gets the room. A screen reader still gets the word. */
+@media (max-width: 250px) {
+  .agentword { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+/* The other tasks where something goes on, under the head of a chat. It scrolls sideways without a bar. */
+.others { --before: 0px; --after: 0px; flex: none; display: flex; gap: 4px; overflow-x: auto; padding: 4px 8px; border-bottom: 1px solid var(--line); scrollbar-width: none; scroll-padding-inline: 28px; mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.others.more-before { --before: 28px; }
+.others.more-after { --after: 28px; }
+body.none .others { display: none; }
+.others .otherchip { flex: none; gap: 5px; padding: 1px 9px 1px 3px; white-space: nowrap; font-size: var(--text-s); border-color: var(--vscode-contrastBorder, var(--line)); border-radius: var(--pill); }
+.others .otherchip[data-state="needs"] { border-color: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
+.others .otherchip:focus-visible { outline-offset: -1px; }
+.otherchip .mark { border-radius: var(--pill); }
+.otherchip .taskdot.needs { margin-inline: 1px; }
+.othername { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.who > .mark { align-self: center; margin-right: -4px; }
+@media (max-width: 240px) { .who > .mark { display: none; } }
+.vscode-reduce-motion :is(.taskdot, .state .dot) { animation: none; }
 
 /* The changes, over the conversation. */
 .changes, .connect { position: absolute; inset: 0; z-index: 2; overflow-y: auto; padding: 0 8px 8px; background: var(--vscode-editor-background); }
@@ -654,7 +693,7 @@ body:has(.menu) .toasts { visibility: hidden; }
   #context-meter > span:first-child { display: none; }
 }
 @media (max-height: 340px) {
-  .foot, .context, .queuehead, .start .limits, .teammembers, .helpers ul, .goalstate { display: none; }
+  .foot, .context, .others, .queuehead, .start .limits, .teammembers, .helpers ul, .goalstate { display: none; }
   /* One row again, so that a question keeps its room. Shift+Tab still changes the mode. */
   .bottom .composer { flex-direction: row; align-items: flex-end; }
   .bottom .composer .inputbox { flex: 1; }

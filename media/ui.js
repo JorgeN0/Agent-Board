@@ -219,5 +219,65 @@
     if (open && !open.node.contains(event.target) && !open.anchor.contains(event.target)) open.close();
   });
 
-  Object.assign(ui, { grow, h, icon, button, iconButton, post, tell, menu, closeMenu: () => open?.close(), ICONS });
+  /** Puts `nodes` in `parent` in this order, moving as little as possible. */
+  function arrange(parent, nodes) {
+    nodes.forEach((node, i) => {
+      if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] || null);
+    });
+    while (parent.childNodes.length > nodes.length) parent.lastChild.remove();
+  }
+
+  /** A row that scrolls sideways without a bar. Returns what marks the edges where there is more. */
+  function sideways(node) {
+    const edges = () => {
+      node.classList.toggle('more-before', node.scrollLeft > 1);
+      node.classList.toggle('more-after', node.scrollLeft + node.clientWidth < node.scrollWidth - 1);
+    };
+    node.addEventListener('scroll', edges);
+    new ResizeObserver(edges).observe(node);
+    // There is no scroll bar, so the wheel of a mouse has to do.
+    node.addEventListener('wheel', (event) => {
+      const was = node.scrollLeft;
+      if (!event.deltaX) node.scrollLeft += event.deltaY;
+      if (node.scrollLeft !== was) event.preventDefault();
+    }, { passive: false });
+    return edges;
+  }
+
+  const still = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    || document.body.classList.contains('vscode-reduce-motion');
+
+  /** What comes into view moves in from `x` pixels to the side. */
+  function enter(node, x) {
+    if (!still()) node?.animate?.([{ opacity: 0, transform: `translateX(${x}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' });
+  }
+
+  /** What a view over the chat or the list had covered comes back from the other side. */
+  const uncovered = () => { for (const id of ['scroll', 'start']) enter(document.getElementById(id), -16); };
+
+  const glides = new WeakMap(); // node -> its way that may not be over yet
+
+  /**
+   * Runs `change`, and lets what it moved glide from where it was. New nodes fade in. `nodes()` lists
+   * them before and after. With `isStill` nothing moves.
+   */
+  function glide(nodes, change, isStill) {
+    const before = new Map(nodes().map((node) => [node, node.getBoundingClientRect()]));
+    change();
+    if (isStill || still()) return;
+    for (const node of nodes()) {
+      const was = before.get(node);
+      if (!was) {
+        node.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+        continue;
+      }
+      glides.get(node)?.cancel(); // Its place without that is where it goes.
+      const at = node.getBoundingClientRect();
+      const [x, y] = [was.left - at.left, was.top - at.top];
+      if (!x && !y) continue;
+      glides.set(node, node.animate?.([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2, .7, .2, 1)' }));
+    }
+  }
+
+  Object.assign(ui, { grow, h, icon, button, iconButton, post, tell, menu, closeMenu: () => open?.close(), ICONS, arrange, sideways, still, enter, uncovered, glide });
 })();

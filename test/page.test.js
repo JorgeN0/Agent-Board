@@ -2707,3 +2707,160 @@ test('the name of an agent stays text in the graph', () => {
   assert.ok(chip.startsWith('<img src=x') && !chip.includes('\u202e'), chip);
   assert.equal(page.$('#work img'), null);
 });
+
+// ---------------------------------------------------------------- What goes on in the tasks
+
+const taskLines = (page, i) => {
+  const row = page.$$('.taskmain')[i];
+  const [now, about] = ['.tasknow', '.taskdetail'].map((s) => row.querySelector(s));
+  return [now.hidden ? null : now.textContent, about.textContent];
+};
+
+test('a row says what its agent does now, with which model, and what else goes on', () => {
+  const page = start();
+  page.host(listOf(
+    taskOf('1', { state: 'needs', live: { kind: 'ask', line: 'Asks: Run a command', model: 'Big', effort: 'xhigh', queued: 1 } }),
+    taskOf('2', { live: { kind: 'tool', line: 'Run npm test', helpers: 2, model: 'Big' }, detail: '3 files changed' }),
+    taskOf('3', { live: { kind: 'think', line: 'Thinking', effort: 'constructor' } }),
+    taskOf('4', { live: { kind: 'write', line: 'Writing the answer' } }),
+    taskOf('5', { live: { kind: 'helpers', line: 'Helpers go on', helpers: 1 } }),
+    taskOf('6', { live: { line: HOSTILE, model: HOSTILE } }),
+    taskOf('7'),
+  ));
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => taskLines(page, i)), [
+    ['Asks: Run a command', 'Big · Very high · 1 waiting'],
+    ['Run npm test', 'Big · 2 helpers · 3 files changed'],
+    ['Thinking', 'constructor'],
+    ['Writing the answer', ''],
+    ['Helpers go on', '1 helper'],
+    [HOSTILE, HOSTILE],
+    [null, ''],
+  ]);
+  assert.equal(page.$('.tasknow').title, 'Asks: Run a command');
+  assert.equal(page.$$('img').length, 0);
+  assert.equal(page.$('.taskline').dataset.state, 'needs');
+  assert.equal(page.$('.taskagent .mark').getAttribute('data-agent'), 'claude');
+});
+
+test('news of what an agent does changes the words only, and the open menu and the focus stay', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { live: { line: 'Read a', kind: 'tool' } }), taskOf('2')));
+  const [main, top, now] = [page.$('.taskmain'), page.$('.tasktop'), page.$('.tasknow')];
+  page.$$('.taskline .small')[0].click();
+  const item = page.document.activeElement;
+  page.host({ type: 'live', tasks: [{ id: '1', live: { line: 'Read b', kind: 'tool', queued: 2 } }, { id: 'nowhere', live: { line: 'x' } }] });
+  assert.deepEqual([page.$('.taskmain'), page.$('.tasktop'), page.$('.tasknow')], [main, top, now]);
+  assert.deepEqual(taskLines(page, 0), ['Read b', '2 waiting']);
+  assert.equal(page.document.activeElement, item);
+  assert.ok(page.$('.taskrow .menu'));
+  assert.equal(page.$$('.taskrow').length, 2);
+  main.focus();
+  page.host({ type: 'live', tasks: [{ id: '1', live: { helpers: 1 } }] });
+  assert.deepEqual(taskLines(page, 0), ['Read b', '1 helper'], 'the last line stays between two lives');
+  assert.equal(page.document.activeElement, main);
+  page.host(listOf(taskOf('1', { live: { model: 'Big' } }), taskOf('2')));
+  assert.deepEqual(taskLines(page, 0), [null, 'Big']);
+});
+
+const busyList = () => listOf(
+  taskOf('1', { state: 'working', live: { line: 'Read a' } }),
+  taskOf('2', { state: 'ready', unread: true }),
+  taskOf('3', { state: 'ready' }),
+  taskOf('4', { state: 'needs', agent: 'astra', agentLabel: 'Codex' }),
+  taskOf('5', { state: 'working', current: true }),
+  taskOf('6'),
+  taskOf('7', { state: 'done', unread: true }),
+);
+const otherNames = (page) => page.$$('.otherchip').map((n) => n.querySelector('.othername').textContent);
+const inChat = (more) => {
+  const page = open(more);
+  page.host(busyList());
+  return page;
+};
+
+test('the strip has the other tasks that need the user, work, or are new, in this order', () => {
+  const page = inChat();
+  assert.equal(page.$('#others').hidden, false);
+  assert.deepEqual(otherNames(page), ['n4', 'n1', 'n2']);
+  const [needs, working] = page.$$('.otherchip');
+  assert.equal(needs.dataset.state, 'needs');
+  assert.equal(needs.querySelector('.taskdot').getAttribute('aria-label'), 'Needs you');
+  assert.equal(needs.querySelector('.mark').getAttribute('aria-label'), 'Codex');
+  assert.equal(working.title, 'n1\nWorking\nRead a');
+  page.host({ type: 'live', tasks: [{ id: '1', live: { line: HOSTILE } }] });
+  assert.equal(page.$$('.otherchip')[1], working);
+  assert.equal(working.title, `n1\nWorking\n${HOSTILE}`);
+  page.host(listOf(taskOf('6'), taskOf('5', { state: 'working', current: true })));
+  assert.equal(page.$('#others').hidden, true);
+  assert.equal(page.$$('.otherchip').length, 0);
+});
+
+test('there is no strip on the home page or in an editor tab', () => {
+  const tab = inChat({ place: 'tab' });
+  assert.equal(tab.$('#others').hidden, true);
+  const page = inChat();
+  page.host({ type: 'init', place: 'sideBar', key: '', events: [] });
+  assert.equal(page.$('#others').hidden, true);
+});
+
+test('a chip opens its task, the arrows move along the strip, and a moved chip keeps the focus', () => {
+  const page = inChat();
+  const [a, b, c] = page.$$('.otherchip');
+  assert.deepEqual([a.tabIndex, b.tabIndex, c.tabIndex], [0, -1, -1]);
+  a.focus();
+  page.key('ArrowRight');
+  assert.equal(page.document.activeElement, b);
+  assert.deepEqual([a.tabIndex, b.tabIndex], [-1, 0]);
+  page.key('End');
+  page.key('ArrowRight');
+  assert.equal(page.document.activeElement, a);
+  b.focus();
+  page.host(listOf(taskOf('1', { state: 'needs' }), taskOf('4', { state: 'working' })));
+  assert.deepEqual(otherNames(page), ['n1', 'n4']);
+  assert.equal(page.document.activeElement, b);
+  b.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'openAgent', id: '1' });
+  page.host({ type: 'init', place: 'sideBar', key: 'other', task, events: [], about });
+  assert.deepEqual(otherNames(page), ['n4'], 'the chat that was picked is no other one');
+  assert.equal(page.document.activeElement.querySelector('.othername')?.textContent ?? page.document.activeElement.id, 'n4');
+});
+
+test('the head of a chat has the mark of its agent before the name', () => {
+  const page = open();
+  assert.equal(page.$('.who .mark').getAttribute('data-agent'), 'claude');
+  assert.equal(page.$('#title').textContent, 'Claude · fix');
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task: { ...task, agent: 'astra', agentLabel: 'Codex' }, events: [] });
+  assert.equal(page.$$('.who .mark').length, 1);
+  assert.equal(page.$('.who .mark').getAttribute('data-agent'), 'astra');
+});
+
+test('the plans are on one line with the fullest window of each, and a click opens all of them and is kept', () => {
+  const windows = (...percents) => ({ windows: percents.map((usedPercent, i) => ({ label: ['5 hours', '7 days'][i], usedPercent })) });
+  const more = { limits: { claude: windows(61.4, 24), astra: windows(12, 97), gemini: windows(89.9) }, agents: withGemini };
+  const page = open(more);
+  const uses = () => page.$$('#limits .use').map((n) => n.textContent);
+  assert.deepEqual(uses(), ['Cl61%5h', 'Cx97%7d', 'Ge90%5h']);
+  assert.deepEqual(page.$$('#limits .use').map((n) => [n.classList.contains('full'), !!n.querySelector('.icon-warning')]), [[false, false], [true, true], [false, false]]);
+  assert.equal(page.$('#limits .arc').getAttribute('stroke-dasharray'), '61.4 100');
+  const line = page.$('#limits .usageline');
+  assert.equal(line.getAttribute('aria-label'), 'Plan usage: Claude 61% of 5h, Codex 97% of 7d, Gemini 90% of 5h');
+  assert.match(page.$('#limits .use').title, /^Claude: 5 hours 61% used · 7 days 24% used/);
+  assert.equal(page.$('#limits .usagefull').hidden, true);
+  line.focus();
+  line.click();
+  assert.equal(page.$('#limits .usagefull').hidden, false);
+  assert.equal(line.getAttribute('aria-expanded'), 'true');
+  assert.equal(page.window.stored().usage, true);
+  page.event({ type: 'limits', agent: 'claude', windows: [] });
+  assert.deepEqual(uses()[0], 'Cl–', 'unknown is a dash');
+  assert.equal(page.$('#limits .usageline'), line);
+  assert.equal(page.document.activeElement, line);
+  assert.equal(page.$('#limits .usagefull').hidden, false);
+
+  const again = createPage(page.window.stored());
+  again.host({ type: 'init', place: 'sideBar', key: '', events: [], ...more });
+  assert.equal(again.$('#start-limits .usagefull').hidden, false);
+  again.$('#start-limits .usageline').click();
+  assert.equal(again.$('#start-limits .usagefull').hidden, true);
+  assert.equal(again.window.stored().usage, false);
+});

@@ -27,6 +27,7 @@
   function back() {
     const { id } = shown;
     close();
+    ui.uncovered();
     tell('changesClosed', { id });
   }
 
@@ -47,6 +48,7 @@
       shown.files.set(file.path, view);
       return view.box;
     }));
+    if (node.hidden) ui.enter(node, 16);
     node.hidden = false;
     for (const id of ['scroll', 'start']) byId(id).setAttribute('inert', '');
     byId('changes-back').focus();
