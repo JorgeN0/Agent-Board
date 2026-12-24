@@ -52,7 +52,7 @@ Each task gets a branch and a folder of its own. "Fix login" given to Claude in 
 GitHub Copilot, Cursor, Qwen, Kimi and Mistral Vibe appear too if their programs are installed. They have not been tried yet.
 
 - **Sign in** starts the program's own sign-in, in your browser. Agent Board does not see your password or keys.
-- Claude and Astra are always on. The others stay off until you turn them on, and you can turn them off again.
+- Claude and Astra are always on. The others stay off until you turn them on, and you can turn them off again. An agent that you turn off finishes what it is doing first.
 - Agent Board can check that Claude, Astra and Gemini use a plan. For the others it cannot see what they charge, so look at your account there first. Environment variables that look like keys are not passed on to any agent but Claude and Astra.
 - Every agent sends your code to its maker, except Local.
 - Agents other than Claude and Astra have no terminal and cannot continue in a copy of a chat. Claude reviews their work.
