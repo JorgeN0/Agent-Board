@@ -672,3 +672,21 @@ body:has(.menu) .toasts { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Who is who: a colour for each AI. These are not from the theme, which has too few; the letters say the same. */
+[data-agent] { --own: #9aa4b2; --agent: var(--own); --agent-text: color-mix(in oklab, var(--agent) 80%, var(--vscode-foreground)); }
+[data-agent="claude"] { --own: #ff8f5e; }
+[data-agent="astra"] { --own: #2fd6b5; }
+[data-agent="gemini"] { --own: #7c9bff; }
+[data-agent="grok"] { --own: #f36bb4; }
+[data-agent="local"] { --own: #f2c94c; }
+[data-agent="copilot"] { --own: #b388ff; }
+[data-agent="cursor"] { --own: #56c7f2; }
+[data-agent="qwen"] { --own: #a3dd5c; }
+[data-agent="kimi"] { --own: #e57373; }
+[data-agent="vibe"] { --own: #ffb74d; }
+body.vscode-light [data-agent], body.vscode-high-contrast-light [data-agent] { --agent: color-mix(in oklab, var(--own) 68%, #000); }
+.mark { flex: none; display: inline-grid; place-items: center; width: 18px; height: 16px; border: 1px solid color-mix(in srgb, var(--agent) 55%, transparent); border-radius: var(--radius-s); font-size: 9px; font-weight: 700; line-height: 1; letter-spacing: .02em; color: var(--agent-text); background: color-mix(in srgb, var(--agent) 16%, transparent); }
+body.vscode-high-contrast .mark, body.vscode-high-contrast-light .mark { color: var(--vscode-foreground); border-color: var(--vscode-contrastBorder, var(--agent)); background: none; }
+
+/* The graph */

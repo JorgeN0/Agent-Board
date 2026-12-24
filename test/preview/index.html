@@ -95,6 +95,7 @@
 </header>
 <section class="team" id="team" aria-label="Teamwork" hidden></section>
 <div class="sr" id="team-live" aria-live="polite"></div>
+<nav class="others" id="others" aria-label="Your other agents" hidden></nav>
 <div class="find" id="find" role="search" hidden>
   <input type="text" id="find-input" aria-label="Find in this chat" placeholder="Find in this chat">
   <span class="muted" id="find-count" aria-live="polite"></span>
@@ -115,6 +116,7 @@
       <h2 id="tasks-title">Your tasks</h2>
       <button type="button" class="quiet small" id="tasks-more" data-icon="more" title="Refresh, plan usage, connect" aria-label="More for the list" aria-haspopup="menu" aria-expanded="false"></button>
     </div>
+    <section class="work" id="work" aria-label="Work of your agents" hidden></section>
     <div class="tasks" id="tasks">
       <p class="muted welcome" id="welcome" hidden>No tasks yet. Each task gets its own folder and branch, so agents never get in each other's way.</p>
       <p class="muted" id="tasks-message" hidden></p>
@@ -238,6 +240,7 @@
 <script src="../../media/transcript.js"></script>
 <script src="sample.js"></script>
 <script src="../../media/ui.js"></script>
+<script src="../../media/marks.js"></script>
 <script src="../../media/render.js"></script>
 <script src="../../media/notes.js"></script>
 <script src="../../media/cards.js"></script>
@@ -249,6 +252,8 @@
 <script src="../../media/find.js"></script>
 <script src="../../media/dialogs.js"></script>
 <script src="../../media/tasks.js"></script>
+<script src="../../media/strip.js"></script>
+<script src="../../media/graph.js"></script>
 <script src="../../media/connect.js"></script>
 <script src="../../media/connected.js"></script>
 <script src="../../media/changes.js"></script>
