@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.6.0.vsix
+code --install-extension agent-board-0.7.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
