@@ -128,7 +128,8 @@ test('a team of two goes from the start page to the end, and the panel stays whe
   assert.equal(at.board.panels.length, 0);
   // Nothing is said of a step, only of the end.
   assert.deepEqual(at.board.infos, ['The team has finished in "fix-claude".']);
-  assert.equal(at.chat('claude').log().events().filter((e) => e.type === 'user').length, 3);
+  assert.deepEqual(at.chat('claude').log().events().filter((e) => e.type === 'user').map((e) => Boolean(e.team)), [false, true, true],
+    'only the task is what the user wrote');
   const rows = await at.board.rows();
   assert.ok(rows.every((row) => !row.team));
   assert.equal(at.clashes(), '');

@@ -59,7 +59,7 @@ The new AI's maker gets that conversation. This also counts for a chat that ran 
   3. The others check the result.
   4. The lead fixes what they found. If they found nothing, this step is left out.
 
-The result is in the lead's task. The other tasks stay in the list until you remove them. A team uses your plans more than one agent does: at most 5 messages for two AIs, 7 for three and 9 for four. You see the number before you start. A bar at the top of the chat shows the step and who is at work. If one of them fails or you stop it, the team waits until you choose **Try Again**, **Go On Without It** or **End**. It also waits after you reload VS Code.
+The result is in the lead's task. The other tasks stay in the list until you remove them. A team uses your plans more than one agent does: at most 5 messages for two AIs, 7 for three and 9 for four. You see the number before you start. A bar at the top of the chat shows the step and who is at work. If one of them fails or you stop it, the team waits until you choose **Try Again**, **Go On Without It** or **End**. After **End** nothing more is sent, but an AI that is in the middle of something finishes it, unless you stop it in its chat. It also waits after you reload VS Code.
 
 To have work checked that is already there, choose **Have Another AI Check This...** in the **...** menu of its chat. Claude or Astra reads the changes, and what it finds goes back to the first AI, which fixes it. That takes at most 2 messages.
 
