@@ -71,7 +71,7 @@
     more.setAttribute('aria-expanded', 'false');
     line.append(main, more);
     node.append(line);
-    view = { node, main, more };
+    view = { node, line, main, more };
     rows.set(id, view);
     return view;
   }
@@ -89,11 +89,16 @@
       pin.append(icon('pin'), h('span', 'sr', 'Pinned'));
       top.append(pin);
     }
-    if (task.unread) top.append(h('span', 'newmark', 'New'));
+    if (task.unread) {
+      const mark = h('span', 'newmark');
+      mark.title = 'New';
+      mark.append(h('span', 'sr', 'New'));
+      top.append(mark);
+    }
     top.append(h('span', 'taskagent muted', visible(task.agentLabel || '')));
     view.main.replaceChildren(top, h('span', 'taskdetail muted', visible(task.detail || '')));
-    view.main.title = visible(task.branch || '');
-    view.main.classList.toggle('current', !!task.current);
+    view.main.title = visible([].concat(task.hint || task.branch || '').join('\n'));
+    view.line.classList.toggle('current', !!task.current);
     view.more.setAttribute('aria-label', `More for ${visible(task.name || '')}`);
   }
 

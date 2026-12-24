@@ -142,6 +142,11 @@
     } else {
       node.classList.add(entry.error ? 'error' : 'mark');
       node.textContent = entry.error ? `Conversation ended: ${entry.error}` : 'Conversation ended';
+      // Only the side bar can show the page where one signs in.
+      if (entry.signIn?.length && document.body.classList.contains('sideBar')) {
+        node.classList.add('signin');
+        node.append(button('secondary', 'Connect AI models', () => ui.openConnect()));
+      }
     }
     return { node, update() {} };
   }

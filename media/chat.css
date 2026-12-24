@@ -169,6 +169,7 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .answers dd { margin: 0 0 4px; white-space: pre-wrap; }
 .resolved .planbody { max-height: 320px; overflow: auto; }
 .showall { margin: 2px 6px 4px; color: var(--vscode-textLink-foreground); }
+.note.signin button { display: block; margin-top: 6px; }
 .note.warning { color: var(--vscode-editorWarning-foreground, inherit); }
 .note.error { color: var(--vscode-errorForeground); }
 .note.mark { display: flex; align-items: center; gap: 10px; }
@@ -207,6 +208,8 @@ input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 
 .own { width: 100%; margin-top: 2px; }
 
 .composer { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 8px; background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--line)); }
+/* A long name is cut off rather than pushing the send button to a line of its own. */
+.composer .tools { flex-wrap: nowrap; }
 .composer:focus-within { border-color: var(--vscode-focusBorder); }
 .composer[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); border-width: 2px; }
 .composer textarea { width: 100%; min-width: 0; resize: none; border: 0; outline: 0; padding: 4px 8px; font: inherit; line-height: 20px; color: var(--vscode-input-foreground); background: transparent; }
@@ -215,6 +218,9 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .small { display: inline-grid; grid-auto-flow: column; place-items: center; flex: none; min-width: 24px; height: 24px; padding: 0 4px; }
 .pick { min-width: 0; max-width: 100%; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .88em; }
+/* A small arrow: it opens a menu. */
+.pick { position: relative; padding-right: 18px; }
+.pick::after { content: ""; position: absolute; top: calc(50% - 4px); right: 7px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
 .pick[data-mode="auto"], .menuitem[data-mode="auto"] .itemlabel { font-weight: 700; color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .pick[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .send { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; }
@@ -262,13 +268,17 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .start button:disabled, .start input:disabled, .start textarea:disabled { opacity: .6; }
 .newtask { flex: none; display: flex; flex-direction: column; gap: 4px; padding-block: 6px 8px; }
 .newtask > p { margin: 0; }
-.count { font-size: .85em; }
-.whom { display: flex; flex-wrap: wrap; gap: 4px; }
-#start-who { display: contents; }
+.whom { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; }
+.chipside { flex: 1 1 auto; min-width: 0; }
+#start-who { display: flex; flex-wrap: wrap; gap: 4px; }
+.count { margin: 2px 2px 0; font-size: .85em; }
+.whomacts { display: flex; margin-left: auto; }
+.textbtn { padding: 1px 6px; font-size: .88em; color: var(--muted); }
+.textbtn[aria-pressed="true"] { color: var(--vscode-foreground); border-color: var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
 .chip { display: block; max-width: 100%; padding: 1px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 12px; border-color: var(--vscode-contrastBorder, var(--line)); font-size: .88em; }
-.chip[aria-checked="true"], .chip[aria-pressed="true"] { border-color: var(--vscode-focusBorder); background: var(--soft); font-weight: 600; }
+.chip[aria-checked="true"] { border-color: var(--vscode-contrastActiveBorder, transparent); background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
 .chip[aria-checked="true"]::before { content: "✓ "; }
-.composer .shortname { flex: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; font-size: .88em; }
+.composer .shortname { flex: none; margin: 2px 4px; }
 .start .limits { flex-wrap: wrap; font-size: .8em; color: var(--muted); }
 
 /* One row in the side bar: the state as a dot, the names, and buttons without words. */
@@ -295,14 +305,18 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .tasks ul { list-style: none; margin: 0; padding: 0; }
 .taskline { display: flex; align-items: center; gap: 2px; }
 .taskmain { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 0; text-align: left; }
-.taskmain.current { background: var(--soft); }
+/* One highlight for the whole row, the "..." included. */
+.taskline { border-radius: 4px; }
+.taskline:hover { background: var(--vscode-list-hoverBackground, var(--soft)); }
+.taskline.current { background: var(--vscode-list-inactiveSelectionBackground, var(--soft)); }
+.taskline .taskmain:hover { background: none; }
 .tasktop { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .tasktop .taskname, .taskdetail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tasktop .taskagent { margin-left: auto; flex: none; font-size: .82em; }
 .taskdetail { font-size: .85em; padding-left: 14px; min-height: 1.3em; }
 .pinmark { flex: none; display: inline-flex; color: var(--muted); }
 .pinmark .icon { width: 12px; height: 12px; }
-.newmark { flex: none; font-size: .75em; font-weight: 700; padding: 0 6px; border-radius: 8px; color: var(--vscode-badge-foreground, var(--vscode-button-foreground)); background: var(--vscode-badge-background, var(--vscode-button-background)); }
+.newmark { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--vscode-textLink-foreground, var(--vscode-focusBorder)); border: 1px solid var(--vscode-contrastBorder, transparent); }
 .taskrow .menu { margin: 2px 0 6px; max-height: none; }
 
 /* The changes, over the conversation. */
@@ -326,21 +340,21 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 .filebody .diff pre { max-height: none; }
 
 /* Connecting AI models, over whatever is shown. */
-.connect { z-index: 3; }
+.connect { z-index: 3; padding-bottom: 32px; }
 .connect > p { max-width: 640px; margin: 8px auto; overflow-wrap: anywhere; }
 .connect ul { list-style: none; max-width: 640px; margin: 8px auto; padding: 0; }
 .program { margin-bottom: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
 .program p { margin: 4px 0 0; white-space: pre-wrap; }
 .program .codeblock { margin-top: 6px; }
 .program .choices { margin-top: 8px; }
-.programhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.programhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 .programhead h3 { margin: 0; font-size: 1em; }
-.programstate { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; font-size: .85em; }
+/* Always a line of its own, so that every card looks the same. */
+.programstate { display: flex; flex-basis: 100%; align-items: center; gap: 5px; font-size: .85em; color: var(--muted); }
 .statedot { width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1.5px solid var(--muted); }
 .programstate.ready .statedot { border: 0; background: var(--vscode-charts-green, var(--vscode-foreground)); }
-.programstate.checking .statedot, .programstate.signingIn .statedot { border: 0; background: var(--vscode-charts-blue, var(--vscode-focusBorder)); animation: pulse 1.4s ease-in-out infinite; }
-.programstate.signedOut .statedot { border: 0; background: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
-.programstate.failed .statedot { border: 0; border-radius: 2px; background: var(--vscode-charts-red, var(--vscode-errorForeground)); }
+.programstate.signedOut .statedot, .programstate.failed .statedot { border: 0; background: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground)); }
+.programstate.checking .statedot, .programstate.signingIn .statedot { border: 0; background: var(--muted); animation: pulse 1.4s ease-in-out infinite; }
 .switch { gap: 8px; padding-left: 0; }
 .track { position: relative; flex: none; width: 26px; height: 14px; border-radius: 8px; border: 1px solid var(--muted); }
 .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }

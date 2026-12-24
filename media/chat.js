@@ -286,7 +286,7 @@
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
         item('Past conversations', 'history'),
-        item('Continue in a copy of this conversation', 'fork'),
+        ...(task.canCopy === false ? [] : [item('Continue in a copy of this conversation', 'fork')]),
         item('Summarize to free up memory', 'compact'),
         item('Save as a file', 'export'),
         { label: 'Find in this chat', run: () => find.open() },
@@ -296,7 +296,7 @@
       items: [
         item('Side by side in the editor', 'sideBySide'),
         ...(document.body.classList.contains('sideBar') ? [item('Open in an editor tab', 'openInTab')] : []),
-        item('Open in terminal', 'openInTerminal'),
+        ...(task.canTerminal === false ? [] : [item('Open in terminal', 'openInTerminal')]),
       ],
     }]);
   }

@@ -859,8 +859,39 @@ test('without tasks there is a welcome, and no tabs are left', () => {
   assert.equal(page.$('#welcome').hidden, true, 'not before the list has arrived');
   page.host({ type: 'tasks', groups: [] });
   assert.equal(page.$('#welcome').hidden, false);
-  assert.match(page.$('#welcome').textContent, /^No tasks yet\. Say below/);
+  assert.match(page.$('#welcome').textContent, /^No tasks yet\. Each task/);
   assert.equal(page.$('#tabs'), null);
+});
+
+test('a row has its hint as title, and a dot for what is new', () => {
+  const page = start();
+  page.host(listOf(taskOf('1', { hint: 'Branch: b1\n2 files\u202E', unread: true }), taskOf('2', { current: true })));
+  const [one, two] = page.$$('.taskmain');
+  assert.deepEqual([one.title, two.title], ['Branch: b1\n2 files\\u202E', 'b2']);
+  assert.deepEqual([page.$('.newmark').title, page.$('.newmark .sr').textContent], ['New', 'New']);
+  assert.deepEqual(page.$$('.taskline').map((n) => n.classList.contains('current')), [false, true]);
+});
+
+test('the menu leaves out what an agent cannot do', () => {
+  const items = (more) => {
+    const page = open({ task: { ...task, ...more } });
+    page.$('#more').click();
+    const labels = page.$$('.menuitem .itemlabel').map((n) => n.textContent);
+    return ['Open in terminal', 'Continue in a copy of this conversation'].filter((label) => labels.includes(label));
+  };
+  assert.equal(items({}).length, 2);
+  assert.deepEqual(items({ canTerminal: false }), ['Continue in a copy of this conversation']);
+  assert.deepEqual(items({ canCopy: false }), ['Open in terminal']);
+});
+
+test('a program that is not signed in offers the Connect page under its error', () => {
+  const end = { type: 'end', error: 'Not signed in.', signIn: [{ id: 'web' }] };
+  const page = open({ events: [end] });
+  page.$('#log .note button').click();
+  assert.deepEqual(page.last(), { type: 'connect', name: 'open' });
+  assert.equal(page.$('#connect').hidden, false);
+  assert.equal(open({ events: [{ type: 'end', error: 'Crashed.' }] }).$('#log .note button'), null);
+  assert.equal(open({ place: 'tab', events: [end] }).$('#log .note button'), null);
 });
 
 // ---------------------------------------------------------------- Connecting AI models

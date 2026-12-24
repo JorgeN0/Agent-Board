@@ -51,7 +51,7 @@
     chat: [...chat, { type: 'text', id: 'a2', text: 'The test failed because there is no DOM in Node. I will write it against a small fake form instead.' }, { type: 'busy', busy: false }, { type: 'turn', status: 'done' }],
     ask: [...chat, ...ask],
     empty: [],
-    ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.' }],
+    ended: [...chat, { type: 'end', error: 'Claude Code is not signed in with a subscription.', signIn: [{ id: 'web', label: 'Sign in' }] }],
   }[wanted] || (extra ? [...chat, extra] : chat);
 
   let saved;
@@ -64,7 +64,7 @@
       if (message.type === 'ready') {
         const place = query.get('place') || 'tab';
         const isHome = wanted === 'none' || wanted === 'home';
-        const agents = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'On this computer', isLocal: true }];
+        const agents = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'Local', isLocal: true }];
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
         send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, about: { claude: about } } : { type: 'init', place, key: 'sample', task, events, limits, about, agents });
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Astra', state, detail: '', ...more });
@@ -78,10 +78,10 @@
         const programs = [
           { id: 'claude', label: 'Claude', tool: 'Claude Code', state: 'ready', detail: 'Signed in with your plan.', isOn: true, isFixed: true },
           { id: 'astra', label: 'Astra', tool: 'Codex', state: 'signedOut', detail: 'Sign in with your ChatGPT account.', isOn: true, isFixed: true, signIn: [{ id: 'chatgpt', label: 'Sign in with ChatGPT' }] },
-          { id: 'gemini', label: 'Gemini', tool: 'Gemini CLI', state: 'ready', detail: 'What it bills cannot be seen from here.', isOn: false, isFixed: false },
+          { id: 'gemini', label: 'Gemini', tool: 'Antigravity', state: 'ready', detail: 'What it bills cannot be seen from here.', isOn: false, isFixed: false },
           { id: 'grok', label: 'Grok', tool: 'Grok Build', state: 'signingIn', detail: 'Finish signing in on the page that opened.', isOn: false, isFixed: false },
-          { id: 'local', label: 'On this computer', tool: 'Codex and Ollama', state: 'missing', detail: 'Ollama is needed for this.', isOn: false, isFixed: false, install: { text: 'Install Ollama, then download a model:', command: 'ollama pull qwen3-coder:30b' } },
-          { id: 'agy', label: 'Antigravity', tool: 'agy', state: 'failed', detail: 'The program ended before it answered.', isOn: false, isFixed: false },
+          { id: 'local', label: 'Local', tool: 'Ollama, through Codex', state: 'missing', detail: 'Ollama is needed for this.', isOn: false, isFixed: false, install: { text: 'Install Ollama, then download a model:', command: 'ollama pull qwen3-coder:30b' } },
+          { id: 'copilot', label: 'Copilot', tool: 'GitHub Copilot CLI', state: 'failed', detail: 'The program ended before it answered.', isOn: false, isFixed: false },
           { id: 'other', label: 'Another', tool: 'another', state: 'checking', detail: '', isOn: false, isFixed: false },
         ];
         if (query.get('open') === 'connect') send({ type: 'connect', programs, open: true });

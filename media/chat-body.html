@@ -37,17 +37,21 @@
       <button type="button" class="quiet small" id="tasks-connect" data-icon="plug" title="Connect AI models" aria-label="Connect AI models"></button>
     </div>
     <div class="tasks" id="tasks">
-      <p class="muted welcome" id="welcome" hidden>No tasks yet. Say below what should be done. Each task gets its own folder and branch, so agents never get in each other's way.</p>
+      <p class="muted welcome" id="welcome" hidden>No tasks yet. Each task gets its own folder and branch, so agents never get in each other's way.</p>
       <p class="muted" id="tasks-message" hidden></p>
       <div id="tasklist"></div>
     </div>
     <div class="newtask">
       <div class="whom">
-        <div id="start-who" aria-label="Who should do it?"></div>
-        <button type="button" class="quiet chip" id="start-compare" aria-pressed="false" title="Give the same task to several, and compare" hidden>Compare</button>
-        <button type="button" class="quiet chip" id="start-connect" title="Connect AI models">+ Connect</button>
+        <div class="chipside">
+          <div id="start-who" aria-label="Who should do it?"></div>
+          <p class="muted count" id="start-count" role="status" hidden></p>
+        </div>
+        <div class="whomacts">
+          <button type="button" class="quiet textbtn" id="start-compare" aria-pressed="false" title="Give the same task to several, and compare" hidden>Compare</button>
+          <button type="button" class="quiet textbtn" id="start-connect" title="Connect AI models">+ Connect</button>
+        </div>
       </div>
-      <p class="muted count" id="start-count" role="status" hidden></p>
       <p class="refused" id="start-note" role="status" hidden></p>
       <p class="refused" id="start-refused" role="status" hidden></p>
       <div class="popup" id="start-menu"></div>
@@ -57,8 +61,8 @@
         <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Short name (optional)" hidden>
         <div class="tools">
           <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
-          <button type="button" class="quiet pick" id="start-model" aria-haspopup="menu" aria-expanded="false"></button>
           <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
+          <button type="button" class="quiet pick" id="start-model" aria-haspopup="menu" aria-expanded="false"></button>
           <button type="button" class="primary send" id="start-go" data-icon="send" title="Start the task" aria-label="Start the task"></button>
         </div>
       </div>
@@ -98,8 +102,8 @@
     <div class="tools">
       <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
       <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
-      <button type="button" class="quiet pick" id="model" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
+      <button type="button" class="quiet pick" id="model" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="primary send" id="send"></button>
     </div>
   </div>
