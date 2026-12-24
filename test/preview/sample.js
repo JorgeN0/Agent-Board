@@ -63,15 +63,28 @@
       console.log('to host', JSON.stringify(message));
       if (message.type === 'ready') {
         const place = query.get('place') || 'tab';
+        const isHome = wanted === 'none' || wanted === 'home';
+        const agents = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }, { id: 'gemini', label: 'Gemini' }, { id: 'local', label: 'On this computer', isLocal: true }];
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(wanted === 'none' ? { type: 'init', place, key: '', events: [], limits, about: { claude: about } } : { type: 'init', place, key: 'sample', task, events, limits, about });
+        send(isHome ? { type: 'init', place, key: '', events: [], limits, agents, about: { claude: about } } : { type: 'init', place, key: 'sample', task, events, limits, about, agents });
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: agent === 'claude' ? 'Claude' : 'Astra', state, detail: '', ...more });
-        send({ type: 'tasks', groups: [
+        send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: [task_('1', 'fix-login', 'claude', 'needs', { current: true, busy: true, pinned: true, detail: 'Wants to run npm install' })] },
           { id: 'working', title: 'Working', tasks: [task_('2', 'shopping-cart-total-is-wrong-again', 'astra', 'working', { busy: true, detail: '3 files changed' })] },
           { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit' })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });
+        // ?open=connect shows one program in each state.
+        const programs = [
+          { id: 'claude', label: 'Claude', tool: 'Claude Code', state: 'ready', detail: 'Signed in with your plan.', isOn: true, isFixed: true },
+          { id: 'astra', label: 'Astra', tool: 'Codex', state: 'signedOut', detail: 'Sign in with your ChatGPT account.', isOn: true, isFixed: true, signIn: [{ id: 'chatgpt', label: 'Sign in with ChatGPT' }] },
+          { id: 'gemini', label: 'Gemini', tool: 'Gemini CLI', state: 'ready', detail: 'What it bills cannot be seen from here.', isOn: false, isFixed: false },
+          { id: 'grok', label: 'Grok', tool: 'Grok Build', state: 'signingIn', detail: 'Finish signing in on the page that opened.', isOn: false, isFixed: false },
+          { id: 'local', label: 'On this computer', tool: 'Codex and Ollama', state: 'missing', detail: 'Ollama is needed for this.', isOn: false, isFixed: false, install: { text: 'Install Ollama, then download a model:', command: 'ollama pull qwen3-coder:30b' } },
+          { id: 'agy', label: 'Antigravity', tool: 'agy', state: 'failed', detail: 'The program ended before it answered.', isOn: false, isFixed: false },
+          { id: 'other', label: 'Another', tool: 'another', state: 'checking', detail: '', isOn: false, isFixed: false },
+        ];
+        if (query.get('open') === 'connect') send({ type: 'connect', programs, open: true });
         const diff = "@@ -1,3 +1,3 @@\n one\n-two <img src=x onerror=alert(1)>\n+three\n";
         const dialogs = {
           confirm: { kind: 'confirm', title: 'Remove the folder and branch of "typo"?', detail: 'These files are not in Git and will be lost:\n\n' + Array.from({ length: 30 }, (_, i) => `cache/file-${i}.tmp`).join('\n'), buttons: [{ id: 'remove', label: 'Remove Folder and Branch', danger: true }] },
@@ -92,9 +105,15 @@
         // ?open=model or ?open=slash shows that menu.
         setTimeout(() => {
           if (query.get('open') === 'task') document.querySelector('.taskline button.small').click();
-          if (query.get('open') === 'tasks') document.getElementById('tasks').scrollIntoView();
+          if (query.get('open') === 'compare') {
+            document.getElementById('start-compare').click();
+            document.querySelectorAll('#start-who .chip')[1].click();
+            const box = document.getElementById('start-input');
+            box.value = 'Fix the total in the shopping cart';
+            box.dispatchEvent(new Event('input'));
+          }
           const input = document.getElementById('input');
-          if (query.get('open') === 'model') document.getElementById(wanted === 'none' ? 'start-model' : 'model').click();
+          if (query.get('open') === 'model') document.getElementById(wanted === 'none' || wanted === 'home' ? 'start-model' : 'model').click();
           if (query.get('open') === 'more') document.getElementById('more').click();
           // ?open=hover shows the buttons of the messages.
           if (query.get('open') === 'hover') document.getElementById('scroll').scrollTop = 0;

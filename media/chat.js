@@ -17,6 +17,7 @@
 
   const NO_TASK = { name: '', agentLabel: 'the agent', isReview: false };
   const AGENTS = [{ id: 'claude', label: 'Claude' }, { id: 'astra', label: 'Astra' }];
+  const PLANS = AGENTS.map((a) => a.id); // Their use of the plan is always shown.
   let task = NO_TASK;
   let agents = AGENTS;
   let about = {}; // agent -> what its program offers
@@ -35,7 +36,12 @@
   let limitsShown = '';
 
   ui.holdStill = () => { follow = false; };
-  ui.otherLabel = () => agents.find((a) => a.id !== task.agent)?.label || 'the other agent';
+  // Claude's work is reviewed by Astra, all other work by Claude. A review does not say whose work it is.
+  ui.otherLabel = () => {
+    if (task.isReview) return 'the agent that did the work';
+    const other = task.agent === 'claude' ? 'astra' : 'claude';
+    return (agents.find((a) => a.id === other) || AGENTS.find((a) => a.id === other)).label;
+  };
 
   // ---------------------------------------------------------------- The page around them
 
@@ -114,8 +120,10 @@
     const next = JSON.stringify([agents, limits]);
     if (next !== limitsShown) {
       limitsShown = next;
-      ui.drawLimits(byId('limits'), agents, limits);
-      ui.drawLimits(byId('start-limits'), agents, limits);
+      // Not every program says how much of its plan is used.
+      const shown = agents.filter(({ id }) => PLANS.includes(id) || limits[id]?.windows?.length);
+      ui.drawLimits(byId('limits'), shown, limits);
+      ui.drawLimits(byId('start-limits'), shown, limits);
     }
   }
 
@@ -154,11 +162,11 @@
 
   function init(message) {
     inited = true;
-    if (!message.task && message.key !== ui.key) scroller.scrollTop = 0;
+    const isBack = !message.task && task !== NO_TASK; // From a chat to the home page.
     if (message.key !== ui.key) ui.closeMenu(); // The same page is also drawn again, as news arrives.
     task = message.task || NO_TASK;
     ui.key = message.key;
-    vscode.setState({ chat: message.chat, drafts });
+    vscode.setState({ ...vscode.getState(), chat: message.chat, drafts });
     state = transcript.create();
     views.clear();
     ui.forgetHeld();
@@ -196,7 +204,7 @@
     images.show(ui.key);
     input.value = drafts[ui.key] || '';
     if (message.task) start.hide();
-    else start.show();
+    else start.show(isBack);
     fit();
     follow = true;
     jump.hidden = true;
@@ -206,16 +214,8 @@
   // ---------------------------------------------------------------- What the user does
 
   function fit() {
-    input.style.height = 'auto';
-    const style = getComputedStyle(input);
-    const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    const line = parseFloat(style.lineHeight);
-    // Ten lines, or 30% of the height if that is less, but always one. A question in a low view
-    // needs the room more than a long draft does.
-    const most = pin && innerHeight <= 420 ? line + extra
-      : Math.max(line + extra, Math.min(line * 10 + extra, innerHeight * 0.3));
-    input.style.height = `${Math.min(input.scrollHeight, most)}px`;
-    input.style.overflowY = input.scrollHeight > most ? 'auto' : 'hidden';
+    // A question in a low view needs the room more than a long draft does.
+    ui.grow(input, !!pin && innerHeight <= 420);
   }
 
   function keepDraft(of, text) {
@@ -273,6 +273,8 @@
   });
   const start = ui.startPage({
     about: () => about,
+    agents: () => agents,
+    memory: { get: () => vscode.getState()?.who, set: (who) => vscode.setState({ ...vscode.getState(), who }) },
     draft: { get: () => drafts[''] || '', set: (text) => keepDraft('', text) },
   });
   const find = ui.findBar({ log, onShow: () => { follow = false; } });
@@ -359,7 +361,10 @@
   const resized = new ResizeObserver(() => { if (follow) toBottom(); });
   resized.observe(scroller);
   resized.observe(log);
-  window.addEventListener('resize', fit);
+  window.addEventListener('resize', () => {
+    fit();
+    start.fit();
+  });
 
   window.addEventListener('message', ({ data }) => {
     if (data.type === 'init') init(data);

@@ -101,7 +101,10 @@ const isIdle = (agent, folder, isReview) =>
   until(() => chatOf(agent, folder, isReview).status() === 'idle', 'the end of the turn');
 const turnEnds = (page, n = 1) => until(() => page.events('turn').length >= n, 'the end of the turn');
 const asked = (page) => until(() => page.events('ask')[0], 'a question');
-const describe = async (board, name) => (await board.shownItems()).find((item) => !name || item.label === name).description;
+const describe = async (board, name) => {
+  const item = (await board.shownItems()).find((one) => !name || one.label === name);
+  return `${item.agentLabel} · ${item.description}`;
+};
 const lastInit = (page) => page.posted.findLast((m) => m.type === 'init');
 const rowOf = async (board, name = 'fix') => (await board.rows()).find((r) => r.task.branch.endsWith(`/${name}`));
 
@@ -196,8 +199,8 @@ test('picking another task switches the page while the first agent goes on and a
   fs.writeFileSync(path.join(one, 'x.txt'), 'x\n');
   release();
 
-  await until(() => board.view.badge, 'the badge');
-  assert.deepEqual(board.view.badge, { value: 1, tooltip: '1 question for you' });
+  await until(() => board.sideBar.badge, 'the badge');
+  assert.deepEqual(board.sideBar.badge, { value: 1, tooltip: '1 question for you' });
   assert.ok(board.infos.includes('Claude needs your answer in "one": Run echo hello'));
   assert.equal(page.events('ask').length, 0);
   // Only the turn's end may have changed files, so the list was not read from Git again.
@@ -221,7 +224,7 @@ test('picking another task switches the page while the first agent goes on and a
   await turnEnds(page);
   await isIdle('claude', one);
   assert.equal(shown(page).entries.find((e) => e.type === 'tool').output, 'hello\n');
-  assert.equal(board.view.badge, undefined);
+  assert.equal(board.sideBar.badge, undefined);
   assert.equal(await describe(board, 'one'), 'Claude · 1 file changed');
   assert.equal(board.panels.length, 0);
 });
@@ -492,7 +495,7 @@ test('closing VS Code ends every program', async (t) => {
   await newTask(board, 'Claude', 'slow please', 'one');
   await newTask(board, 'Astra', 'slow please', 'two');
   await newTask(board, 'Claude', 'run it', 'three');
-  await until(() => board.view.badge && pids().length === 3, 'three programs');
+  await until(() => board.sideBar.badge && pids().length === 3, 'three programs');
   assert.deepEqual(pids().map(isAlive), [true, true, true]);
   await board.deactivate();
   assert.deepEqual(pids().map(isAlive), [false, false, false]);
@@ -536,6 +539,27 @@ test('a chat view without a chat offers only a new task', async (t) => {
   await board.sideBar.tell({ type: 'action', name: 'newTask' });
   assert.deepEqual([board.asked, board.errors], [[], []]);
   assert.equal(aboutChat(board.sideBar).at(-1).type, 'insert', 'the cursor goes into the box');
+  assert.equal(board.sideBar.title, 'Tasks');
+});
+
+test('a view made after a question came in has the badge, until it is answered', async (t) => {
+  const { board } = open(t, { openIn: 'tab' });
+  await make(board, 'fix', 'Claude', 'run it');
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  const ask = await asked(tab);
+  assert.equal(board.sideBar, undefined);
+  board.focusChat();
+  assert.deepEqual(board.sideBar.badge, { value: 1, tooltip: '1 question for you' });
+  await tab.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await turnEnds(tab);
+  assert.equal(board.sideBar.badge, undefined);
+});
+
+test('Connect AI Models shows the panel', async (t) => {
+  const { board } = open(t);
+  await board.run('connect');
+  assert.ok(board.sideBar);
 });
 
 test('a missing program is reported before a chat opens', async (t) => {
@@ -1390,11 +1414,12 @@ test('Finish Task is asked and answered in the panel, merges, then removes', asy
 test('the list in the panel runs only what it offers, on tasks that are in it', async (t) => {
   const { board, folder, page } = await panel(t);
   const before = agentRuns(board).length;
-  for (const name of ['newTask', 'addToChat', 'constructor', 'openInTab', 'toggleGroups', '__proto__']) {
+  for (const name of ['newTask', 'addToChat', 'constructor', 'openInTab', '__proto__']) {
     await page.tell({ type: 'board', name, id: folder });
     await page.tell({ type: 'board', name });
   }
   await page.tell({ type: 'board', name: 'refresh', id: folder });
+  await page.tell({ type: 'board', name: 'toggleGroups', id: folder }); // Not about a task.
   await page.tell({ type: 'board', name: 'finish', id: '/nowhere' });
   await page.tell({ type: 'board', name: 'openFolder', id: path.join(folder, '..', 'project') });
   assert.equal(agentRuns(board).length, before);

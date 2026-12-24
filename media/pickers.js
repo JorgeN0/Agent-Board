@@ -6,7 +6,6 @@
   const ui = window.AgentBoardUI;
   const { h, iconButton, menu } = ui;
 
-  const MODES = ['ask', 'plan', 'edits', 'auto'];
   const MODE_LABEL = { ask: 'Ask', plan: 'Plan', edits: 'Accept edits', auto: 'Auto' };
   const MODE_DETAIL = {
     ask: 'Asks you before it changes files or runs commands.',
@@ -16,10 +15,9 @@
   };
   const EFFORT = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Very high', max: 'Maximum' };
 
-  /** The modes an agent offers. Before it has said so, those it is known to have. */
-  function modesOf(agent, about) {
-    const modes = about?.modes?.length ? about.modes
-      : MODES.filter((id) => agent !== 'astra' || id !== 'edits').map((id) => ({ id }));
+  /** The modes an agent offers. Before it has said so, those that every agent has. */
+  function modesOf(about) {
+    const modes = about?.modes?.length ? about.modes : [{ id: 'ask' }, { id: 'plan' }];
     return modes.map(({ id, label, detail }) => ({
       id, label: label || MODE_LABEL[id] || id, detail: detail || MODE_DETAIL[id] || '',
     }));
@@ -32,19 +30,19 @@
   }
 
   /**
-   * `get()` returns { agent, about: {claude, astra}, options, noModel, noMode }. `agent` may be
-   * `both`. `set(options)` gets the whole new set.
+   * `get()` returns { agent, about: {agent -> offers}, options, noModel, noMode }. `agent` may be a
+   * list, for one task each. `set(options)` gets the whole new set.
    */
   function pickers({ model, mode, container, get, set }) {
     const list = () => {
       const { agent, about } = get();
-      if (agent !== 'both') return modesOf(agent, about[agent]);
-      const other = modesOf('astra', about.astra).map((m) => m.id);
-      return modesOf('claude', about.claude).filter((m) => other.includes(m.id));
+      const [first, ...others] = [].concat(agent).map((id) => modesOf(about[id]));
+      return first.filter((m) => others.every((all) => all.some((other) => other.id === m.id)));
     };
     const models = () => {
       const { agent, about } = get();
-      return agent === 'both' ? [] : about[agent]?.models || [];
+      const ids = [].concat(agent);
+      return ids.length > 1 ? [] : about[ids[0]]?.models || [];
     };
     const change = (more) => {
       const next = { model: null, effort: null, mode: null, ...get().options, ...more };

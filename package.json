@@ -35,38 +35,17 @@
           "title": "Agent Board",
           "icon": "media/icon.svg"
         }
-      ],
-      "secondarySidebar": [
-        {
-          "id": "agentBoardChat",
-          "title": "Agent Board",
-          "icon": "media/icon.svg"
-        }
       ]
     },
     "views": {
       "agentBoard": [
         {
-          "id": "agentBoard.tasks",
-          "name": "Tasks",
-          "icon": "media/icon.svg"
-        }
-      ],
-      "agentBoardChat": [
-        {
           "type": "webview",
           "id": "agentBoard.chat",
-          "name": "Chat"
+          "name": "Tasks"
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "agentBoard.tasks",
-        "contents": "No tasks yet. A task is a separate folder and branch with one agent working in it.\n[New Task](command:agentBoard.newTask)",
-        "when": "agentBoard.ready"
-      }
-    ],
     "commands": [
       {
         "command": "agentBoard.newTask",
@@ -212,141 +191,55 @@
         "title": "Plan Usage",
         "category": "Agent Board",
         "icon": "$(dashboard)"
+      },
+      {
+        "command": "agentBoard.connect",
+        "title": "Connect AI Models",
+        "category": "Agent Board",
+        "icon": "$(plug)"
       }
     ],
     "menus": {
       "view/title": [
         {
           "command": "agentBoard.newTask",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.chat",
           "group": "navigation@1"
         },
         {
-          "command": "agentBoard.sideBySide",
-          "when": "view == agentBoard.tasks",
-          "group": "2_editor@1"
-        },
-        {
-          "command": "agentBoard.refresh",
-          "when": "view == agentBoard.tasks",
-          "group": "navigation@3"
-        },
-        {
           "command": "agentBoard.toggleGroups",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.chat",
           "group": "1_view@1"
         },
         {
           "command": "agentBoard.nextQuestion",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.chat",
           "group": "1_view@2"
         },
         {
           "command": "agentBoard.compare",
-          "when": "view == agentBoard.tasks",
+          "when": "view == agentBoard.chat",
           "group": "1_view@3"
         },
         {
-          "command": "agentBoard.usage",
-          "when": "view == agentBoard.tasks",
+          "command": "agentBoard.sideBySide",
+          "when": "view == agentBoard.chat",
           "group": "1_view@4"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "agentBoard.openAgent",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "inline@1"
         },
         {
-          "command": "agentBoard.reviewChanges",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "inline@2"
+          "command": "agentBoard.connect",
+          "when": "view == agentBoard.chat",
+          "group": "2_more@1"
         },
         {
-          "command": "agentBoard.handOver",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "inline@3"
+          "command": "agentBoard.usage",
+          "when": "view == agentBoard.chat",
+          "group": "2_more@2"
         },
         {
-          "command": "agentBoard.openAgent",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "1_task@1"
-        },
-        {
-          "command": "agentBoard.openInTab",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "4_folder@0"
-        },
-        {
-          "command": "agentBoard.reviewChanges",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "1_task@3"
-        },
-        {
-          "command": "agentBoard.handOver",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "1_task@4"
-        },
-        {
-          "command": "agentBoard.stop",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bbusy\\b/",
-          "group": "1_task@5"
-        },
-        {
-          "command": "agentBoard.rename",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "2_list@1"
-        },
-        {
-          "command": "agentBoard.pin",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && !(viewItem =~ /\\bpinned\\b/)",
-          "group": "2_list@2"
-        },
-        {
-          "command": "agentBoard.unpin",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bpinned\\b/",
-          "group": "2_list@2"
-        },
-        {
-          "command": "agentBoard.markUnread",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "2_list@3"
-        },
-        {
-          "command": "agentBoard.markDone",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && !(viewItem =~ /\\bdone\\b/)",
-          "group": "2_list@4"
-        },
-        {
-          "command": "agentBoard.restore",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bdone\\b/",
-          "group": "2_list@4"
-        },
-        {
-          "command": "agentBoard.compare",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "3_finish@1"
-        },
-        {
-          "command": "agentBoard.finish",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "3_finish@2"
-        },
-        {
-          "command": "agentBoard.removeTask",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/ && viewItem =~ /\\bmerged\\b/",
-          "group": "3_finish@3"
-        },
-        {
-          "command": "agentBoard.openTerminal",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "4_folder@1"
-        },
-        {
-          "command": "agentBoard.openFolder",
-          "when": "view == agentBoard.tasks && viewItem =~ /^task/",
-          "group": "4_folder@2"
+          "command": "agentBoard.refresh",
+          "when": "view == agentBoard.chat",
+          "group": "2_more@3"
         }
       ],
       "editor/context": [

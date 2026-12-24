@@ -264,6 +264,7 @@ function createPage() {
       postMessage: (message) => sent.push(JSON.parse(JSON.stringify(message))),
     }),
   });
+  window.stored = () => state;
   vm.createContext(window);
   for (const file of JSON.parse(fs.readFileSync(path.join(media, 'scripts.json'), 'utf8'))) {
     vm.runInContext(fs.readFileSync(path.join(media, file), 'utf8'), window, { filename: file });

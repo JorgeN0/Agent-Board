@@ -30,6 +30,7 @@
     copy: 'M6 6h7v8H6zM3 11V2h7v2',
     pass: 'M2 8h11M9 4l4 4-4 4',
     pin: 'M6 2h4l-.5 5 2.5 2.5H4L6.5 7zM8 9.5V14',
+    plug: 'M5.5 2v3M10.5 2v3M3.5 5h9v2a4.5 4.5 0 01-9 0zM8 11.5V14',
     refresh: 'M13 8a5 5 0 11-1.5-3.5M13 2v3h-3',
     gauge: 'M2.5 12a5.5 5.5 0 1111 0M8 12l3-4',
     more: 'M3.5 8h.1M8 8h.1M12.5 8h.1',
@@ -74,6 +75,17 @@
 
   /** For what belongs to the page and not to the chat it shows. */
   const tell = (type, more) => vscode.postMessage({ type, ...more });
+
+  /** Makes a text box as high as its text: at most ten lines or 30% of the height, but always one. */
+  function grow(input, isCramped) {
+    input.style.height = 'auto';
+    const style = getComputedStyle(input);
+    const extra = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const line = parseFloat(style.lineHeight);
+    const most = isCramped ? line + extra : Math.max(line + extra, Math.min(line * 10 + extra, innerHeight * 0.3));
+    input.style.height = `${Math.min(input.scrollHeight, most)}px`;
+    input.style.overflowY = input.scrollHeight > most ? 'auto' : 'hidden';
+  }
 
   let open; // The menu that is open: { node, anchor, close }
 
@@ -139,5 +151,5 @@
     if (open && !open.node.contains(event.target) && !open.anchor.contains(event.target)) open.close();
   });
 
-  Object.assign(ui, { h, icon, button, iconButton, post, tell, menu, closeMenu: () => open?.close(), ICONS });
+  Object.assign(ui, { grow, h, icon, button, iconButton, post, tell, menu, closeMenu: () => open?.close(), ICONS });
 })();

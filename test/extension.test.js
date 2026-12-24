@@ -27,9 +27,8 @@ async function withTasks(t, names, options = {}) {
   assert.deepEqual(board.errors, []);
   board.chats.calls.length = 0;
   const rowFor = async (name) => (await board.rows()).find((r) => r.task.branch === `claude/${name}`);
-  const itemFor = async (name) => board.provider.getTreeItem(await rowFor(name));
   const folderOf = (name) => path.join(repo.root, `project-${name}`);
-  return { ...repo, board, chats: board.chats, rowFor, itemFor, folderOf };
+  return { ...repo, board, chats: board.chats, rowFor, folderOf };
 }
 
 /** The changes the board last asked the panel to show. */
@@ -76,7 +75,7 @@ test('New Task creates the folder and opens the agent in it', async (t) => {
   assert.ok(options.shellArgs[0].startsWith('Task: Fix login\n\nMake it work\n\n'));
   const [item] = await board.items();
   assert.equal(item.label, 'fix-login');
-  assert.equal(item.description, 'Claude · 0 files changed · tab open');
+  assert.deepEqual([item.agentLabel, item.description], ['Claude', '0 files changed · tab open']);
 });
 
 test('a hostile description reaches the agent as plain text and runs nothing', async (t) => {
@@ -156,10 +155,12 @@ test('asks once for the agent of a worktree made by hand', async (t) => {
   const { root, main } = makeRepo(t);
   run(main, 'worktree', 'add', '-q', '-b', 'my-branch', path.join(root, 'hand'));
   const board = start(main);
-  assert.equal((await board.items())[0].description, 'No agent · 0 files changed');
+  const [before] = await board.items();
+  assert.deepEqual([before.agentLabel, before.description], ['No agent', '0 files changed']);
   await board.run('openAgent', (await board.rows())[0], 'Claude', 'Continue last conversation');
   assert.deepEqual(board.terminals[0].options.shellArgs, ['--continue']);
-  assert.equal((await board.items())[0].description, 'Claude · 0 files changed · tab open');
+  const [after] = await board.items();
+  assert.deepEqual([after.agentLabel, after.description], ['Claude', '0 files changed · tab open']);
 });
 
 test('Review Changes opens one diff per file, with the right sides', async (t) => {
@@ -189,7 +190,7 @@ test('Review Changes opens one diff per file, with the right sides', async (t) =
   assert.equal(String(await board.originals.readFile(resources[0][1])), 'old\n');
   assert.equal(String(await board.originals.readFile(resources[1][1])), 'was here\n');
   assert.equal((await board.originals.stat(resources[1][1])).size, 9);
-  assert.equal((await board.items())[0].description, 'Claude · 3 files changed · 1 commit · tab open');
+  assert.equal((await board.items())[0].description, '3 files changed · 1 commit · tab open');
 });
 
 test('Review Changes opens at most 300 files, your own edits first, and says so', async (t) => {
@@ -257,7 +258,8 @@ test('an agent that switches branch keeps its tab, so no second agent starts in 
   run(old.task.folder, 'switch', '-q', '-c', 'something-else');
   const [item] = await board.items();
   assert.equal(item.label, 'something-else');
-  assert.match(item.description, /^Claude .* tab open$/);
+  assert.equal(item.agentLabel, 'Claude');
+  assert.match(item.description, / tab open$/);
   for (const row of [old, (await board.rows())[0]]) await board.run('openAgent', row);
   assert.equal(board.terminals.length, 1);
   board.terminals[0].name = 'renamed by the user';
@@ -283,14 +285,14 @@ test('closing a tab updates the list once, also when the user renamed it; other 
   await board.run('newTask', undefined, 'x', 'Claude', '');
   const terminal = Object.assign(board.terminals.pop(), { name: 'renamed', exitStatus: { code: 0 } });
   await settled();
-  const before = board.refreshes;
+  const before = board.chats.redraws;
   board.closed({ name: 'zsh', exitStatus: { code: 0 } });
   await settled();
-  assert.equal(board.refreshes, before);
+  assert.equal(board.chats.redraws, before);
   board.closed(terminal);
   board.closed(terminal);
   await settled();
-  assert.equal(board.refreshes, before + 1);
+  assert.equal(board.chats.redraws, before + 1);
 });
 
 test('a missing program is reported before anything is created', async (t) => {
@@ -359,7 +361,7 @@ test('one broken task does not hide the others', async (t) => {
   run(main, 'config', 'branch.claude/bad.agentBoardBase', 'no-such-branch');
   const items = await board.items();
   assert.deepEqual(items.map((i) => [i.label, i.description]), [ // Git lists worktrees by path.
-    ['bad', 'Claude · changes unknown · tab open'], ['good', 'Claude · 0 files changed · tab open'],
+    ['bad', 'changes unknown · tab open'], ['good', '0 files changed · tab open'],
   ]);
 });
 
@@ -367,13 +369,13 @@ test('says what is wrong when there is no project', async (t) => {
   const { root } = makeRepo(t);
   let board = start(undefined);
   assert.deepEqual(await board.rows(), []);
-  assert.match(board.view.message, /Open a folder/);
+  assert.match(await board.message(), /Open a folder/);
   board = start(root);
   assert.deepEqual(await board.rows(), []);
-  assert.match(board.view.message, /not a Git repository/);
+  assert.match(await board.message(), /not a Git repository/);
 });
 
-test('tasks are grouped by what they are doing, pinned ones first, and Done starts closed', async (t) => {
+test('tasks are grouped by what they are doing, pinned ones first', async (t) => {
   const { board, chats, rowFor, folderOf } = await withTasks(t, ['ask', 'busy', 'changed', 'old', 'quiet', 'z']);
   chats.add((await rowFor('ask')).task, 'claude', { status: 'needs you' });
   chats.add((await rowFor('busy')).task, 'claude', { status: 'working' });
@@ -383,8 +385,6 @@ test('tasks are grouped by what they are doing, pinned ones first, and Done star
   assert.deepEqual(await board.groups(), [
     ['Needs you', ['ask']], ['Working', ['busy']], ['Ready for review', ['changed']], ['Idle', ['z', 'quiet']], ['Done', ['old']],
   ]);
-  const headings = (await board.provider.getChildren()).map((g) => board.provider.getTreeItem(g));
-  assert.deepEqual(headings.map((h) => h.collapsibleState), [2, 2, 2, 2, 1]);
   await board.run('toggleGroups');
   assert.equal(board.settings.groupTasks, false);
   assert.deepEqual((await board.shownItems()).map((i) => i.label), ['z', 'ask', 'busy', 'changed', 'old', 'quiet']);
@@ -405,15 +405,15 @@ test('a done task whose agent starts again moves back, and stays back', async (t
 });
 
 test('a title of its own, a pin and done are kept for the folder; the branch keeps its name', async (t) => {
-  const { main, board, rowFor, itemFor, folderOf } = await withTasks(t, ['x']);
+  const { main, board, rowFor, folderOf } = await withTasks(t, ['x']);
   await board.run('rename', await rowFor('x'), undefined);
-  assert.equal((await itemFor('x')).label, 'x', 'cancelling changes nothing');
+  assert.equal((await rowFor('x')).label, 'x', 'cancelling changes nothing');
   assert.equal(board.global.size, 0);
   await board.run('rename', await rowFor('x'), '  Sign-in page ');
   await board.run('pin', await rowFor('x'));
-  const item = await itemFor('x');
+  const item = await rowFor('x');
   assert.equal(item.label, 'Sign-in page');
-  assert.match(item.contextValue, /^task pinned/);
+  assert.equal(item.pinned, true);
   assert.equal(run(folderOf('x'), 'branch', '--show-current'), 'claude/x');
 
   const again = start(main, { global: board.global });
@@ -433,27 +433,24 @@ test('notes of folders that are gone are forgotten, only for the project that wa
   assert.deepEqual(Object.keys(memory.get('agentBoard.taskNotes')), ['/gone/b', __dirname]);
 });
 
-test('a row says what is going on, and its tooltip shows the last answer as plain text', async (t) => {
-  const { board, chats, rowFor, itemFor } = await withTasks(t, ['x']);
+test('a row says what is going on', async (t) => {
+  const { board, chats, rowFor } = await withTasks(t, ['x']);
   const { task } = await rowFor('x');
   work(task.folder);
-  chats.add(task, 'claude', { unread: true, lastText: '[click](command:evil) <b>done</b>', at: Date.now() - 3 * 60 * 60_000 });
+  chats.add(task, 'claude', { unread: true, at: Date.now() - 3 * 60 * 60_000 });
   chats.add(task, 'astra', { status: 'working' }, true);
-  const item = await itemFor('x');
-  assert.equal(item.description, 'Claude · 1 file changed · 1 commit · 3 h · review running');
-  assert.equal(typeof item.tooltip, 'string');
-  assert.ok(item.tooltip.includes('[click](command:evil) <b>done</b>'));
-  assert.equal(item.iconPath.id, 'sync~spin');
-  assert.match(item.contextValue, /\bbusy\b/);
+  const item = await rowFor('x');
+  assert.equal(item.description, '1 file changed · 1 commit · 3 h · review running');
+  assert.deepEqual([item.agentLabel, item.state, item.busy, item.unread], ['Claude', 'working', true, true]);
   await board.run('stop', await rowFor('x'));
   assert.deepEqual(chats.calls, [['stop', 'astra']]);
 });
 
 test('Mark as Unread marks the chat of the task', async (t) => {
-  const { board, chats, rowFor, itemFor } = await withTasks(t, ['x']);
+  const { board, chats, rowFor } = await withTasks(t, ['x']);
   await board.run('markUnread', await rowFor('x'));
   assert.equal(chats.findChat('claude', (await rowFor('x')).task.folder).summary().unread, true);
-  assert.equal((await itemFor('x')).iconPath.id, 'circle-filled');
+  assert.equal((await rowFor('x')).unread, true);
 });
 
 test('Finish Task merges after a yes, then removes only after a second yes that names the ignored files', async (t) => {
@@ -484,7 +481,7 @@ test('Finish Task merges after a yes, then removes only after a second yes that 
   assert.match(question.detail, /\.env/);
   assert.match(question.detail, /and 7 more/);
   assert.equal(question.detail.split('\n').filter((line) => /\.log$|^\.env$|^node_modules\/$/.test(line)).length, 15);
-  assert.match((await board.items())[0].contextValue, /\bmerged\b/);
+  assert.equal((await board.items())[0].merged, true);
 
   chats.calls.length = 0;
   await board.run('removeTask', await rowFor('x'), undefined);
@@ -518,7 +515,7 @@ test('an agent at work blocks merge and removal, also when it starts while the d
   real.push('Merge', undefined);
   // The answer is given by a user who took so long that the agent began again.
   real.shift = () => { chat.state.status = 'needs you'; delete real.shift; return real.shift(); };
-  await board.commands['agentBoard.finish'](row);
+  await board.onRow('finish', row);
   assert.equal(run(main, 'rev-parse', 'main'), before);
 
   chat.state.status = 'idle';
@@ -606,7 +603,7 @@ test('the start page makes a task from the first words, and both side by side', 
   assert.equal(run(main, 'branch', '--list', 'claude/other'), '');
 });
 
-test('commands from the palette ask which task, and ignore a group heading', async (t) => {
+test('commands from the palette ask which task, and ignore what is not a row', async (t) => {
   const { board, folderOf } = await withTasks(t, ['x', 'y']);
   await board.run('openTerminal', undefined, 'y');
   assert.equal(board.terminals.at(-1).options.cwd, folderOf('y'));
@@ -614,8 +611,7 @@ test('commands from the palette ask which task, and ignore a group heading', asy
   await board.run('removeTask', undefined, undefined);
   await board.run('compare', undefined, undefined);
   assert.equal(board.asked.at(-1).title, 'Compare which task?');
-  const [heading] = await board.provider.getChildren();
-  await board.run('rename', heading);
+  await board.run('rename', { group: 'idle' });
   await board.run('openFolder', undefined);
   assert.deepEqual(board.errors, []);
   assert.deepEqual(manifest.contributes.menus.commandPalette.find((m) => m.command === 'agentBoard.rename').when, 'false');
@@ -828,6 +824,20 @@ test('removing a task closes only the plain terminals that are known to be idle'
 test('the keys are ones VS Code does not use', () => {
   // Checked against the defaults of the installed VS Code, on all three systems.
   assert.deepEqual(manifest.contributes.keybindings.map((k) => k.key), ['alt+shift+k', 'alt+shift+n', 'alt+shift+q']);
+});
+
+test('there is one view, and its page may run what is not about a task', async (t) => {
+  assert.deepEqual(manifest.contributes.viewsContainers, { activitybar: [manifest.contributes.viewsContainers.activitybar[0]] });
+  assert.deepEqual(Object.values(manifest.contributes.views).flat().map((view) => view.id), ['agentBoard.chat']);
+  const { board, chats } = await withTasks(t, ['x']);
+  await chats.handlers.runOnTask('connect');
+  await chats.handlers.runOnTask('toggleGroups');
+  assert.deepEqual(chats.calls, [['openConnect']]);
+  assert.equal(board.settings.groupTasks, false);
+  const before = chats.redraws;
+  chats.handlers.onShown();
+  await settled();
+  assert.equal(chats.redraws, before + 1, 'a view that is shown gets the list anew');
 });
 
 test('the manifest keeps the promises made in the README', () => {

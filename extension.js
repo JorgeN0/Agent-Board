@@ -11,7 +11,7 @@ const { createBoard, createStatus, notifier, loadProject } = require('./lib/boar
 const { createCommands, originals, ORIGINAL_SCHEME } = require('./lib/commands');
 const { openNotes } = require('./lib/task-notes');
 
-// Run on a row. Without one, the row that is selected in the list is meant.
+// Run on a row, and do nothing without one.
 const ON_ROW = [
   'openAgent', 'openInTab', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
   'restore', 'openFolder',
@@ -21,12 +21,12 @@ const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
 const ALONE = ['sideBySide', 'nextQuestion', 'usage'];
 // What the list in the panel may run: on a task, and without one.
 const FROM_PANEL = [...ON_ROW.filter((name) => name !== 'openInTab'), ...ASKS];
-const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion'];
+const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect'];
 
 function activate(context) {
   const notes = openNotes(context.globalState);
   const board = createBoard(notes);
-  const { view, titleOf, redraw, refresh } = board;
+  const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
   const commands = createCommands({ notes, titleOf, storage });
@@ -52,9 +52,8 @@ function activate(context) {
         refresh();
       }
     });
-  // A group's heading is not a task.
+  // A menu may hand over something that is not a row.
   const taskRow = (row) => (row?.task ? row : undefined);
-  const selected = (row) => taskRow(row) || taskRow(view.selection[0]);
   const refreshIfOurs = (terminal) => {
     if (tabs.isOurTerminal(terminal)) refresh();
   };
@@ -69,8 +68,7 @@ function activate(context) {
 
   // Only the end of a turn can have changed files, so otherwise the rows are not read again.
   const chatChanged = (changedChat) => {
-    const count = chat.waiting();
-    view.badge = count ? { value: count, tooltip: `${count} ${count === 1 ? 'question' : 'questions'} for you` } : undefined;
+    chat.setBadge(chat.waiting());
     notify(changedChat);
     if (changedChat.status() === 'idle') return refresh();
     redraw();
@@ -103,28 +101,23 @@ function activate(context) {
   context.subscriptions.push(
     board,
     status,
-    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, runOnTask }),
+    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, runOnTask, onShown: refresh }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
-    // A click in the list may hand over a row, which also names an agent.
-    command('newTask', (data) => commands.newTask(data?.agent && !data.task ? data : undefined)),
+    // Only what names an agent says which task to make.
+    command('newTask', (data) => commands.newTask(data?.agent ? data : undefined)),
     command('refresh', () => {}),
     command('toggleGroups', () => {
       const config = vscode.workspace.getConfiguration('agentBoard');
       return config.update('groupTasks', config.get('groupTasks') === false, vscode.ConfigurationTarget.Global);
     }),
+    command('connect', () => chat.openConnect()),
     command('addToChat', commands.addToChat),
     ...ON_ROW.map((name) => command(name, async (clicked) => {
-      const row = selected(clicked);
+      const row = taskRow(clicked);
       if (row) await commands[name](row);
-    }, (clicked) => selected(clicked)?.task.folder)),
+    }, (clicked) => taskRow(clicked)?.task.folder)),
     ...ASKS.map((name) => command(name, (clicked) => commands[name](taskRow(clicked)), (clicked) => taskRow(clicked)?.task.folder)),
     ...ALONE.map((name) => command(name, () => commands[name]())),
-    // The icon on the left opens the short list; everything else is in the panel, so that opens too.
-    view.onDidChangeVisibility(({ visible }) => {
-      if (!visible) return;
-      refresh();
-      chat.openPanel();
-    }),
     vscode.workspace.onDidChangeWorkspaceFolders(refresh),
     ...tabs.watch(),
     vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration('agentBoard.groupTasks') && redraw()),

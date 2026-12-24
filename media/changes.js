@@ -59,7 +59,7 @@
     if (!shown) return;
     shown = undefined;
     node.hidden = true;
-    byId('scroll').removeAttribute('inert');
+    for (const id of ['scroll', 'start']) byId(id).removeAttribute('inert');
     list.replaceChildren();
     if (before && document.body.contains(before)) before.focus();
   }
@@ -87,7 +87,7 @@
       return view.box;
     }));
     node.hidden = false;
-    byId('scroll').setAttribute('inert', '');
+    for (const id of ['scroll', 'start']) byId(id).setAttribute('inert', '');
     byId('changes-back').focus();
     shown.files.get(files[0]?.path)?.set(true);
   }

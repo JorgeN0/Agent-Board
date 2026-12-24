@@ -342,11 +342,15 @@ async function run() {
       await until(() => chat.status() === 'idle' && eventsOf(chat, 'user').length === 2, 'the second answer');
     },
     async () => {
-      // VS Code refuses items it does not understand; the list is shown to make it build them.
-      await vscode.commands.executeCommand('agentBoard.tasks.focus');
+      await vscode.commands.executeCommand('agentBoard.chat.focus');
+      const listed = (check, what) => until(() => check(lastPosted('tasks')?.groups || []), what);
+      const inList = (groups, name) => groups.flatMap((group) => group.tasks).find((task) => task.name === name);
       await command('pin', await rowFor('three'));
+      await listed((groups) => inList(groups, 'three')?.pinned, 'the pin in the list');
       await command('markDone', await rowFor('four'));
+      await listed((groups) => groups.some((group) => group.id === 'done' && inList([group], 'four')), '"four" under Done');
       await command('toggleGroups');
+      await listed((groups) => groups.length === 1 && groups[0].id === 'all', 'a list without groups');
       await command('toggleGroups');
       await command('restore', await rowFor('four'));
       await command('unpin', await rowFor('three'));
