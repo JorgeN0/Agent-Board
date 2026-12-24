@@ -2105,3 +2105,17 @@ test('a tab is named after the agent that has the chat now', async (t) => {
   await switchTo(tab, 'astra');
   assert.equal(tab.title, 'Astra: fix');
 });
+
+test('a tab that shows the chat an agent had here before is drawn again when that agent gets the chat', async (t) => {
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  await send(page, 'one for astra');
+  await switchTo(page, 'claude');
+  await require('../lib/chat').openSideBySide([{ task: chatOf('claude', folder).task, agent: 'astra' }]);
+  const [tab] = board.panels;
+  await tab.tell({ type: 'ready' });
+  await send(page, 'two for claude');
+  await switchTo(page, 'astra');
+  assert.deepEqual(said(tab), said(page));
+});
