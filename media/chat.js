@@ -41,6 +41,7 @@
   let switching = 0; // The timer of a change of agent that the host has not answered yet.
   const moved = new Map(); // key -> who took its draft over, so that it happens once per switch.
   let limitsShown = '';
+  let agentMark; // Before the name in the head.
   let suggests = true; // The setting for suggestions in an empty box.
 
   ui.holdStill = () => { follow = false; };
@@ -190,6 +191,8 @@
   }
 
   function init(message) {
+    const wasShown = inited;
+    const wasHome = task === NO_TASK;
     inited = true;
     const isBack = !message.task && task !== NO_TASK; // From a chat to the home page.
     if (message.key !== ui.key) { // The same page is also drawn again, as news arrives.
@@ -228,6 +231,9 @@
     document.body.classList.toggle('none', !message.task);
     byId('title').textContent = `${task.agentLabel}${sideBar && task.isReview ? ' review' : ''} · ${task.name}`;
     byId('title').title = byId('title').textContent;
+    agentMark?.remove();
+    agentMark = task.agent ? ui.mark(task.agent, task.agentLabel) : undefined;
+    if (agentMark) byId('title').parentNode.insertBefore(agentMark, byId('title'));
     byId('branch').textContent = task.branch || '';
     byId('branch').title = task.branch || '';
     byId('review').hidden = !task.isReview;
@@ -250,6 +256,11 @@
     follow = true;
     jump.hidden = true;
     flush();
+    ui.drawOthers();
+    if (wasShown && wasHome !== (task === NO_TASK)) {
+      if (task === NO_TASK) ui.enter(byId('start'), -16);
+      else for (const node of [byId('head'), byId('others'), scroller, document.querySelector('.bottom')]) ui.enter(node, 16);
+    }
   }
 
   /** A chat went to another agent: what was in its box goes along, unless the new one has its own. */

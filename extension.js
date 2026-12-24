@@ -7,7 +7,7 @@ const vscode = require('vscode');
 const chat = require('./lib/chat');
 const dialogs = require('./lib/dialogs');
 const tabs = require('./lib/tabs');
-const { createBoard, createStatus, notifier, loadProject } = require('./lib/board');
+const { createBoard, createStatus, notifier, loadProject, liveOf } = require('./lib/board');
 const { createCommands, originals, ORIGINAL_SCHEME } = require('./lib/commands');
 const { openNotes } = require('./lib/task-notes');
 
@@ -104,7 +104,7 @@ function activate(context) {
   context.subscriptions.push(
     board,
     status,
-    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, runOnTask, onShown: refresh }),
+    chat.setUp(context, { onAction, onChange: chatChanged, onLimits: status.update, titleOf, listTasks: board.summary, liveOf, runOnTask, onShown: refresh }),
     vscode.workspace.registerFileSystemProvider(ORIGINAL_SCHEME, originals, { isCaseSensitive: true, isReadonly: true }),
     // Only what names an agent says which task to make.
     command('newTask', (data) => commands.newTask(data?.agents ? data : undefined)),

@@ -37,7 +37,7 @@ These come from the owner's brief. Ask before changing anything that touches the
 
 `extension.js` puts the parts together: the list (`lib/board.js`), what its commands do (`lib/commands.js`), the user's own titles and pins (`lib/task-notes.js`), the chats (`lib/chat.js`, `chat-actions.js`, `chat-pages.js`), the user's two commands (`lib/checks.js`, run by `lib/user-command.js`), the questions and messages to the user (`lib/dialogs.js`) and the agents' terminal tabs (`lib/tabs.js`). Only these may import `vscode`, so that the rest can be tested alone.
 
-`lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments.
+`lib/git.js` is all Git access, with `lib/checkpoints.js` for undo and `lib/finish.js` for merge and removal. `lib/agents.js` has the prompts and the exact program arguments. `lib/work-log.js` counts the steps of each agent for the graph (`media/graph.js`), in numbers only.
 
 A chat has three layers, described in `docs/chat-panel.md`; read it before changing any of them. `lib/claude-session.js`, `lib/codex-session.js` and `lib/acp-session.js` each turn one protocol into the same events. The last one speaks the Agent Client Protocol, which Gemini (through Antigravity), Grok and others share. `lib/conversation.js` keeps those events, saves them and starts or ends the program. `lib/chat.js` shows a conversation in any number of pages (`media/`). `media/transcript.js` runs both in the page and in the host.
 
@@ -59,6 +59,8 @@ A chat has three layers, described in `docs/chat-panel.md`; read it before chang
 - **What the user confirmed is what happens.** `merge` and `removeTask` check everything again and refuse if the commit or the ignored files are not the ones the user saw.
 - **A checkpoint** is a commit on no branch, kept by a ref under `refs/agent-board/`. Making or restoring one never touches the agent's index, HEAD or an ignored file.
 - **A task is identified by its folder, not its branch**, because an agent may switch branches while it works. Losing track of an agent could start a second agent in the same folder, which is the one thing this extension exists to prevent.
+- **What moves without end** (the light in the graph, spinners) moves only while an agent works, and only with `transform` or `opacity`. Nothing moves with reduced motion.
+- **The color of an agent** is `--agent` from `[data-agent]` in `media/chat.css`, checked for contrast and color blindness. Color never says something alone: `ui.mark` has the letters.
 - **Rows can be out of date.** Commands read the task from Git again (`reload`) before acting on it.
 - **Changes** are the work tree compared with `git merge-base <base> HEAD`, plus untracked files. The panel shows them through `lib/changes-view.js` and `lib/line-diff.js`, one file at a time. **Open in the editor** uses a read-only file system (`agent-board-original:`) that serves raw bytes, so files that are not UTF-8 compare correctly.
 

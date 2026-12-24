@@ -8,6 +8,7 @@ const test = require('node:test');
 const {
   AGENTS, agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, programFor, taskPrompt, reviewPrompt, tabName,
   tabNamesOf, prefixOf, checkOptions, checkImages,
+  modelName,
 } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
@@ -228,4 +229,9 @@ test('all the names a tab of Codex can have include the one from when it was cal
   assert.deepEqual(tabNamesOf('astra', '/x/shop'), ['Codex: shop', 'Astra: shop']);
   assert.deepEqual(tabNamesOf('astra', '/x/shop', true), ['Codex review: shop', 'Astra review: shop']);
   assert.deepEqual(tabNamesOf('claude', '/x/shop'), ['Claude: shop']);
+});
+
+test('the id of a Claude model is shown as people say it, and any other as it is', () => {
+  const names = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-6[1m]': 'Opus 5.6', 'claude-haiku-5-5-20261001': 'Haiku 5.5', 'claude-sonnet-6': 'Sonnet 6', 'claude-sonnet-4-20250514': 'Sonnet 4', 'gpt-5.5-codex': 'gpt-5.5-codex', opus: 'opus', 'claude-x': 'claude-x' };
+  for (const [id, name] of Object.entries(names)) assert.equal(modelName(id), name, id);
 });

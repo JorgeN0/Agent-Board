@@ -4,25 +4,21 @@
 
 (() => {
   const ui = window.AgentBoardUI;
-  const { h, icon, button, iconButton, tell, menu, visible } = ui;
+  const { h, icon, button, iconButton, tell, menu, visible, arrange } = ui;
   const STATE = { needs: 'Needs you', working: 'Working', ready: 'Ready for review', idle: 'Idle', done: 'Done' };
 
   const byId = (id) => document.getElementById(id);
   const section = byId('tasks');
   const list = byId('tasklist');
-  const rows = new Map(); // id -> { node, main, more, task, made }
+  const rows = new Map(); // id -> { node, line, main, more, now, about, task, made }
   const groupNodes = new Map(); // id -> { node, title, items }
   let cameFrom; // The task that was opened by keyboard: its row gets the focus back.
+  let ordered = []; // The tasks, as the list has them.
+  let isDrawn = false;
+  const watchers = [];
+  const MOVING = 40; // With more rows than this nothing glides.
 
   const board = (name, id) => tell('board', { name, ...(id !== undefined && { id }) });
-
-  /** Puts `nodes` in `parent` in this order, moving as little as possible. */
-  function arrange(parent, nodes) {
-    nodes.forEach((node, i) => {
-      if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] || null);
-    });
-    while (parent.childNodes.length > nodes.length) parent.lastChild.remove();
-  }
 
   const dot = (state) => {
     const node = h('span', `taskdot ${Object.hasOwn(STATE, state) ? state : 'idle'}`);
@@ -65,6 +61,7 @@
     const main = button('quiet taskmain', undefined, () => {});
     main.addEventListener('click', (event) => {
       cameFrom = event.detail ? undefined : id; // A click of the mouse counts its presses.
+      ui.opening = id;
       board('openAgent', id);
     });
     const more = iconButton('more', 'More for this task', () => menu(more, node, `Commands for ${view.task.name}`, commands(view.task)));
@@ -72,44 +69,88 @@
     more.setAttribute('aria-expanded', 'false');
     line.append(main, more);
     node.append(line);
-    view = { node, line, main, more };
+    view = { node, line, main, more, now: h('span', 'tasknow'), about: h('span', 'taskdetail muted') };
     rows.set(id, view);
     return view;
   }
 
+  /**
+   * The task with what is shown of its `live`, which comes with `tasks` and alone with `live`. Between
+   * two lives the last line stays (`before`): only `tasks` takes it away, so that a row does not jump.
+   */
+  function withLive(task, live, before) {
+    const next = { ...live };
+    if (!next.line && before?.line) Object.assign(next, { line: before.line, kind: before.kind });
+    return { ...task, live: next };
+  }
+
   function drawRow(view, task) {
+    const isNew = !view.task;
     view.task = task;
-    const made = JSON.stringify(task);
-    if (made === view.made) return;
-    view.made = made;
-    const top = h('span', 'tasktop');
-    top.append(dot(task.state), h('span', 'taskname', visible(task.name || '')));
-    if (task.pinned) {
-      const pin = h('span', 'pinmark');
-      pin.title = 'Pinned';
-      pin.append(icon('pin'), h('span', 'sr', 'Pinned'));
-      top.append(pin);
+    const { live, ...rest } = task;
+    const made = JSON.stringify(rest);
+    if (made !== view.made) {
+      view.made = made;
+      const top = h('span', 'tasktop');
+      top.append(dot(task.state), h('span', 'taskname', visible(task.name || '')));
+      if (task.pinned) {
+        const pin = h('span', 'pinmark');
+        pin.title = 'Pinned';
+        pin.append(icon('pin'), h('span', 'sr', 'Pinned'));
+        top.append(pin);
+      }
+      if (task.unread) {
+        const mark = h('span', 'newmark');
+        mark.title = 'New';
+        mark.append(h('span', 'sr', 'New'));
+        top.append(mark);
+      }
+      const who = h('span', 'taskagent muted');
+      if (task.agent) who.append(ui.mark(task.agent, task.agentLabel));
+      who.append(h('span', 'agentword', visible(task.agentLabel || '')));
+      top.append(who);
+      view.main.replaceChildren(top, view.now, view.about);
+      view.main.title = visible([].concat(task.hint || task.branch || '').join('\n'));
+      view.line.classList.toggle('current', !!task.current);
+      view.line.dataset.state = task.state || '';
+      view.more.setAttribute('aria-label', `More for ${visible(task.name || '')}`);
     }
-    if (task.unread) {
-      const mark = h('span', 'newmark');
-      mark.title = 'New';
-      mark.append(h('span', 'sr', 'New'));
-      top.append(mark);
+    drawNow(view, live.line, isNew);
+    drawAbout(view, task);
+  }
+
+  /** What the agent does now. New words slide in; the row around them stays as it is. */
+  function drawNow(view, line, isNew) {
+    const text = line ? visible(String(line)).replace(/\s+/g, ' ') : '';
+    view.now.hidden = !text;
+    if (view.now.textContent === text) return;
+    view.now.textContent = text;
+    view.now.title = text;
+    if (text && !isNew && !ui.still()) view.now.animate?.([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
+  }
+
+  /** The last line: the model and how hard it thinks, what else goes on, and the details of the task. */
+  function drawAbout(view, { live, team, also, detail }) {
+    const count = (n) => (Number.isInteger(n) && n > 0 ? n : 0);
+    const [helpers, queued] = [count(live.helpers), count(live.queued)];
+    const parts = [
+      [live.model && visible(String(live.model)), live.effort && ui.effortName(String(live.effort))].filter(Boolean).join(' · '),
+      helpers && `${helpers} ${helpers === 1 ? 'helper' : 'helpers'}`,
+      queued && `${queued} waiting`,
+      // Its place in a team and the files it shares come first: the end of the line is what gets cut off.
+      team && visible(team),
+      also && visible(also),
+      detail && visible(detail),
+    ];
+    const made = JSON.stringify(parts);
+    if (made === view.aboutMade) return;
+    view.aboutMade = made;
+    if (also) {
+      const mark = h('span', 'alsomark');
+      mark.append(icon('warning'), parts[4]);
+      parts[4] = mark;
     }
-    top.append(h('span', 'taskagent muted', visible(task.agentLabel || '')));
-    // Its place in a team and the files it shares come first: the end of the line is what gets cut off.
-    let also;
-    if (task.also) {
-      also = h('span', 'alsomark');
-      also.append(icon('warning'), visible(task.also));
-    }
-    const parts = [task.team && visible(task.team), also, task.detail && visible(task.detail)].filter(Boolean);
-    const detail = h('span', 'taskdetail muted');
-    detail.append(...parts.flatMap((part, i) => (i ? [' · ', part] : [part])));
-    view.main.replaceChildren(top, detail);
-    view.main.title = visible([].concat(task.hint || task.branch || '').join('\n'));
-    view.line.classList.toggle('current', !!task.current);
-    view.more.setAttribute('aria-label', `More for ${visible(task.name || '')}`);
+    view.about.replaceChildren(...parts.filter(Boolean).flatMap((part, i) => (i ? [' · ', part] : [part])));
   }
 
   function group({ id, title }) {
@@ -126,32 +167,57 @@
     return view;
   }
 
+  // What can move: the rows and the headings of their groups.
+  const moving = () => [...list.querySelectorAll('h3'), ...list.querySelectorAll('.taskrow')];
+
+  function changed() {
+    for (const watch of watchers) watch(ordered.map((id) => rows.get(id).task));
+  }
+
   function drawList(groups, message) {
     const had = document.activeElement;
     const shown = new Set();
-    const views = groups.filter((g) => g.tasks?.length).map((data) => {
-      const view = group(data);
-      arrange(view.items, data.tasks.map((task) => {
-        const one = row(task.id);
-        drawRow(one, task);
-        shown.add(task.id);
-        return one.node;
-      }));
-      return view.node;
-    });
-    for (const [id, view] of rows) {
-      if (shown.has(id)) continue;
-      if (view.node.contains(had)) byId('tasks-more').focus();
-      if (view.more.getAttribute('aria-expanded') === 'true') ui.closeMenu();
-      rows.delete(id);
-    }
-    const empty = byId('tasks-message');
-    empty.textContent = visible(message || '');
-    empty.hidden = !message;
-    byId('welcome').hidden = !!message || !!views.length;
-    arrange(list, message ? [] : views);
+    const count = groups.reduce((sum, g) => sum + (g.tasks?.length || 0), 0);
+    ui.glide(moving, () => {
+      const views = groups.filter((g) => g.tasks?.length).map((data) => {
+        const view = group(data);
+        arrange(view.items, data.tasks.map((task) => {
+          const one = row(task.id);
+          drawRow(one, withLive(task, task.live));
+          shown.add(task.id);
+          return one.node;
+        }));
+        return view.node;
+      });
+      for (const [id, view] of rows) {
+        if (shown.has(id)) continue;
+        if (view.node.contains(had)) byId('tasks-more').focus();
+        if (view.more.getAttribute('aria-expanded') === 'true') ui.closeMenu();
+        rows.delete(id);
+      }
+      const empty = byId('tasks-message');
+      empty.textContent = visible(message || '');
+      empty.hidden = !message;
+      byId('welcome').hidden = !!message || !!views.length;
+      arrange(list, message ? [] : views);
+    }, !isDrawn || count > MOVING);
+    isDrawn = true;
+    ordered = message ? [] : [...shown];
     // Moving a node takes the focus from it.
     if (had !== document.activeElement && had && section.contains(had)) had.focus();
+    ui.opening = undefined;
+    changed();
+  }
+
+  /** The news of what some agents do now. */
+  function drawLive(news) {
+    ui.glide(moving, () => {
+      for (const { id, live } of news) {
+        const view = rows.get(id);
+        if (view) drawRow(view, withLive(view.task, live, view.task.live));
+      }
+    }, rows.size > MOVING);
+    changed();
   }
 
   /** Arrows move up and down the list. Enter and a click open. */
@@ -184,9 +250,13 @@
   ] }]));
 
   window.addEventListener('message', ({ data }) => {
-    if (data.type !== 'tasks') return;
-    drawList(data.groups || [], data.message);
+    if (data.type === 'tasks') drawList(data.groups || [], data.message);
+    else if (data.type === 'live') drawLive(data.tasks || []);
   });
+
+  ui.dot = dot;
+  /** `watch(tasks)` is called with all tasks of the list whenever one of them has changed. */
+  ui.onTasks = (watch) => watchers.push(watch);
 
   /** False when the focus belongs somewhere else. */
   ui.focusTask = () => {

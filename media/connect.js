@@ -128,6 +128,7 @@
     covered = UNDER.map(byId).filter((under) => !under.hasAttribute('inert'));
     for (const under of covered) under.setAttribute('inert', '');
     node.hidden = false;
+    ui.enter(node, 16);
     byId('connect-back').focus();
   }
 
@@ -135,6 +136,7 @@
     if (node.hidden) return;
     node.hidden = true;
     for (const under of covered) under.removeAttribute('inert');
+    ui.uncovered();
     send('close');
     if (before && document.body.contains(before)) before.focus();
   }

@@ -22,7 +22,7 @@
   const MOST = ['max', 'ultra', 'ultracode']; // The bar is many-coloured here, and at the last stop of any model.
   const BEYOND = ['ultra', 'ultracode']; // More than thinking hard: several agents may work at once.
   const SPARKS = 12;
-  const effortName = (id) => EFFORT[id] || visible(id);
+  const effortName = (id) => (Object.hasOwn(EFFORT, id) ? EFFORT[id] : visible(id));
 
   /** The levels of effort of a model, from little to much. Unknown ones stay as the program has them. */
   function effortsOf(model) {
@@ -472,5 +472,5 @@
     };
   }
 
-  Object.assign(ui, { pickers, attachments, modelFor, MODE_LABEL });
+  Object.assign(ui, { pickers, attachments, modelFor, effortName, MODE_LABEL });
 })();

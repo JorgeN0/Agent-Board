@@ -20,7 +20,7 @@ Build the package, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.8.1.vsix
+code --install-extension agent-board-0.9.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -101,6 +101,10 @@ Expect weaker work than from the others, and answers that take a minute or more 
 
 Tasks are grouped: **Needs you**, **Working**, **Ready for review**, **Idle** and **Done**. A blue dot means that an agent finished while you were looking elsewhere. A number on the Agent Board icon says how many questions wait for you.
 
+Every AI has its own color and two letters, such as `Cl` for Claude and `Cx` for Codex. They are the same everywhere. Under the name of a task you see what its agent does right now, such as the command it runs, with the model and how hard it thinks.
+
+While you are in a chat, a strip at the top shows the other tasks that need you, are being worked on, or have just finished. Click one to go there.
+
 Click a task to open its chat. Its **...** menu has everything else:
 
 | Action | What it does |
@@ -114,9 +118,21 @@ Click a task to open its chat. Its **...** menu has everything else:
 | **Stop** | Stops the agent. |
 | **Open a terminal here**, **Open the folder in a new window** | The only two that lead outside the panel. |
 
+### Activity
+
+The graph above your tasks shows how much each AI did, with a glowing line for each. While an AI works, a light runs along its line and the dot at the end sends out rings.
+
+- **1h**, **24h** and **7d** choose the time. Point at the graph, or use the arrow keys on it, to see the numbers.
+- The numbers below count **steps**: one step is one tool the agent used or one answer it wrote. They say how busy an AI was, not how much of your plan it used. Click one to see only that line.
+- Click **Activity** to fold the graph away.
+
+It starts empty and fills from the moment you have this version. Only the numbers are kept, on this computer, for each project by itself: a day by the minute and a week by the hour.
+
+### Effort and plan usage
+
 The **Effort** bar in the message box sets how hard the AI thinks. It has a stop for each level of the chosen model, warms up as you go higher and shows all colors at the top. It is not there for a model without levels. More effort takes longer and uses more of your plan. `Default` means that the model decides; click the name of the level to go back to that. Claude Code takes a new level at once; going back to `Default` it takes with your next message, for which it starts again by itself. **Ultracode**, on models that have it, is the highest level: Claude then also sends out helpers of its own, which uses much more of your plan. So picked in a chat, it stays with that chat. The box for a new task keeps the model and effort you picked there until you change them.
 
-The bottom of the panel and the status bar show how much of your Claude, ChatGPT and Gemini plans is used, for every period that has a limit: `5h` is the current 5 hours and `7d` the week. Gemini is there once you have turned it on. The numbers come from the programs themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
+The bottom of the panel shows on one line how much of your Claude, ChatGPT and Gemini plans is used. For each it is the period that is closest to its limit: `5h` is the current 5 hours and `7d` the week. Click the line to see every period. The status bar shows them too. Gemini is there once you have turned it on. The numbers come from the programs themselves. They are read again when you open the panel, after each answer and every few minutes, because you may also use your plans elsewhere. That sends no message and uses nothing of the plan. A dash means that nothing recent is known. The other programs do not say.
 
 While the panel is hidden, VS Code shows a short message when an agent finishes or needs an answer. You can switch off the first kind with `agentBoard.notifyWhenDone`.
 
