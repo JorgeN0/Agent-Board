@@ -54,7 +54,7 @@
     queue: { type: 'queue', items: [{ id: '1', text: 'Also update the README when you are done', images: [] }] },
   }[wanted];
   const about = {
-    models: [{ id: 'default', label: 'Default', efforts: ['low', 'high'], defaultEffort: 'high' }],
+    models: [{ id: 'default', label: 'Default', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'], defaultEffort: 'high' }],
     commands: [{ name: 'init', detail: 'Write a guide to this project' }],
   };
   const limits = { claude: { windows: [{ label: '5 hours', usedPercent: 61, resetsAt: Date.now() + 3600000 }, { label: '7 days', usedPercent: 24 }] }, astra: { windows: [{ label: '5 hours', usedPercent: 12 }, { label: '7 days', usedPercent: 97 }] }, gemini: { windows: [{ label: '5 hours', usedPercent: 33 }, { label: '7 days', usedPercent: 8 }] } };

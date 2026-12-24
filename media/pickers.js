@@ -16,8 +16,12 @@
   };
   const EFFORT = {
     none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Very high', max: 'Maximum', ultra: 'Ultra',
+    ultracode: 'Ultracode',
   };
   const LEVELS = Object.keys(EFFORT);
+  const MOST = ['max', 'ultra', 'ultracode']; // The bar is many-coloured here, and at the last stop of any model.
+  const BEYOND = ['ultra', 'ultracode']; // More than thinking hard: several agents may work at once.
+  const SPARKS = 12;
   const effortName = (id) => EFFORT[id] || visible(id);
 
   /** The levels of effort of a model, from little to much. Unknown ones stay as the program has them. */
@@ -64,7 +68,8 @@
     const knob = h('span', 'knob'); // The browser's own cannot glide, so it is there but not seen.
     const rail = h('span', 'rail');
     const stops = h('span', 'stops');
-    rail.append(filled, stops, knob);
+    const sparks = h('span', 'sparks');
+    rail.append(filled, stops, sparks, knob);
     const slider = h('span', 'slider');
     slider.append(rail, range);
     const name = button('quiet small effortname', '', () => { if (isChosen) pick(null); });
@@ -76,22 +81,50 @@
     let isUnknown = false; // The model does not say what it uses by itself.
     let isMoving = false; // The mouse button is down.
     let isDragged = false; // And the mouse has moved since.
+    let was = 0; // Where the thumb was, to stretch it when it is fast.
 
     const last = () => levels.length - 1;
     const nearest = () => Math.min(last(), Math.max(0, Math.round(Number(range.value))));
 
-    function paint() {
+    /** A few sparks fly from the thumb, once each time the user gets to the top. */
+    function celebrate(isBeyond) {
+      sparks.style.left = knob.style.left;
+      const length = isBeyond ? 2 * SPARKS : SPARKS;
+      sparks.replaceChildren(...Array.from({ length }, (_, i) => {
+        const spark = h('span', 'spark');
+        const angle = (i / length) * 2 * Math.PI;
+        const far = 16 + (i % 3) * 7;
+        spark.style.setProperty('--x', `${Math.round(Math.cos(angle) * far * 1.4)}px`);
+        spark.style.setProperty('--y', `${Math.round(Math.sin(angle) * far)}px`);
+        spark.style.setProperty('--hue', String(Math.round((i / length) * 360)));
+        return spark;
+      }));
+    }
+
+    /** `isUser`: the user is moving it, and it was not just drawn again. */
+    function paint(isUser) {
       const at = nearest();
+      const isPeak = !isUnknown && (at === last() || MOST.includes(levels[at]));
+      const isBeyond = !isUnknown && BEYOND.includes(levels[at]);
+      const isNew = isUser && isPeak && (at !== level || !node.classList.contains('peak'));
       const text = isUnknown ? 'Default' : effortName(levels[at]);
       const place = `${(held(Number(range.value)) / last()) * 100}%`;
       node.classList.toggle('unset', isUnknown);
       node.classList.toggle('moving', isDragged);
+      node.classList.toggle('peak', isPeak);
+      node.classList.toggle('beyond', isBeyond);
+      node.style.setProperty('--heat', String(last() ? at / last() : 0));
+      const speed = isDragged ? Math.abs(Number(range.value) - was) / last() : 0;
+      knob.style.setProperty('--stretch', String(Math.min(0.35, speed * 4)));
+      was = Number(range.value);
       knob.style.left = place;
       filled.style.width = isUnknown ? '0%' : place;
       [...stops.children].forEach((stop, i) => stop.classList.toggle('on', !isUnknown && i <= at));
       // A new node each time, so that its small animation begins again.
       if (name.textContent !== text) name.replaceChildren(h('span', `swap ${at < level ? 'down' : 'up'}`, text));
       level = at;
+      if (isNew) celebrate(isBeyond);
+      else if (!isPeak) sparks.replaceChildren();
       range.setAttribute('aria-valuetext', text);
       range.title = isUnknown ? 'The model decides by itself how hard it thinks. Move the slider to choose.'
         : `Effort: ${text}${isChosen ? '' : ', the model\'s own choice'}. More effort takes longer and uses more of your plan`;
@@ -102,7 +135,9 @@
 
     function choose(at = nearest()) {
       isMoving = isDragged = false;
+      isUnknown = false;
       range.value = String(at);
+      paint(true);
       made = ''; // If the choice is refused, the slider goes back to where it was.
       pick(levels[at]);
     }
@@ -111,7 +146,7 @@
       isMoving = true;
       isChosen = true;
       isUnknown = false;
-      paint();
+      paint(true);
     });
     range.addEventListener('change', () => choose());
     // A click where the slider already stands changes nothing, but it is a choice.
