@@ -20,6 +20,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/chat-content.js` | Pictures, `@` file search, export as Markdown |
 | `lib/chat-pages.js` | The side bar page and the tabs, side by side, the content security policy |
 | `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
+| `lib/handover.js` | A conversation as text for the next agent |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
 | `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host |
 
@@ -79,6 +80,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'asked', id, choice, answers?, text?}` | Answered, or withdrawn (`'none'`). `answers` of a question, `text`: the reason for `deny` |
 | `{type:'usage', used, size?}` | Tokens in the conversation, and how many fit |
 | `{type:'notice', level, text, undo?}` | `level`: `info`, `warning`, `error`. `undo` is the checkpoint made before an undo |
+| `{type:'agent', agent, label, from, fromLabel, text, unseen?}` | Added by the host: another agent goes on. `unseen`: the one before had not got the conversation |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
 | `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`) |

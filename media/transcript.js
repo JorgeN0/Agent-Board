@@ -99,6 +99,12 @@
       const known = type === 'user' && event.id !== undefined && find('user', event.id);
       if (known) changed.push(Object.assign(known, event));
       else add({ ...event }, type === 'user' && event.id !== undefined ? `user ${event.id}` : undefined);
+    } else if (type === 'agent') {
+      // Another agent goes on. The session was that of the one before, and its ids may come again.
+      closePlan();
+      Object.assign(state, { session: null, usage: null, ended: false, endError: '' });
+      add({ ...event });
+      state.byKey.clear();
     } else if (type === 'turn') {
       closeThinking();
       closePlan(); // The next turn's plan appears where the user is looking.
