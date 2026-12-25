@@ -3548,6 +3548,9 @@ test('a message set for later is kept over a reload, and goes without a page', a
   const { board, folder, told, reload } = open(t);
   const page = await oneTurn(board, folder);
   await page.tell({ type: 'send', text: 'after reload', later: { when: 'hour' } });
+  // Another chat is the one the panel shows after the reload.
+  await newTask(board, 'Claude', 'Say hello', 'other');
+  await isIdle('claude', path.join(folder, '..', 'project-other'));
   await reload();
   await sleep(100);
   assert.equal(times(told, 'after reload'), 0);
