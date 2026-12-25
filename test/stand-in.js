@@ -324,6 +324,8 @@ function fakeChats() {
     sameTeam: () => false,
     isTeamStep: () => false,
     teamRemoved: () => {},
+    appChanged: () => {},
+    isClosing: () => false,
   };
   return fake;
 }

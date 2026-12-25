@@ -175,7 +175,8 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
 | `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
 | `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
-| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on), `goal` (the host asks for the text; not in reviews or teams), `clearGoal`, `ownReview` (the host asks what to look at), `tools` (answered with `tools`), `toggleSuggestions` |
+| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on), `goal` (the host asks for the text; not in reviews or teams), `clearGoal`, `ownReview` (the host asks what to look at), `tools` (answered with `tools`), `toggleSuggestions`, `runApp`, `stopApp` |
+| `{type:'openApp', url}` | "Open page" on the card of the app. It opens only if `url` is the one the host gave that card and the app still runs |
 | `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back. With several agents, `models` (`{ [agent]: id }`) has the models that were picked |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
@@ -279,6 +280,16 @@ Two commands that the user typed (`lib/checks.js`). They are kept in global stat
 - The card is in the work chat of the task's agent. A card that is still `running` when a conversation is opened and nothing runs becomes `stopped`. The page builds "Give this to …" itself: command and output in a fence that they cannot close, put into the box, not sent.
 - `tree` is what the files were when the checks began. **Finish task** compares it with the tree of the commit it merges.
 - **Setup**: `commands.js` makes the folders, shows the chats and returns; the rest goes on by itself. The first message waits in the chat's queue (`prepareChat` in `chat.js`), so it is saved with the conversation. It leaves when the folder is ready. After "Do Not Start" it goes into the box if a page shows that chat, and else stays in the queue. A team starts when all folders are done; with its lead missing, or alone, those that are ready start as to compare. Without a chat (`openIn: terminal`) the description is kept in `agentBoard.unsent` and offered by "Start fresh".
+
+## Run app
+
+The third command of the user (`lib/run-app.js`), kept and asked for like the checks, run by the same `user-command.js` without the time limit. One for a task, at most 4. It reserves nothing, so an agent may work meanwhile.
+
+- The card is not part of a conversation: every chat of the task shows it below the messages, also after "New conversation" or a switch of agent. `init` carries `app`, and later `{type:'app', key, app}` follows, at most four times a second. `app` is null or `{id, command, status, note, output, url, seconds}`; `status` as for checks. Nothing is saved: after a reload there is no card and nothing runs.
+- `output` is the last 200 lines, at most 64 kB, without escape codes.
+- `url` is the first address of this computer in a whole line of the output: `http` or `https`, then `localhost`, `127.0.0.1` or `[::1]` written out, with a port. Anything else gets no button.
+- Removal and undo are refused while it runs (`inTheWay`). It marks its folder for other windows with a lock file of its own, which keeps no agent out. A merge goes on.
+- Stop, the end of the command and closing VS Code end its whole process group. The extension does not run in an untrusted project, and VS Code reloads the window when trust is taken away.
 
 ## The board
 

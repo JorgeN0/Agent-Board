@@ -206,6 +206,8 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .check pre { max-height: 240px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-s); background: var(--soft); }
 .check .choices { margin-top: 8px; }
 .check .choices:empty, .check p:empty { display: none; }
+.appcard { max-width: 780px; margin: 0 auto; }
+.appcard:not(:empty) { padding-bottom: 12px; }
 .note { padding: 0 2px; font-size: var(--text-s); color: var(--muted); white-space: pre-wrap; }
 .note .undoundo { margin-left: 4px; padding: 0 8px; }
 .resolvedbody > * { margin: 6px 0 0; }

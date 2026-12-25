@@ -91,8 +91,13 @@
         };
         const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
         const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Codex was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Codex')] } : null;
+        // The card of "Run app": ?app=running, failed or passed.
+        const app = query.get('app') ? { id: 'a1', command: 'npm run dev', status: query.get('app'), seconds: 74,
+          note: query.get('app') === 'failed' ? '"npm run dev" ended with exit code 1.' : '',
+          url: query.get('app') === 'running' ? 'http://localhost:5173/' : '',
+          output: '> fix-login@1.0.0 dev\n> vite\n\n  VITE ready in 412 ms\n\n  Local:   http://localhost:5173/\n  Network: use --host to expose\n<img src=x onerror=alert(1)>\n' } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team });
+        send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team, app });
         const names = { claude: 'Claude', astra: 'Codex', gemini: 'Gemini', grok: 'Grok' };
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: names[agent], state, detail: '', ...more });
         // What the agents do now, in every kind that the host has.

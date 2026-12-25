@@ -236,12 +236,12 @@
     // A fence longer than any run of backticks inside cannot be closed by it.
     const fence = '`'.repeat(Math.max(3, ...(parts.join('\n').match(/`+/g) || []).map((run) => run.length + 1)));
     const fenced = (text) => `${fence}\n${text}\n${fence}`;
-    const what = kind === 'setup' ? 'The setup command' : 'My checks';
+    const what = { setup: 'The setup command', app: 'My app' }[kind] || 'My checks';
     return `${what} failed in this task. Please find out why and fix it.\n\nCommand:\n${fenced(parts[0])}\n\n`
       + `${visible(note || '')}\nThe end of the output:\n${fenced(parts[1])}\n`;
   }
 
-  /** A command of the user that ran in the folder. What it printed is only ever text. */
+  /** A command of the user that runs or ran in the folder. What it printed is only ever text. */
   function checkView(entry) {
     const node = h('section', 'check');
     const head = h('div', 'cardhead');
@@ -257,27 +257,48 @@
     toggle.append(icon('chevron'), h('span', '', 'Output'));
     head.append(icon('command'), title, state);
     node.append(head, command, note, toggle, output, choices);
-    disclosure(toggle, output)(false);
+    const isApp = entry.kind === 'app'; // It goes on, so its output is open and the end of it is in view.
+    disclosure(toggle, output)(isApp);
+    // Kept while the app runs: a button that is made again would lose the focus.
+    const open = button('secondary', 'Open page', () => post('openApp', { url: entry.url }));
+    const lasted = (seconds) => (seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`);
+    let clock;
     let shown;
     return {
       node,
       update() {
         const { kind, status, seconds } = entry;
-        title.textContent = kind === 'setup' ? 'Setup' : 'Checks';
+        title.textContent = { setup: 'Setup', app: 'App' }[kind] || 'Checks';
         state.dataset.status = status;
-        const took = seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
-        state.textContent = `${CHECK[status] || ''}${status === 'running' ? '' : ` · ${took}`}`;
+        const word = isApp && status === 'passed' ? 'Ended' : CHECK[status] || '';
+        const say = (took) => { state.textContent = `${word}${status === 'running' && !isApp ? '' : ` · ${lasted(took)}`}`; };
+        say(seconds);
+        clearTimeout(clock);
+        if (isApp && status === 'running') {
+          const from = Date.now() - seconds * 1000; // It can print nothing for a long time.
+          const tick = () => {
+            if (node.isConnected === false) return; // Another chat is shown.
+            say(Math.round((Date.now() - from) / 1000));
+            clock = setTimeout(tick, 1000);
+          };
+          clock = setTimeout(tick, 1000);
+        }
+        const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
         setText(command, visible(entry.command || ''));
         setText(note, visible(entry.note || ''));
         setText(output, visible(entry.output || '', /\p{Bidi_Control}/gu));
         toggle.hidden = !entry.output;
-        if (!entry.output) output.hidden = true;
+        output.hidden = !entry.output || toggle.getAttribute('aria-expanded') !== 'true';
+        if (isApp && atEnd) output.scrollTop = output.scrollHeight;
+        open.hidden = !entry.url;
+        if (entry.url) name(open, `Open ${visible(entry.url)} in your browser`);
         const label = ui.agentLabel();
         if (shown === `${status}\n${label}`) return;
         shown = `${status}\n${label}`;
+        const give = status === 'failed' ? [button('secondary', `Give this to ${label}`, () => ui.give(failure(entry)))] : [];
         choices.replaceChildren(...(status === 'running'
-          ? [button('secondary', 'Stop', () => post('action', { name: 'stopChecks' }))]
-          : status === 'failed' ? [button('secondary', `Give this to ${label}`, () => ui.give(failure(entry)))] : []));
+          ? [button('secondary', 'Stop', () => post('action', { name: isApp ? 'stopApp' : 'stopChecks' })), ...(isApp ? [open] : [])]
+          : [...give, ...(isApp ? [button('secondary', 'Run again', () => post('action', { name: 'runApp' }))] : [])]));
       },
     };
   }
@@ -349,6 +370,23 @@
     control.setAttribute('aria-label', label);
     if (picture) control.replaceChildren(icon(picture));
   }
+
+  /** The card of the app of this task. It is not part of the conversation: each chat of the task has it. */
+  ui.appCard = (box) => {
+    let card;
+    return (app) => {
+      if (!app) {
+        card = undefined;
+        return box.replaceChildren();
+      }
+      if (card?.entry.id !== app.id) {
+        const entry = { ...app, type: 'check', kind: 'app' };
+        card = { entry, view: checkView(entry) };
+        box.replaceChildren(card.view.node);
+      } else Object.assign(card.entry, app);
+      card.view.update();
+    };
+  };
 
   ui.createView = (entry) => {
     const make = {
