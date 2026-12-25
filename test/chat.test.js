@@ -3472,3 +3472,510 @@ test('what the host tells of the work is what the page shows', async (t) => {
   assert.equal(others.length, 0);
   assert.equal(chip.getAttribute('aria-label'), `Claude: ${steps(page, 'claude')} steps in the last hour`);
 });
+
+// ---------------------------------------------------------------- Allow all
+
+const modeOf = (page) => page.events('options').at(-1)?.mode;
+
+for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Codex']]) {
+  test(`"Allow all" says yes for the user, after a confirmation and only there: ${label}`, async (t) => {
+    const made = open(t);
+    const { board, folder } = made;
+    const page = await newTask(board, label, 'hello');
+    await isIdle(agent, folder);
+    const chat = chatOf(agent, folder);
+
+    board.answers = [undefined]; // No.
+    await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+    assert.equal(chat.options().mode, 'ask');
+    assert.equal(modeOf(page), 'ask', 'the page is told that it stays as it was');
+
+    board.answers = ['Allow All'];
+    await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+    assert.equal(chat.options().mode, 'all');
+    const before = board.asked.length;
+    await page.tell({ type: 'setOptions', options: { mode: 'all', effort: 'low' } });
+    assert.equal(board.asked.length, before, 'once is enough');
+
+    let needed = false;
+    const watch = setInterval(() => { needed ||= chat.status() === 'needs you'; }, 1);
+    t.after(() => clearInterval(watch));
+    await page.tell({ type: 'send', text: 'run it' });
+    const ask = await asked(page);
+    assert.equal(ask.auto, true);
+    await until(() => page.events('asked').some((one) => one.id === ask.id && one.choice === 'allow'), 'the answer');
+    await isIdle(agent, folder);
+    assert.equal(needed, false, 'nobody was needed');
+    assert.equal(chat.options().mode, 'all', 'it stays on for the next message');
+
+    const count = page.events('ask').length;
+    await page.tell({ type: 'send', text: 'question' });
+    const question = await until(() => page.events('ask')[count], 'a question');
+    assert.equal(question.kind, 'question');
+    assert.equal(question.auto, undefined);
+    await until(() => chat.status() === 'needs you', 'the user');
+    await page.tell({ type: 'answer', id: question.id, choice: 'deny' });
+    await isIdle(agent, folder);
+
+    const again = await made.reload();
+    again.focusChat();
+    await again.sideBar.tell({ type: 'ready' });
+    await until(() => chatOf(agent, folder), 'the chat');
+    assert.equal(chatOf(agent, folder).options().mode, 'ask', 'off after a reload');
+  });
+}
+
+test('"Allow all" ends with another mode, and is not for a review, a copy or the next task', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'hello');
+  await isIdle('claude', folder);
+  const chat = chatOf('claude', folder);
+  board.answers = ['Allow All'];
+  await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+  await page.tell({ type: 'setOptions', options: { mode: 'ask' } });
+  await page.tell({ type: 'send', text: 'run it' });
+  const ask = await asked(page);
+  assert.equal(ask.auto, undefined);
+  await until(() => chat.status() === 'needs you', 'the user');
+  // Turned on while a question is open: that one is still the user's.
+  board.answers = ['Allow All'];
+  await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+  assert.equal(chat.status(), 'needs you');
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+  await isIdle('claude', folder);
+  await chat.fork();
+  assert.equal(chat.options().mode, 'ask', 'a copy asks again');
+  const { cleanOptions } = require('../lib/chat-actions');
+  assert.equal(cleanOptions({ mode: 'all' }).mode, undefined);
+  assert.equal(cleanOptions({ mode: 'all' }, true, [], true).mode, undefined);
+});
+
+test('a new task with "Allow all" is only made after a yes', async (t) => {
+  const { board } = open(t);
+  board.focusChat();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  const start = { type: 'newTask', text: 'run it', agents: ['claude'], options: { mode: 'all' }, images: [], key: '' };
+  board.answers = [undefined];
+  await page.tell(start);
+  assert.equal((await board.shownItems()).length, 0);
+  assert.equal(ofType(page, 'notSent').at(-1).text, 'run it', 'the words come back');
+  board.answers = ['Allow All'];
+  await page.tell(start);
+  const ask = await asked(page);
+  assert.equal(ask.auto, true);
+  await until(() => page.events('asked').some((one) => one.choice === 'allow'), 'the answer');
+});
+
+test('in "Allow all" a message with a picture arrives with it, and the program is told to ask', async (t) => {
+  const { board, folder, told, started } = open(t);
+  const page = await newTask(board, 'Claude', 'hello');
+  await isIdle('claude', folder);
+  board.answers = ['Allow All'];
+  await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+  await page.tell({ type: 'send', text: 'run it', images: [{ name: 'shot.png', mime: 'image/png', data: PNG }] });
+  assert.equal((await asked(page)).auto, true);
+  await isIdle('claude', folder);
+  assert.ok(told().includes(`"data":"${PNG}"`));
+  assert.equal(chatOf('claude', folder).options().mode, 'all');
+  assert.doesNotMatch(told(), /"(permissionMode|mode)":"all"|bypassPermissions|dontAsk/);
+  const [{ args }] = started();
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'manual');
+});
+
+// ---------------------------------------------------------------- Run app
+
+// Listens on a port of its own, says where, and writes down its process number.
+const APP = (root) => `const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(path.join(root, 'app-pids'))}, process.pid + '\\n');
+const server = require('http').createServer(() => {});
+server.listen(0, '127.0.0.1', () => console.log('<img src=x> http://127.0.0.1:' + server.address().port + '/'));
+`;
+const appOf = (page) => page.posted.findLast((m) => m.type === 'app' || (m.type === 'init' && m.app))?.app;
+const appPids = (root) => (fs.existsSync(path.join(root, 'app-pids'))
+  ? fs.readFileSync(path.join(root, 'app-pids'), 'utf8').split('\n').filter(Boolean).map(Number) : []);
+
+test('Run app asks once, shows a card in the chat, and only the address it offered can be opened', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, main, folder, board, global, reload } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'app.js', APP(root));
+  await board.run('runApp', await rowOf(board), `'${process.execPath}' ../app.js`);
+  assert.deepEqual(board.errors, []);
+  assert.deepEqual(board.asked.map((a) => a.title), ['Run app: the command']);
+  assert.equal(global.get(COMMANDS)[main].app, `'${process.execPath}' ../app.js`);
+  const app = await until(() => appOf(page)?.url && appOf(page), 'the address');
+  assert.match((await rowOf(board)).description, /app running/);
+
+  // The agent works on meanwhile.
+  await page.tell({ type: 'send', text: 'And again' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  assert.deepEqual(board.errors, []);
+
+  const { key } = lastInit(page);
+  await page.tell({ type: 'openApp', key, url: 'http://evil.example/' });
+  await page.tell({ type: 'openApp', key, url: `${app.url}other` });
+  await page.tell({ type: 'openApp', key: 'another chat', url: app.url });
+  assert.deepEqual(board.opened, []);
+  await page.tell({ type: 'openApp', key, url: app.url });
+  assert.deepEqual(board.opened, [app.url]);
+  // A page cannot bring a command, and a second start only shows the card.
+  await page.tell({ type: 'action', name: 'runApp', command: 'rm -rf /' });
+  await sleep(100);
+  assert.equal(appPids(root).length, 1);
+
+  await page.tell({ type: 'action', name: 'stopApp' });
+  await until(() => appOf(page).status === 'stopped', 'the end');
+  assert.equal(appOf(page).url, '');
+  await page.tell({ type: 'openApp', key, url: app.url });
+  assert.equal(board.opened.length, 1, 'an old button opens nothing');
+  await page.tell({ type: 'action', name: 'runApp' });
+  await until(() => appPids(root).length === 2 && appOf(page).url, 'it runs again');
+  assert.equal(board.asked.length, 1);
+
+  // A reload ends it, and nothing starts it again.
+  const after = await reload();
+  assert.ok(appPids(root).every((pid) => !isAlive(pid)));
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await sleep(100);
+  assert.equal(lastInit(after.sideBar).app, null);
+  assert.equal(appPids(root).length, 2);
+});
+
+test('while the app runs a merge goes on, but removal and undo are refused', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, main, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  const [message] = shown(page).entries.filter((e) => e.type === 'user');
+  write(folder, 'new.txt', 'new\n');
+  run(folder, 'add', '-A');
+  run(folder, 'commit', '-qm', 'work');
+  write(root, 'app.js', APP(root));
+  command(context, 'app', APP(root));
+  await board.run('runApp', await rowOf(board));
+  await until(() => appOf(page)?.url, 'the app');
+
+  await board.run('finish', await rowOf(board), 'Merge', undefined);
+  assert.ok(fs.existsSync(path.join(main, 'new.txt')), 'the merge went on');
+  assert.match(board.asked.at(-1).detail, /Stop the app first/);
+  await board.run('removeTask', await rowOf(board), undefined);
+  assert.match(board.asked.at(-1).detail, /Stop the app first/);
+  assert.ok(fs.existsSync(folder));
+  await page.tell({ type: 'undo', id: message.id });
+  assert.match(board.errors.pop(), /Stop the app first/);
+  assert.ok(appPids(root).every(isAlive));
+
+  await page.tell({ type: 'action', name: 'stopApp' });
+  await until(() => appOf(page).status === 'stopped', 'the end');
+  assert.ok(appPids(root).every((pid) => !isAlive(pid)));
+  await board.run('removeTask', await rowOf(board), 'Remove Folder and Branch');
+  assert.ok(!fs.existsSync(folder));
+});
+
+test('cleaning up leaves a task whose app runs, also one that starts while it is asked', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'app.js', APP(root));
+  command(context, 'app', APP(root));
+  await board.run('runApp', await rowOf(board));
+  await until(() => appOf(page)?.url, 'the app');
+  await board.run('cleanUp', undefined, undefined);
+  assert.equal(board.asked.at(-1).message, 'No task can be removed now.');
+  assert.match(board.asked.at(-1).detail, /1 with an agent or command at work/);
+  await page.tell({ type: 'action', name: 'stopApp' });
+  await until(() => appOf(page).status === 'stopped', 'the end');
+
+  // It starts after the list was made, while the confirmation is open.
+  const dialogs = require('../lib/dialogs');
+  const ask = dialogs.confirm;
+  t.after(() => { dialogs.confirm = ask; });
+  dialogs.confirm = async (...args) => {
+    const chosen = await ask(...args);
+    await board.run('runApp', await rowOf(board));
+    return chosen;
+  };
+  await board.run('cleanUp', undefined, ['fix'], 'Remove Folder and Branch');
+  assert.match(board.errors.at(-1), /^"fix" was not removed\. Stop the app first/);
+  assert.ok(fs.existsSync(folder));
+  await until(() => appPids(root).length === 2 && appOf(page).url, 'it still runs');
+  assert.ok(isAlive(appPids(root)[1]));
+});
+
+// ---------------------------------------------------------------- Commit
+
+test('a commit from the Changes view goes on while the app runs, but not while an agent works', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'app.js', APP(root));
+  command(context, 'app', APP(root));
+  await board.run('runApp', await rowOf(board));
+  await until(() => appOf(page)?.url, 'the app');
+  write(folder, 'new.txt', 'new\n');
+  await board.run('reviewChanges', await rowOf(board));
+  const { id } = await until(() => page.posted.findLast((m) => m.type === 'changes'), 'the Changes view');
+
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => chatOf('claude', folder).status() === 'working', 'the turn');
+  board.asked.length = 0;
+  board.answers = [undefined]; // Only reads why not.
+  await page.tell({ type: 'commit', id });
+  assert.equal(board.asked.length, 1);
+  assert.match(board.asked[0].detail, /still busy/);
+  assert.equal(run(folder, 'status', '--porcelain'), '?? new.txt');
+
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  board.answers = ['Add it'];
+  await page.tell({ type: 'commit', id });
+  assert.deepEqual(board.errors, []);
+  assert.equal(run(folder, 'log', '-1', '--format=%s'), 'Add it');
+  assert.ok(appPids(root).every(isAlive));
+});
+
+test('a turn that ended with a question keeps it on the live line, without a badge, until the next message', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'I wonder');
+  await isIdle('claude', folder);
+  await lineIs(page, 'Asked: **Which one, `a` or "b"?**');
+  assert.equal(liveNow(page).kind, 'asked');
+  assert.equal(require('../lib/chat').waiting(), 0);
+  assert.equal(chatOf('claude', folder).status(), 'idle');
+  await page.tell({ type: 'send', text: 'slow please' });
+  await lineIs(page, 'Writing the answer');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  await until(() => liveNow(page).line === undefined, 'no line any more');
+});
+
+// ---------------------------------------------------------------------------------------------
+// Pictures on every way to an agent
+
+const SHOT = [{ name: 'shot.png', mime: 'image/png', data: PNG }];
+
+test('an agent that takes no pictures says so before a message is in the conversation, and gives it back', async (t) => {
+  const blind = { models: [{ id: 'm', label: 'm', images: false }], modes: [], commands: [] };
+  process.env.CODEX_FAKE_BLIND = '1';
+  t.after(() => delete process.env.CODEX_FAKE_BLIND);
+  const { board, folder, told } = open(t, undefined, { global: new Map([['agentBoard.about', { astra: blind }]]) });
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  const before = userEvents(page).length;
+  await page.tell({ type: 'send', text: 'look', images: SHOT });
+  assert.match(board.errors.at(-1), /Codex cannot look at images/);
+  assert.equal(aboutChat(page).at(-1).type, 'notSent');
+  assert.equal(userEvents(page).length, before);
+  assert.doesNotMatch(told(), /localImage|turn\/start/);
+});
+
+test('a new task whose agent opens in a terminal tab refuses pictures before anything is made', async (t) => {
+  const { board, main } = open(t, { openIn: 'terminal' });
+  const page = await startPage(board);
+  await page.tell({ type: 'newTask', key: '', text: 'look', agents: ['claude'], images: SHOT });
+  assert.match(board.errors.at(-1), /terminal tab, which takes no pictures/);
+  assert.equal(aboutChat(page).at(-1).type, 'notSent');
+  assert.equal(run(main, 'branch', '--list', '*/*'), '');
+});
+
+test('a picture goes along with a queued message and with the first one after a switch', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'and this', images: SHOT });
+  assert.equal(lastEvent(page, 'queue').items[0].images.length, 1);
+  await page.tell({ type: 'queue', name: 'sendNow', id: lastEvent(page, 'queue').items[0].id });
+  await until(() => /"type":"image"/.test(told()), 'the picture for Claude');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  await switchTo(page, 'astra');
+  await page.tell({ type: 'send', text: 'your turn', images: SHOT });
+  await until(() => /"localImage"/.test(told()), 'the picture for Codex');
+});
+
+// ---------------------------------------------------------------- Send later, and starting from the home page
+
+const later = require('../lib/later');
+
+/** The real clock plus `jump`, looked at often. */
+function clock(t) {
+  const real = Date.now;
+  const time = { jump: 0 };
+  t.mock.method(Date, 'now', () => real() + time.jump);
+  const { check } = later.timing;
+  later.timing.check = 20;
+  t.after(() => { later.timing.check = check; });
+  return time;
+}
+
+const times = (told, text) => told().split(`"${text}"`).length - 1;
+const HOUR = 3_600_000;
+
+test('a message set for later does not hold back others, and is sent once when its time comes', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'in a while', later: { when: 'hour' } });
+  const [item] = inQueue(page);
+  assert.ok(Math.abs(item.at - Date.now() - HOUR) < 5000);
+  const { laterCount } = require('../lib/chat');
+  assert.deepEqual([laterCount(folder), laterCount(`${folder}-other`)], [1, 0]);
+  await page.tell({ type: 'send', text: 'right away' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  await sleep(100);
+  assert.equal(times(told, 'in a while'), 0);
+  time.jump = HOUR;
+  await until(() => times(told, 'in a while'), 'the message');
+  await isIdle('claude', folder);
+  await sleep(100);
+  assert.equal(times(told, 'in a while'), 1);
+  assert.deepEqual(inQueue(page), []);
+});
+
+test('a time that was missed is not sent by itself; Send now sends it', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'slept through', later: { when: 'hour' } });
+  const [{ at, id }] = inQueue(page);
+  time.jump = HOUR + 3 * 60_000;
+  await until(() => inQueue(page)[0]?.due, 'the missed time');
+  assert.deepEqual([inQueue(page)[0].due, inQueue(page)[0].at], [at, undefined]);
+  await sleep(100);
+  assert.equal(times(told, 'slept through'), 0);
+  await page.tell({ type: 'queue', name: 'sendNow', id });
+  await until(() => times(told, 'slept through'), 'the message');
+});
+
+test('a time that comes while the agent works joins the normal queue', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'later on', later: { when: 'hour' } });
+  await page.tell({ type: 'send', text: 'run it' });
+  const ask = await until(() => transcript.openAsks(shown(page))[0], 'a question');
+  time.jump = HOUR;
+  await until(() => inQueue(page)[0] && !inQueue(page)[0].at, 'the queue');
+  assert.equal(inQueue(page)[0].due, undefined);
+  assert.equal(times(told, 'later on'), 0);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await until(() => times(told, 'later on'), 'the message');
+  await isIdle('claude', folder);
+  assert.equal(times(told, 'later on'), 1);
+});
+
+test('a message set for later is kept over a reload, and goes without a page', async (t) => {
+  const time = clock(t);
+  const { board, folder, told, reload, root } = open(t);
+  const page = await oneTurn(board, folder);
+  const old = path.join(root, 'storage', 'chats', `later-${crypto.randomUUID()}-${Date.now() - 9 * 24 * HOUR}`);
+  fs.writeFileSync(old, '');
+  await page.tell({ type: 'send', text: 'after reload', later: { when: 'hour' } });
+  // Another chat is the one the panel shows after the reload.
+  await newTask(board, 'Claude', 'Say hello', 'other');
+  await isIdle('claude', path.join(folder, '..', 'project-other'));
+  await reload();
+  await sleep(100);
+  assert.equal(fs.existsSync(old), false);
+  assert.equal(times(told, 'after reload'), 0);
+  time.jump = HOUR;
+  await until(() => times(told, 'after reload'), 'the message');
+  await isIdle('claude', folder);
+  assert.equal(times(told, 'after reload'), 1);
+});
+
+test('closed at its time, or sent by another window: not sent from here', async (t) => {
+  const time = clock(t);
+  const { board, folder, told, reload, root } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'other window', later: { when: 'hour' } });
+  const [{ at, id }] = inQueue(page);
+  fs.writeFileSync(path.join(root, 'storage', 'chats', `later-${id}-${at}`), '');
+  time.jump = HOUR;
+  await until(() => !inQueue(page).length, 'the message leaving the queue');
+  await page.tell({ type: 'send', text: 'closed', later: { when: 'hour' } });
+  const after = await reload();
+  time.jump = 3 * HOUR;
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await until(() => chatOf('claude', folder).queue().some((one) => one.due), 'the missed time');
+  await sleep(100);
+  assert.deepEqual([times(told, 'other window'), times(told, 'closed')], [0, 0]);
+});
+
+test('a switch of agent and a new conversation never send or lose a message set for later', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'for claude only', later: { when: 'hour' } });
+  await switchTo(page, 'astra');
+  const [item] = shown(page).queue;
+  assert.ok(item.due && !item.at);
+  await page.tell({ type: 'send', text: 'still set', later: { when: 'hour' } });
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.match(shown(page).entries.at(-1).text, /stays with the earlier conversation/);
+  time.jump = 2 * HOUR;
+  await sleep(100);
+  assert.deepEqual([times(told, 'for claude only'), times(told, 'still set')], [0, 0]);
+  const { listLogs } = require('../lib/chat-log');
+  assert.ok(listLogs(path.join(folder, '..', 'storage', 'chats'), { folder, agent: 'astra' }).length >= 1);
+});
+
+test('only an offered time counts, and a typed one is asked for in the panel', async (t) => {
+  clock(t);
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  for (const choice of [{ when: 'reset', at: Date.now() + HOUR }, { when: 'yesterday' }, null, 'hour']) {
+    await page.tell({ type: 'send', text: 'forged', later: choice });
+    assert.match(board.errors.pop(), /cannot be chosen/);
+    assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, 'forged');
+  }
+  board.answers = [undefined];
+  await page.tell({ type: 'send', text: 'cancelled', later: { when: 'time' } });
+  assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, 'cancelled');
+  assert.deepEqual(inQueue(page), []);
+  board.answers = ['23:59'];
+  await page.tell({ type: 'send', text: 'typed', later: { when: 'time' } });
+  assert.equal(new Date(inQueue(page)[0].at).getMinutes(), 59);
+  assert.equal(chatOf('claude', folder).isWaiting(), false);
+  assert.equal(chatOf('claude', folder).isHeld(), false);
+});
+
+test('the home page starts in the background from another branch, and only from one that is there', async (t) => {
+  const { board, main, root, told } = open(t);
+  run(main, 'checkout', '-q', '-b', 'other');
+  write(main, 'other.txt', 'x\n');
+  run(main, 'add', '-A');
+  run(main, 'commit', '-qm', 'other');
+  run(main, 'checkout', '-q', 'main');
+  board.focusChat();
+  const page = await startPage(board);
+  await page.tell({ type: 'branches', key: '' });
+  const offered = page.posted.findLast((m) => m.type === 'branches');
+  assert.deepEqual([offered.usual, [...offered.names].sort()], ['main', ['main', 'other']]);
+
+  const make = (more) => page.tell({ type: 'newTask', key: '', text: 'quietly', agents: ['claude'], options: {}, images: [], ...more });
+  await make({ background: true, base: 'gone' });
+  assert.match(board.errors.pop(), /branch "gone" is not there any more/);
+  assert.equal(page.posted.at(-1).type, 'notSent');
+  assert.equal(run(main, 'branch', '--list', 'claude/*'), '');
+
+  await make({ background: true, base: 'other' });
+  assert.deepEqual(board.errors, []);
+  assert.ok(page.posted.some((m) => m.type === 'started'));
+  assert.equal(page.posted.findLast((m) => m.type === 'init').key, '', 'the home page stays');
+  await until(() => told().includes('Task: quietly'), 'the message');
+  assert.equal(run(main, 'config', 'branch.claude/quietly.agentBoardBase'), 'other');
+  assert.ok(fs.existsSync(path.join(root, 'project-quietly', 'other.txt')));
+  // The branch of a task is not offered: a task from it could never be finished.
+  await page.tell({ type: 'branches', key: '' });
+  assert.ok(!page.posted.findLast((m) => m.type === 'branches').names.includes('claude/quietly'));
+});

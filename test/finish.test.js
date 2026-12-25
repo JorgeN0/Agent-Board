@@ -239,3 +239,18 @@ test('git() refuses everything that pushes, forces or could reach the real index
   }
   assert.deepEqual(stateOf(main), before);
 });
+
+test('a task from another branch is finished only when the main folder is on it, and says why not', async (t) => {
+  const { main: folder } = makeRepo(t);
+  run(folder, 'branch', 'other');
+  const { main } = await lib.listTasks(folder);
+  const task = await lib.createTask(main, 'claude', 'fix', 'other');
+  assert.equal(task.base, 'other');
+  write(task.folder, 'new.txt', 'work\n');
+  commitAll(task.folder, 'work');
+  const check = await lib.mergeCheck(main, task);
+  assert.deepEqual([check.code, /Switch it to "other" first/.test(check.reason)], ['mainElsewhere', true]);
+  await refusesBoth(main, task, 'mainElsewhere');
+  run(folder, 'branch', '-D', 'other');
+  await refusesBoth(main, task, 'baseGone');
+});

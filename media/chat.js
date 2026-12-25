@@ -125,10 +125,13 @@
       send.setAttribute('aria-label', action);
       send.title = stop ? 'Stop (Esc)' : 'Send (Enter)';
     }
-    send.disabled = !stop && (!text || !!switching);
+    send.disabled = !stop && (!text || !!switching || images.isReading());
+    byId('later').hidden = !text || !!switching || images.isReading();
 
     byId('hint').textContent = state.ended ? `${task.agentLabel}'s program has stopped. A message starts it again.`
-      : !text && images.count() ? 'Write a few words to go with the images.'
+      : images.isReading() ? 'Reading the picture…'
+        : images.count() && !canSee() ? 'This model cannot look at images.'
+        : !text && images.count() ? 'Write a few words to go with the images.'
         : background ? (text ? 'Enter to send · Esc to stop' : 'Helpers are still at work · Esc to stop')
           : !state.busy ? 'Enter to send · Shift+Enter for a new line'
             : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
@@ -197,6 +200,7 @@
     const isBack = !message.task && task !== NO_TASK; // From a chat to the home page.
     if (message.key !== ui.key) { // The same page is also drawn again, as news arrives.
       ui.closeMenu();
+      ui.closePicture();
       ghost.changed(); // What was put away belongs to the chat that goes.
     }
     clearTimeout(switching);
@@ -245,6 +249,7 @@
     action('newChat').setAttribute('aria-label', again);
     action('newChat').querySelector('.label').textContent = again;
     strip.show(message.team, true);
+    drawApp(message.app);
     for (const event of message.events || []) receive(event);
     if (message.options) receive({ type: 'options', ...message.options });
     images.show(ui.key);
@@ -296,12 +301,13 @@
     drawChrome();
   }
 
-  function submit() {
+  /** `later`: when, if not now. */
+  function submit(later) {
     const text = input.value.trim();
     const attached = images.message();
     if (!text || !attached || switching) return;
     suggest.close();
-    post('send', { text, images: attached });
+    post('send', { text, images: attached, ...(later && { later }) });
     sentImages.set(ui.key, images.take());
     input.value = '';
     follow = true;
@@ -311,10 +317,29 @@
 
   const action = (name) => post('action', { name });
 
+  const canSee = () => about[task.agent]?.images !== false
+    && ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false;
+  /** The choices of "Send later". The host works out the time, and takes no other. */
+  function laterMenu(anchor, container) {
+    const choose = (label, later) => ({ label, run: () => submit(later) });
+    const now = Date.now();
+    const resets = (limits[task.agent]?.windows || [])
+      .filter((w) => w.usedPercent >= 80 && w.resetsAt > now && w.resetsAt - now < 7 * 86_400_000);
+    menu(anchor, container, 'Send later', [{
+      title: 'Send later',
+      items: [
+        choose('In 1 hour', { when: 'hour' }),
+        ...resets.map((w) => choose(`When the ${transcript.shortPeriod(w.label)} limit resets (${ui.clock(w.resetsAt)})`, { when: 'reset', at: w.resetsAt })),
+        choose('Tomorrow at 9:00', { when: 'tomorrow' }),
+        choose('At another time…', { when: 'time' }),
+      ],
+    }]);
+  }
+
   const images = ui.attachments({
     thumbs: byId('thumbs'), refused: byId('refused'), attach: byId('attach'), file: byId('picker'),
-    target: byId('composer'),
-    allowed: () => ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false,
+    when: () => task !== NO_TASK,
+    allowed: canSee,
     changed: () => drawChrome(),
   });
   function endSwitching() {
@@ -433,6 +458,7 @@
   });
   const drawHelpers = ui.helpersCard();
   const drawGoal = ui.goalLine();
+  const drawApp = ui.appCard(byId('app'));
   const drawContext = ui.contextMeter(() => action('compact'));
   const start = ui.startPage({
     about: () => about,
@@ -462,12 +488,14 @@
         run: () => post('checkWith', { agent: id }),
       })),
     }]);
+    const hasText = !!input.value.trim() && !switching;
     menu(byId('more'), byId('head'), 'More actions', [{
       items: [
+        { label: 'Send later…', disabled: !hasText, ...(!hasText && { detail: 'Write a message first' }), run: () => laterMenu(byId('more'), byId('head')) },
         // The side bar has no room for this button in its head.
         ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
         ...(mayCheck ? [{ label: 'Have Another AI Check This…', run: check }] : []),
-        ...(task.isReview ? [] : [item('Run checks', 'runChecks')]),
+        ...(task.isReview ? [] : [item('Run checks', 'runChecks'), item('Run app', 'runApp')]),
         ...(strip.isRunning() ? [{ label: 'End the teamwork', run: () => post('team', { name: 'end' }) }] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
@@ -503,6 +531,7 @@
     event.preventDefault();
     submit();
   });
+  byId('later').addEventListener('click', () => laterMenu(byId('later'), bottom));
   document.addEventListener('keydown', (event) => {
     if (ui.dialogOpen()) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && task !== NO_TASK) {
@@ -548,6 +577,7 @@
   const resized = new ResizeObserver(() => { if (follow) toBottom(); });
   resized.observe(scroller);
   resized.observe(log);
+  resized.observe(byId('app'));
   // On the home page short messages stay above the box for a new task, clear of the top of the list.
   const newTask = document.querySelector('.newtask');
   new ResizeObserver(() => { byId('toasts').style.bottom = newTask.offsetHeight ? `${newTask.offsetHeight}px` : ''; }).observe(newTask);
@@ -570,6 +600,14 @@
       Object.assign(about, data.offers);
       drawChrome();
       start.draw();
+    } else if (data.type === 'app') {
+      if (data.key === ui.key) drawApp(data.app);
+    } else if (data.type === 'tasks') {
+      start.usual(data.from);
+    } else if (data.type === 'branches') {
+      start.branches(data);
+    } else if (data.type === 'started') {
+      start.started();
     } else if (data.type === 'prompts') {
       ui.setPrompts(data.prompts);
     } else if (data.type === 'used') {

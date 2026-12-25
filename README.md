@@ -24,7 +24,7 @@ Or build the package yourself, then install it:
 
 ```sh
 npm run package
-code --install-extension agent-board-0.9.0.vsix
+code --install-extension agent-board-0.10.0.vsix
 ```
 
 `npm run package` downloads Microsoft's packaging tool the first time. You can also install the file from inside VS Code: Extensions view, `...` menu, **Install from VSIX...**
@@ -40,6 +40,10 @@ If you would rather have the panel on the right, drag its icon to the bar on tha
 Write what should be done and press Enter. The button in the box, such as **Claude**, shows which AI gets it. Click it to choose another AI or model.
 
 Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
+
+**Start in the background** (the button under the box, or Alt+Enter) starts the task and leaves you on this page, ready for the next one.
+
+A new task starts from the branch your main folder is on. **From main** above the box picks another one, for this task only. To finish such a task, the main folder has to be on that branch. The branches of other tasks are not offered.
 
 ### Saved prompts
 
@@ -105,7 +109,11 @@ Expect weaker work than from the others, and answers that take a minute or more 
 
 Tasks are grouped: **Needs you**, **Working**, **Ready for review**, **Idle** and **Done**. A blue dot means that an agent finished while you were looking elsewhere. A number on the Agent Board icon says how many questions wait for you.
 
-Every AI has its own color and two letters, such as `Cl` for Claude and `Cx` for Codex. They are the same everywhere. Under the name of a task you see what its agent does right now, such as the command it runs, with the model and how hard it thinks.
+Every AI has its own color and two letters, such as `Cl` for Claude and `Cx` for Codex. They are the same everywhere. Under the name of a task you see what its agent does right now, such as the command it runs, with the model and how hard it thinks. An agent whose last answer ended with a question says `Asked:` and the question, until you send your next message.
+
+The magnifier above the list searches your tasks: it keeps those whose name, branch, agent or current line has every word you type. Escape shows all again.
+
+The **...** menu above the list has **Clean up finished tasks…**. It lists the tasks that can be removed now: merged, everything committed, nobody at work there. Tick the ones you want gone. It then names every folder, branch and ignored file, and asks once more.
 
 While you are in a chat, a strip at the top shows the other tasks that need you, are being worked on, or have just finished. Click one to go there.
 
@@ -113,9 +121,10 @@ Click a task to open its chat. Its **...** menu has everything else:
 
 | Action | What it does |
 |---|---|
-| **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
+| **Changes** | Shows everything the task changed, file by file, or only what is not committed. Tick **Reviewed** on the files you have read, and press **Commit...** to commit. See [Look at the changes and commit](#look-at-the-changes-and-commit). |
 | **Hand over for review** | Asks the other agent to review the work, read-only. |
 | **Run checks** | Runs your own command, such as your tests, in the task's folder. See [Checks](#checks-and-setup-of-new-tasks). |
+| **Run app** | Starts your app in the task's folder, so that you can try the work. See [Run app](#run-app). |
 | **Compare with...** | Shows the differences between two tasks. |
 | **Finish task...** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
 | **Rename...**, **Pin**, **Mark as unread**, **Mark as done** | Keep the list tidy. Renaming changes only the title you see. |
@@ -151,7 +160,8 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 - A command that can cost money beyond your plan, such as `/fast` or `/ultrareview`, is asked about first.
 - **Questions**: before an agent does something that needs permission, you see exactly what it wants, with buttons to allow or deny it. "Allow for this conversation" lasts until its program ends, so it may ask again later.
 - **Enter** sends, **Shift+Enter** makes a new line, **Esc** stops the agent. A message you send while it works waits above the box until it is done; you can change it, remove it or send it right away.
-- Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
+- **Send later...** (the clock beside Send, or the **...** menu) sends the message in an hour, tomorrow at 9:00, at a time you type, or when a nearly full plan limit resets. At most 7 days ahead. It waits above the box. If VS Code was closed or the computer asleep at that time, it is not sent: it says so and waits for you. After you restart VS Code, open the Agent Board once so that it can send. If you hand the chat to another AI, it also waits for you.
+- Type **/** for commands and **@** for files. To send a screenshot, press **Ctrl+V** (on a Mac, Cmd+V), drop the file on the panel, or use the paperclip. If VS Code opens a dropped file instead, hold Shift while you drop it. A picture that is too large is made smaller, and a click on its small copy shows it large. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
 - **Mode and model** are below the box. Every new chat starts in the mode that asks:
 
 | Mode | Claude | Codex |
@@ -160,6 +170,9 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 | **Plan** | Reads and makes a plan, changes nothing | The same |
 | **Accept edits** | Edits files in the task without asking; most commands still ask | Not offered: it already edits inside the task's folder |
 | **Auto** | Claude decides what is safe to do without asking | Codex's own reviewer decides |
+| **Allow all** | Does everything without asking you | The same |
+
+**Allow all** is for work you trust an AI with completely. It can then run any command, change or delete files outside the task too, and use the internet. You confirm it first. It counts for that one chat, ends when you pick another mode or close VS Code, and never becomes the default. The AI's questions and plans still come to you, and everything that was allowed is listed in the chat. The message box has a red border as long as it is on.
 
 Gemini and the others have the modes that their own programs offer. If one changes by itself to a mode that asks you less, Agent Board changes it back, and ends the chat if that does not work.
 
@@ -180,7 +193,7 @@ A task whose files are changed in another task too says so in the list, such as 
 
 ### Checks, and setup of new tasks
 
-You can give each project two commands of your own, in the **...** menu above your tasks:
+You can give each project your own commands, in the **...** menu above your tasks. Two are for testing and setup, and one is for [running your app](#run-app):
 
 - **Checks...**: what shows that the work is fine, such as `npm test`. **Run checks** in the menu of a task or of its chat runs it in the task's folder. It asks for the command the first time. A card in the chat shows whether it passed, how long it took and its output. A failed one has **Give this to Claude** (or whoever works there), which puts the end of the output into the message box for you to send.
 - **Setup of new tasks...**: what a new folder needs before work can start, such as `npm ci`. It runs in each new task before the AI gets your message. If it fails or you stop it, you choose **Start Anyway** or **Do Not Start**; your message is not lost.
@@ -194,6 +207,22 @@ Good to know:
 - While one runs, no agent can work in that folder, and the task cannot be merged, removed or undone.
 - **Finish task...** says whether the checks passed and whether anything changed since, and offers **Run Checks First**. It does not stop you from merging.
 - Only Linux has been tried. On Windows, commands such as `npm` are not found this way.
+
+### Run app
+
+**Run app** in the menu of a task or of its chat starts your app in the task's folder, such as `npm run dev`. It asks for the command the first time; **Run app: the command...** above your tasks changes it. A card in the chat shows what the app prints, with **Stop**, and **Run again** after it ended.
+
+- When the app prints an address on this computer, such as `http://localhost:5173/`, **Open page** opens it in your browser. Nothing opens by itself.
+- The AI can go on working while the app runs. To remove the task or undo its changes, stop the app first.
+- It runs on your computer with your rights, and it runs what an AI wrote. It is typed by you, runs without a shell and without variables that look like keys, like the checks.
+- At most 4 apps run at once, one for each task. All of them stop when you close VS Code, and none starts again by itself.
+- A program that puts itself in the background may not be stopped with the rest.
+
+### Look at the changes and commit
+
+**All changes** compares the task with where it started, **Not committed** with its last commit. Test files come last. **Reviewed** folds a file away and counts it; the tick goes away when the file changes again. It is only a note for you: Git does not know about it.
+
+**Commit...** asks for a message and commits all that is not committed, on the task's own branch. It warns about new files that look private, such as `.env`. If anything changed since you looked, or an agent is at work, nothing is committed. Your project's Git hooks run, and your commit signing applies. Agent Board never uploads anything.
 
 ### Finish a task
 
@@ -240,7 +269,7 @@ These can only be set for your computer, not by a project, so a project cannot c
 | `agentBoard.groupTasks`: sort the tasks into groups | on |
 | `agentBoard.notifyWhenDone`: say so when an agent finishes | on |
 
-Keys: `Alt+Shift+N` new task, `Alt+Shift+Q` next question, `Alt+Shift+K` add the selected code to the chat.
+Keys: `Alt+Shift+N` new task, `Alt+Shift+Q` next question, `Alt+Shift+K` add the selected code to the chat. While the panel has the focus, `Alt+Shift+J` opens the next task and `Alt+Shift+U` the one before.
 
 If Agent Board says it could not find a program, put its full path here (`command -v claude` prints it).
 
@@ -269,7 +298,7 @@ Your task folders and branches stay. Each task also keeps two lines in the proje
 Plain JavaScript, with no dependencies and no build step.
 
 - `extension.js` puts everything together. `lib/board.js` is the task list, `lib/commands.js` what its commands do.
-- `lib/git.js`, with `lib/checkpoints.js` (undo) and `lib/finish.js` (merge and remove), is all Git access. `lib/git-run.js` has the fixed list of allowed Git commands. Push is not on it, and nothing that forces.
+- `lib/git.js`, with `lib/checkpoints.js` (undo), `lib/finish.js` (merge and remove) and `lib/commit.js` (commit), is all Git access. `lib/git-run.js` has the fixed list of allowed Git commands. Push is not on it, and nothing that forces.
 - `lib/agents.js`: prompts, and the exact arguments for each agent.
 - `lib/tabs.js`: starting, finding and placing terminal tabs.
 - `lib/connect.js`: which agents are installed, signed in and turned on. `lib/ollama.js`: the local models.

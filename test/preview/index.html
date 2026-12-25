@@ -109,21 +109,28 @@
       <p id="empty-text"></p>
     </div>
     <div class="log" id="log"></div>
+    <div class="appcard" id="app"></div>
   </main>
   <button type="button" class="jump" id="jump" data-icon="down" hidden>Jump to latest</button>
   <section class="start" id="start" aria-labelledby="tasks-title" hidden>
     <div class="taskshead">
       <h2 id="tasks-title">Your tasks</h2>
+      <button type="button" class="quiet small" id="tasks-find" data-icon="search" title="Search your tasks" aria-label="Search your tasks" aria-expanded="false" aria-controls="tasks-filter"></button>
       <button type="button" class="quiet small" id="tasks-more" data-icon="more" title="Refresh, plan usage, connect" aria-label="More for the list" aria-haspopup="menu" aria-expanded="false"></button>
     </div>
     <section class="work" id="work" aria-label="Work of your agents" hidden></section>
+    <input type="text" id="tasks-filter" aria-label="Search your tasks" placeholder="Search your tasks" autocomplete="off" hidden>
     <div class="tasks" id="tasks">
+      <p class="muted welcome" id="tasks-none" role="status" hidden>No task matches</p>
       <p class="muted welcome" id="welcome" hidden>No tasks yet. Each task gets its own folder and branch, so agents never get in each other's way.</p>
       <p class="muted" id="tasks-message" hidden></p>
       <div id="tasklist"></div>
     </div>
     <div class="newtask">
-      <button type="button" class="quiet textbtn" id="start-several" aria-expanded="false" aria-controls="start-team">Use several AIs</button>
+      <div class="startrow">
+        <button type="button" class="quiet textbtn" id="start-several" aria-expanded="false" aria-controls="start-team">Use several AIs</button>
+        <button type="button" class="quiet textbtn pick" id="start-branch" aria-haspopup="menu" aria-expanded="false" hidden></button>
+      </div>
       <div class="teamsetup" id="start-team" role="group" aria-label="Use several AIs" hidden>
         <button type="button" class="quiet textbtn" id="start-one">Use one AI</button>
         <fieldset>
@@ -141,6 +148,7 @@
         </fieldset>
         <p class="muted" id="start-cost" role="status"></p>
       </div>
+      <p class="muted frombranch" id="start-from" role="status" hidden></p>
       <p class="refused" id="start-note" role="status" hidden></p>
       <p class="refused" id="start-refused" role="status" hidden></p>
       <div class="prompts" id="start-prompts" role="toolbar" aria-label="Saved prompts"></div>
@@ -148,17 +156,20 @@
       <div class="composer" id="start-composer">
         <div class="thumbs" id="start-thumbs" hidden></div>
         <textarea id="start-input" rows="2" aria-label="What should be done?" placeholder="What should be done?"></textarea>
-        <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Short name (optional)" hidden>
+        <div class="shortrow">
+          <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Name (optional)" hidden>
+          <button type="button" class="quiet textbtn" id="start-bg" title="Start it and stay on this page (Alt+Enter)" hidden>Start in background</button>
+        </div>
         <div class="effort" id="start-effort" hidden></div>
         <div class="tools">
-          <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+          <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Picture or screenshot… Ctrl+V pastes one" aria-label="Picture or screenshot…"></button>
           <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
           <button type="button" class="quiet pick" id="start-model" aria-haspopup="true" aria-expanded="false"></button>
           <button type="button" class="primary send" id="start-go" data-icon="send" title="Start the task" aria-label="Start the task"></button>
         </div>
       </div>
       <div class="limits" id="start-limits"></div>
-      <input type="file" id="start-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <input type="file" id="start-file" accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/gif,image/webp" multiple hidden>
     </div>
   </section>
   <section class="changes" id="changes" aria-labelledby="changes-title" hidden>
@@ -167,6 +178,14 @@
       <h2 id="changes-title"></h2>
       <button type="button" class="quiet" id="changes-open">Open in the editor</button>
     </div>
+    <div class="changesbar" id="changes-bar" hidden>
+      <div class="segments" id="changes-which" role="group" aria-label="Which changes">
+        <button type="button" class="secondary small" id="changes-all"></button>
+        <button type="button" class="secondary small" id="changes-head"></button>
+      </div>
+      <button type="button" class="primary" id="changes-commit">Commit...</button>
+    </div>
+    <p class="muted" id="changes-reviewed" role="status" hidden></p>
     <p class="muted" id="changes-detail" hidden></p>
     <input type="text" id="changes-filter" placeholder="Type to filter the files" aria-label="Filter the files" hidden>
     <ul id="changes-files"></ul>
@@ -218,15 +237,16 @@
     </div>
     <div class="sr" id="ghost-live" aria-live="polite"></div>
     <div class="tools">
-      <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+      <button type="button" class="quiet small" id="attach" data-icon="attach" title="Picture or screenshot… Ctrl+V pastes one" aria-label="Picture or screenshot…"></button>
       <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
       <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
       <button type="button" class="quiet pick" id="model" aria-haspopup="true" aria-expanded="false"></button>
       <button type="button" class="quiet small" id="prompts" data-icon="saved" title="Saved prompts" aria-label="Saved prompts" aria-haspopup="menu" aria-expanded="false"></button>
+      <button type="button" class="quiet small" id="later" data-icon="later" title="Send later…" aria-label="Send later…" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="primary send" id="send"></button>
     </div>
   </div>
-  <input type="file" id="picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+  <input type="file" id="picker" accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/gif,image/webp" multiple hidden>
   <p class="refused" id="refused" role="status" hidden></p>
   <div class="context" id="context" hidden>
     <button type="button" class="quiet small" id="context-meter" aria-expanded="false" aria-controls="context-more"></button>

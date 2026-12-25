@@ -51,7 +51,9 @@
   const extra = {
     plan: { type: 'ask', id: 'p1', kind: 'plan', title: 'Plan', markdown: 'The fix:\n\n1. Find the handler\n2. Remove it\n\n- then run the tests', choices: [{ id: 'planAsk' }, { id: 'planEdits' }, { id: 'deny', label: 'Keep planning' }] },
     question: { type: 'ask', id: 'p2', kind: 'question', title: 'Questions', questions: [{ id: 'a', header: 'Tests', text: 'Which test runner?', options: [{ label: 'node:test', detail: 'Built in' }, { label: 'Jest' }] }, { id: 'b', text: 'Also run', multi: true, options: [{ label: 'The linter' }, { label: 'The type check' }] }], choices: [{ id: 'submit' }, { id: 'deny', label: 'Skip' }] },
-    queue: { type: 'queue', items: [{ id: '1', text: 'Also update the README when you are done', images: [] }] },
+    queue: { type: 'queue', items: [{ id: '1', text: 'Also update the README when you are done', images: [] },
+      { id: '2', text: 'Run the whole test suite once more', images: [], at: Date.now() + 2 * 86400000 },
+      { id: '3', text: 'Ask about the slow test', images: [], due: Date.now() - 3600000 }] },
   }[wanted];
   const about = {
     models: [{ id: 'default', label: 'Default', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'], defaultEffort: 'high', fast: { label: 'Fast', detail: 'Answers about 1.5 times as fast.' } }],
@@ -91,8 +93,13 @@
         };
         const member = (agent, label, more) => ({ key: agent, agent, label, status: 'idle', ...more });
         const team = query.get('team') ? { id: 't', kind: 'together', step: 'combine', steps: ['work', 'combine', 'check', 'fix'], status: query.get('team'), reason: 'Codex was stopped.', members: [member('claude', 'Claude', { isLead: true, status: 'working' }), member('astra', 'Codex')] } : null;
+        // The card of "Run app": ?app=running, failed or passed.
+        const app = query.get('app') ? { id: 'a1', command: 'npm run dev', status: query.get('app'), seconds: 74,
+          note: query.get('app') === 'failed' ? '"npm run dev" ended with exit code 1.' : '',
+          url: query.get('app') === 'running' ? 'http://localhost:5173/' : '',
+          output: '> fix-login@1.0.0 dev\n> vite\n\n  VITE ready in 412 ms\n\n  Local:   http://localhost:5173/\n  Network: use --host to expose\n<img src=x onerror=alert(1)>\n' } : null;
         const task = { name: 'fix-login', branch: 'claude/fix-login', agent: 'claude', agentLabel: 'Claude', isReview: false };
-        send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team });
+        send(isHome ? { type: 'init', place, key: '', events: [], prompts, limits, agents, others, offers, about: offers } : { type: 'init', place, key: 'sample', task, events, prompts, limits, about, offers, agents, others, team, app });
         const names = { claude: 'Claude', astra: 'Codex', gemini: 'Gemini', grok: 'Grok' };
         const task_ = (id, name, agent, state, more) => ({ id, name, branch: `${agent}/${name}`, agent, agentLabel: names[agent], state, detail: '', ...more });
         // What the agents do now, in every kind that the host has.
@@ -112,10 +119,10 @@
           const agent = Object.keys(names)[i % 4];
           working.push(task_(String(i), `another-task-${i}`, agent, 'working', { detail: '1 file changed', ...live('Sample', 'high', 'tool', `Read src/part-${i}.js`) }));
         }
-        send({ type: 'tasks', groups: wanted === 'none' ? [] : [
+        send({ type: 'tasks', from: 'main', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: needs },
           { id: 'working', title: 'Working', tasks: working },
-          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit', live: { model: 'Sample large', effort: 'high' } })] },
+          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit', live: { model: 'Sample large', effort: 'high', kind: 'asked', line: 'Asked: Should the theme follow the system setting?' } })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });
         // The work of a day: bursts and pauses. ?work=none|quiet leaves it out or shows a silent hour.
@@ -143,6 +150,8 @@
           confirm: { kind: 'confirm', title: 'Remove the folder and branch of "typo"?', detail: 'These files are not in Git and will be lost:\n\n' + Array.from({ length: 30 }, (_, i) => `cache/file-${i}.tmp`).join('\n'), buttons: [{ id: 'remove', label: 'Remove Folder and Branch', danger: true }] },
           pick: { kind: 'pick', title: 'Which tasks should be side by side?', many: true, most: 4, items: Array.from({ length: 10 }, (_, i) => ({ id: String(i), label: `task-${i}`, detail: 'claude' })) },
           commands: { kind: 'input', title: 'Checks: the command', lines: true, value: 'npm test\ncargo test', detail: '"Run checks" runs it in the folder of a task. It runs on this computer, in the task\'s folder, with your rights, and it also runs what an AI wrote there.\n\nOne command per line, without a shell (Shift+Enter for a new line). Leave empty to have none.\n\nThe text in the box is a suggestion from the files of this project. It is used only if you press OK.' },
+          cleanup: { kind: 'pick', title: 'Clean up finished tasks', many: true, button: 'Next', detail: '3 tasks cannot be removed now: 2 not merged yet, 1 with changes not committed.', items: [{ id: '0', label: 'typo', detail: 'codex/typo' }, { id: '1', label: 'shopping-cart-total-is-wrong-again', detail: 'claude/shopping-cart-total-is-wrong-again' }] },
+          commit: { kind: 'input', button: 'Commit', title: 'Commit 2 files', value: 'fix-login', detail: 'All 2 files that are not committed go into the branch "claude/fix-login". Nothing is uploaded by Agent Board. Type the message.\n\nWarning: these new files may hold passwords or keys:\n.env\n\nThe project\'s Git hooks run too: pre-commit.' },
           input: { kind: 'input', title: 'New name for the task', value: 'fix-login', error: 'A task with this name is already there.' },
         };
         if (dialogs[query.get('dialog')]) send({ type: 'dialog', id: 'd', ...dialogs[query.get('dialog')] });
@@ -153,11 +162,21 @@
         }
         if (query.get('changes')) {
           send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', notes: { of: 'sample', agent: 'Claude' }, files: [
-            { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }] });
-          send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff });
+            { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'src/login.js', status: 'M', reviewed: true }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }],
+            uncommitted: { detail: '2 files', files: [{ path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: '.env', status: 'A' }] } });
+          send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff, reviewable: true });
         }
         // ?open=model or ?open=slash shows that menu.
         setTimeout(() => {
+          // ?open=search shows the search of the list, with ?find= typed into it.
+          if (query.get('open') === 'search') {
+            document.getElementById('tasks-find').click();
+            const find = document.getElementById('tasks-filter');
+            find.value = query.get('find') || 'claude';
+            find.dispatchEvent(new Event('input'));
+          }
+          if (query.get('open') === 'list') document.getElementById('tasks-more').click();
+          if (query.get('open') === 'head') document.getElementById('changes-head').click();
           if (query.get('open') === 'task') document.querySelector('.taskline button.small').click();
           if (query.get('open') === 'compare') {
             document.getElementById('start-several').click();
@@ -166,6 +185,15 @@
             box.dispatchEvent(new Event('input'));
           }
           const input = document.getElementById('input');
+          // ?open=typed|branches|later: a text in the box, the starting branches, the choices of "Send later".
+          if (['typed', 'branches', 'later'].includes(query.get('open'))) {
+            const box = document.getElementById(wanted === 'home' ? 'start-input' : 'input');
+            box.value = 'Fix the total in the shopping cart';
+            box.dispatchEvent(new Event('input'));
+          }
+          if (query.get('open') === 'branches') document.getElementById('start-branch').click();
+          if (query.get('open') === 'later') document.getElementById(window.innerWidth < 300 ? 'more' : 'later').click();
+          if (query.get('open') === 'later' && window.innerWidth < 300) document.querySelector('#head .menuitem').click();
           if (query.get('open') === 'model') document.getElementById(wanted === 'none' || wanted === 'home' ? 'start-model' : 'model').click();
           if (query.get('open') === 'more') document.getElementById('more').click();
           // ?open=hover shows the buttons of the messages.
@@ -192,6 +220,8 @@
         send({ type: 'turnDiff', key: message.key, id: message.id, path: message.path, diff });
       } else if (message.type === 'note') {
         send({ type: 'noted', seq: message.seq, name: message.name });
+      } else if (message.type === 'branches') {
+        send({ type: 'branches', usual: 'main', names: ['main', 'release/2.1', 'feature/a-branch-with-a-very-long-name-that-has-to-wrap', '<img src=x>'] });
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {

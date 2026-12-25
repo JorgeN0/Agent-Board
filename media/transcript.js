@@ -87,7 +87,7 @@
         state.thinking = entry;
       }
       if (type === 'plan' && !entry.closed) state.plan = entry;
-      if (type === 'ask') state.asks[entry.choice === undefined ? 'add' : 'delete'](entry);
+      if (type === 'ask') state.asks[entry.choice === undefined && !entry.auto ? 'add' : 'delete'](entry); // `auto`: nobody is asked.
     } else if (type === 'check') {
       // A command of the user. Looked up in the list, because a change of agent forgets the keys.
       const known = state.entries.findLast((entry) => entry.type === 'check' && entry.id === event.id);
@@ -117,7 +117,7 @@
         ...(event.style && { style: event.style }),
       };
     } else if (type === 'about') {
-      state.about = { models: event.models, modes: event.modes, commands: event.commands, styles: event.styles, can: event.can };
+      state.about = { models: event.models, modes: event.modes, commands: event.commands, styles: event.styles, can: event.can, images: event.images };
     } else if (type === 'limits') {
       state.limits = { windows: event.windows, note: event.note, at: event.at };
     } else if (type === 'queue') {

@@ -10,19 +10,21 @@ const tabs = require('./lib/tabs');
 const { createBoard, createStatus, notifier, loadProject, liveOf } = require('./lib/board');
 const { createCommands, originals, ORIGINAL_SCHEME } = require('./lib/commands');
 const { openNotes } = require('./lib/task-notes');
+const { openReviewed } = require('./lib/reviewed');
 
 // Run on a row, and do nothing without one.
 const ON_ROW = [
   'openAgent', 'reviewChanges', 'handOver', 'stop', 'rename', 'pin', 'unpin', 'markUnread', 'markDone',
-  'restore', 'openFolder', 'runChecks',
+  'restore', 'openFolder', 'runChecks', 'runApp',
 ];
 // These ask which task when they are not run on a row, so they also work from the command palette.
 const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
-const ALONE = ['sideBySide', 'nextQuestion', 'usage', 'checksCommand', 'setupCommand'];
+const ALONE = ['sideBySide', 'nextQuestion', 'usage', 'checksCommand', 'setupCommand', 'appCommand', 'cleanUp',
+  'nextTask', 'previousTask'];
 // What the list in the panel may run: on a task, and without one.
 const FROM_PANEL = [...ON_ROW, ...ASKS];
 const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect',
-  'checksCommand', 'setupCommand'];
+  'checksCommand', 'setupCommand', 'appCommand', 'cleanUp'];
 
 function activate(context) {
   const notes = openNotes(context.globalState);
@@ -30,7 +32,10 @@ function activate(context) {
   const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
-  const commands = createCommands({ notes, titleOf, storage, memory: context.globalState, alsoChanged: board.alsoChanged });
+  const commands = createCommands({
+    notes, titleOf, storage, memory: context.globalState, reviewed: openReviewed(context.workspaceState),
+    alsoChanged: board.alsoChanged, listOrder: board.order, rowOf: board.rowOf,
+  });
   const status = createStatus();
   const notify = notifier(titleOf);
 
@@ -87,6 +92,7 @@ function activate(context) {
 
   // What the buttons in a chat's page may run.
   const onAction = (name, task, data) => {
+    if (name === 'branches') return commands.branches();
     if (name === 'newTask') {
       // The start page is told of a failure or a "no", so that the text is not lost.
       if (data) return commands.newTask(data).finally(refresh);
@@ -95,7 +101,7 @@ function activate(context) {
     if (!task) return undefined;
     if (name === 'currentTask') return commands.currentTask(task);
     if (name === 'changesSince') return commands.changesSince({ task }, data.id);
-    if (['reviewChanges', 'handOver', 'finish', 'sideBySide', 'runChecks'].includes(name)) {
+    if (['reviewChanges', 'handOver', 'finish', 'sideBySide', 'runChecks', 'runApp'].includes(name)) {
       return vscode.commands.executeCommand(`agentBoard.${name}`, { task });
     }
     return undefined;

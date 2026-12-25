@@ -206,6 +206,8 @@ pre { margin: 0; padding: 8px 10px; overflow: auto; line-height: 1.45; tab-size:
 .check pre { max-height: 240px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: var(--radius-s); background: var(--soft); }
 .check .choices { margin-top: 8px; }
 .check .choices:empty, .check p:empty { display: none; }
+.appcard { max-width: 780px; margin: 0 auto; }
+.appcard:not(:empty) { padding-bottom: 12px; }
 .note { padding: 0 2px; font-size: var(--text-s); color: var(--muted); white-space: pre-wrap; }
 .note .undoundo { margin-left: 4px; padding: 0 8px; }
 .resolvedbody > * { margin: 6px 0 0; }
@@ -261,7 +263,7 @@ input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 
 /* A long name is cut off rather than pushing the send button to a line of its own. */
 .composer .tools { flex-wrap: nowrap; }
 .composer:focus-within { border-color: var(--vscode-focusBorder); }
-.composer[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); border-width: 2px; }
+.composer:is([data-mode="auto"], [data-mode="all"]) { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); border-width: 2px; }
 .composer textarea { width: 100%; min-width: 0; resize: none; border: 0; outline: 0; padding: 4px 8px; font: inherit; line-height: 20px; color: var(--vscode-input-foreground); background: transparent; }
 .composer textarea:focus-visible { outline: 0; }
 /* The grey text lies where typed text would, over the box, and lets every click through. */
@@ -393,13 +395,19 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
   .effort, .effort.moving { --glide: 0s; }
   .swap, .slider .stop, .slider .knob, .slider .spark, .slider .filled::before { animation: none; }
 }
-.pick[data-mode="auto"], .menuitem[data-mode="auto"] .itemlabel { font-weight: 700; color: var(--warn-text); }
-.pick[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
+.pick:is([data-mode="auto"], [data-mode="all"]), .menuitem:is([data-mode="auto"], [data-mode="all"]) .itemlabel { font-weight: 700; color: var(--warn-text); }
+.pick:is([data-mode="auto"], [data-mode="all"]) { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .send { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; }
 
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px; }
 .thumbs img { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-s); border: 1px solid var(--line); }
-.thumb { display: inline-flex; align-items: flex-start; }
+.thumb { display: inline-grid; grid-template-columns: auto auto; align-content: start; align-items: start; justify-content: start; }
+.thumb .view { padding: 0; cursor: zoom-in; }
+.thumb .reading { display: grid; place-items: center; min-width: 48px; min-height: 48px; font-size: var(--text-s); }
+.thumb .madesmall { grid-column: 1 / -1; width: min-content; min-width: 100%; font-size: var(--text-s); line-height: 1.3; }
+.backdrop.viewer { flex-direction: column; gap: 8px; cursor: zoom-out; background: rgba(0, 0, 0, .9); }
+.viewer img { flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; }
+.viewer button { flex: none; }
 .refused { flex: none; margin: 4px 4px 0; font-size: var(--text-s); color: var(--warn-text); overflow-wrap: anywhere; }
 
 /* Menus open above the message box, or in place, so they never stick out to the side. */
@@ -425,6 +433,10 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .queue li { display: flex; align-items: center; gap: 4px; padding: 1px 0; }
 .queue .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sendnow { flex: none; font-size: var(--text-s); white-space: nowrap; }
+/* When it goes out: a line of its own, under the message. */
+.queue li:has(.timing) { flex-wrap: wrap; }
+.queue .timing { order: 1; flex: 1 0 100%; font-size: var(--text-s); }
+#later[hidden] { display: none; }
 
 /* How much room the conversation has left. The bar empties, unlike those of the plans. */
 .context { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 4px 0 0; font-size: var(--text-s); color: var(--muted); }
@@ -484,6 +496,14 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .prompts.more-after { --after: 28px; }
 .chip { flex: none; padding: 0 8px; white-space: nowrap; font-size: var(--text-s); border-color: var(--vscode-contrastBorder, var(--line)); border-radius: var(--pill); }
 .textbtn { padding: 1px 6px; font-size: var(--text-s); color: var(--muted); }
+.startrow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.startrow[hidden] { display: none; }
+#start-branch { margin-left: auto; padding-right: 18px; }
+#start-branch[hidden], .frombranch[hidden], #start-bg[hidden] { display: none; }
+.frombranch { margin: 0; font-size: var(--text-s); overflow-wrap: anywhere; }
+.shortrow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+.composer .shortrow .shortname { flex: 1 1 7em; width: 0; min-width: 0; }
+#start-bg { margin-left: auto; }
 .composer .shortname { flex: none; margin: 2px 4px; }
 .start .limits { font-size: var(--text-s); color: var(--muted); }
 
@@ -508,6 +528,7 @@ body.sideBar { background: var(--vscode-sideBar-background, var(--vscode-editor-
 /* Positioned: what is only for a screen reader must not stretch the page around the list. */
 .tasks { position: relative; flex: 1 1 0; min-height: 5em; overflow-y: auto; }
 .welcome { margin: 24px 8px; text-align: center; }
+#tasks-filter { flex: none; box-sizing: border-box; width: calc(100% - 16px); max-width: 664px; margin-bottom: 4px; }
 .tasks h3 { margin: 14px 0 2px; font-size: var(--text-s); font-weight: 600; }
 .taskgroup:first-child h3 { margin-top: 4px; }
 .tasks ul { list-style: none; margin: 0; padding: 0; }
@@ -575,6 +596,20 @@ body.none .others { display: none; }
 .filebody > p { margin: var(--s1) var(--s2); }
 #changes-open { margin-left: auto; color: var(--vscode-textLink-foreground); }
 .filebody .diff pre { max-height: none; }
+.changesbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; }
+.changesbar[hidden] { display: none; }
+.segments { display: flex; flex-wrap: wrap; gap: 2px; }
+.segments button[aria-pressed="false"] { background: none; color: var(--muted); }
+.segments button[aria-pressed="true"] { background: var(--vscode-button-secondaryBackground, var(--soft)); color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); border-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, var(--line))); font-weight: 600; }
+#changes-commit { margin-left: auto; }
+.changed.reviewable { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
+.changed.reviewable[hidden] { display: none; }
+.changed.reviewable > .filebody { grid-column: 1 / -1; }
+.reviewed { display: flex; align-items: center; gap: 4px; font-size: var(--text-s); color: var(--muted); }
+.reviewed input { margin: 0; }
+.testshead h3 { margin: var(--s3) 2px var(--s1); font-size: var(--text-s); }
+/* Narrow: the tick alone, so that the path has room. Its name is still read out. */
+@media (max-width: 360px) { .reviewed .word { display: none; } }
 
 /* Connecting AI models, over whatever is shown. */
 .connect { z-index: 3; padding-bottom: 32px; }
@@ -680,7 +715,7 @@ body:has(.menu) .toasts { visibility: hidden; }
 }
 /* Pictures can still be pasted or dropped, and again the agent's name needs the room. */
 @media (max-width: 240px) {
-  #attach { display: none; }
+  #prompts { display: none; } /* The paperclip stays. */
 }
 /* The state stays readable to a screen reader, and as a tooltip on the dot. */
 @media (max-width: 460px) {
@@ -691,6 +726,10 @@ body:has(.menu) .toasts { visibility: hidden; }
 /* The bar and the number say it, and Compact stays on their line. */
 @media (max-width: 239px) {
   #context-meter > span:first-child { display: none; }
+}
+/* The narrowest panels keep "Send later" in the "..." menu only. */
+@media (max-width: 299px) {
+  #later { display: none; }
 }
 @media (max-height: 340px) {
   .foot, .context, .others, .queuehead, .start .limits, .teammembers, .helpers ul, .goalstate { display: none; }
@@ -803,3 +842,7 @@ body.vscode-high-contrast .workplot, body.vscode-high-contrast-light .workplot {
   .worklight { display: none; }
   .workdot, .workdot.busy::after, .workline, .worktiles .mark, .worktoggle .icon { animation: none; transition: none; }
 }
+/* Nothing is asked any more: this must be seen at a glance. */
+.composer[data-mode="all"] { border-color: var(--vscode-errorForeground); }
+.pick[data-mode="all"] { border-color: var(--vscode-errorForeground); }
+.pick[data-mode="all"], .menuitem[data-mode="all"] .itemlabel { color: var(--error-text); }

@@ -88,7 +88,7 @@
     }
     if (message.many) {
       const most = message.most || items.length;
-      const show = answers('primary', 'Show', () => rows.filter((r) => r.control.checked).map((r) => r.item.id));
+      const show = answers('primary', visible(message.button || 'Show'), () => rows.filter((r) => r.control.checked).map((r) => r.item.id));
       const limit = h('p', 'limitline muted', `Choose at most ${most}.`);
       const count = () => {
         const chosen = rows.filter((r) => r.control.checked).length;
@@ -97,7 +97,7 @@
       };
       for (const row of rows) row.control.addEventListener('change', count);
       count();
-      body.append(limit);
+      if (message.most) body.append(limit);
       buttons.append(show);
     }
     return { filter, controls: () => rows.filter((r) => !r.row.hidden).map((r) => r.control) };
@@ -163,7 +163,7 @@
         typed.set(id, box.value);
         return box.value;
       };
-      buttons.append(answers('primary', 'OK', send));
+      buttons.append(answers('primary', visible(message.button || 'OK'), send));
       body.append(box, error);
       shown.box = box;
       shown.send = send;

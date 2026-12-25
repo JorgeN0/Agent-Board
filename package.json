@@ -2,10 +2,14 @@
   "name": "agent-board",
   "displayName": "Agent Board",
   "description": "Run several coding agents on one Git project, each in its own folder and branch.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "publisher": "local",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JorgeN0/Agent-Board.git"
+  },
   "engines": {
     "vscode": "^1.151.0"
   },
@@ -97,10 +101,23 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "agentBoard.runApp",
+        "title": "Run App",
+        "category": "Agent Board",
+        "icon": "$(play)"
+      },
+      {
         "command": "agentBoard.checksCommand",
         "title": "Checks…",
         "category": "Agent Board",
         "icon": "$(checklist)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.appCommand",
+        "title": "Run App: the Command…",
+        "category": "Agent Board",
+        "icon": "$(play-circle)",
         "enablement": "workspaceFolderCount > 0"
       },
       {
@@ -195,6 +212,27 @@
         "enablement": "workspaceFolderCount > 0"
       },
       {
+        "command": "agentBoard.cleanUp",
+        "title": "Clean Up Finished Tasks…",
+        "category": "Agent Board",
+        "icon": "$(clear-all)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.nextTask",
+        "title": "Next Task",
+        "category": "Agent Board",
+        "icon": "$(arrow-down)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.previousTask",
+        "title": "Previous Task",
+        "category": "Agent Board",
+        "icon": "$(arrow-up)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
         "command": "agentBoard.addToChat",
         "title": "Add to Chat",
         "category": "Agent Board",
@@ -246,9 +284,14 @@
           "group": "2_commands@1"
         },
         {
-          "command": "agentBoard.setupCommand",
+          "command": "agentBoard.appCommand",
           "when": "view == agentBoard.chat",
           "group": "2_commands@2"
+        },
+        {
+          "command": "agentBoard.setupCommand",
+          "when": "view == agentBoard.chat",
+          "group": "2_commands@3"
         },
         {
           "command": "agentBoard.connect",
@@ -299,6 +342,10 @@
         },
         {
           "command": "agentBoard.runChecks",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.runApp",
           "when": "false"
         },
         {
@@ -416,6 +463,16 @@
         "command": "agentBoard.nextQuestion",
         "key": "alt+shift+q",
         "when": "agentBoard.ready && !terminalFocus"
+      },
+      {
+        "command": "agentBoard.nextTask",
+        "key": "alt+shift+j",
+        "when": "agentBoard.ready && focusedView == agentBoard.chat"
+      },
+      {
+        "command": "agentBoard.previousTask",
+        "key": "alt+shift+u",
+        "when": "agentBoard.ready && focusedView == agentBoard.chat"
       }
     ]
   },

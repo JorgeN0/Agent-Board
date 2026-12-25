@@ -832,8 +832,10 @@ test('a reason for refusing a helper says which one it was about', async (t) => 
   const ask = await chat.next('ask');
   chat.session.answer(ask.id, 'deny', { text: 'not now' });
   await chat.next('turn');
-  const sent = [...chat.received('turn/steer'), ...chat.received('turn/start').slice(1)];
-  assert.equal(sent[0].input[0].text, 'About what Helper "Robie" asked: not now');
+  // The turn can end before the fake has written down what came right after the answer.
+  const sent = () => [...chat.received('turn/steer'), ...chat.received('turn/start').slice(1)][0];
+  for (let i = 0; i < 200 && !sent(); i += 1) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(sent().input[0].text, 'About what Helper "Robie" asked: not now');
 });
 
 test('a finished helper leaves the list with the next turn', async (t) => {

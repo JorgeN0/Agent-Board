@@ -120,3 +120,33 @@ test('a conversation saved by version 0.2.0 still opens and is listed', (t) => {
   assert.equal(loadLog(storage, chat), null);
   assert.equal(loadLog(storage, chat, '0').sessionId(), 's0');
 });
+
+test('an answer that ends with a question says so until the next message', () => {
+  const log = createLog();
+  const answer = (text) => {
+    for (const event of [{ type: 'user', text: 'go' }, { type: 'text', id: `a${Math.random()}`, text }]) log.add(event);
+    log.lastTurn = 'done';
+    return log.live(false);
+  };
+  for (const [text, line] of [
+    ['Done.\n\nShall I go on?', 'Shall I go on?'],
+    ['**Shall I?**  \n\n  ', '**Shall I?**'],
+    ['(see `a?`)', '(see `a?`)'],
+    ['He asked "why?"', 'He asked "why?"'],
+    ['続けますか？', '続けますか？'],
+    ['<img src=x onerror=1>?', '<img src=x onerror=1>?'],
+  ]) assert.deepEqual(answer(text), { line: `Asked: ${line}`, kind: 'asked' }, text);
+  for (const text of ['Why? Because.', 'What?\nDone.', '```\nx\n```', '?\n**', '', `${'*'.repeat(1e6)}x`]) assert.deepEqual(answer(text), {});
+  assert.equal(answer(`${'long '.repeat(100)}?`).line.length, 120);
+
+  answer('Again?');
+  assert.deepEqual(log.live(false, true), {}, 'a team that goes on asks nobody');
+  assert.equal(log.live(true).line, 'Thinking', 'a message is on its way');
+  for (const how of ['stopped', 'failed', undefined]) {
+    log.lastTurn = how;
+    assert.deepEqual(log.live(false), {}, String(how));
+  }
+  log.lastTurn = 'done';
+  log.add({ type: 'user', text: 'yes' });
+  assert.deepEqual(log.live(false), {}, 'the question before the last message is answered');
+});

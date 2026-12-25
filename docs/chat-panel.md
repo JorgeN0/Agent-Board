@@ -21,9 +21,10 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/chat-content.js` | Pictures, `@` file search, export as Markdown |
 | `lib/chat-pages.js` | The side bar page and the tabs, side by side, the content security policy |
 | `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
+| `lib/later.js` | The times of "Send later" |
 | `lib/handover.js` | A conversation as text for the next agent |
 | `lib/prompts.js` | The saved prompts |
-| `lib/checks.js`, `lib/user-command.js` | The two commands of the user, see below |
+| `lib/checks.js`, `lib/user-command.js` | The commands of the user (checks, setup, app), see below |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
 | `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host. `suggest.js`: the grey text and earlier messages. `activity.js`: the card of helpers and the line of the goal. `connected.js`: the connected tools |
 
@@ -99,10 +100,10 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'changes', id, message, from, to, files, added, removed, more?}` | Added by the host: what a turn changed, see below. `message`: the `user` event that began the turn. `from`, `to`: the checkpoints before and after it. `files`: `[{path, status, added?, removed?, note?}]`, at most 200; `more` is how many are left out. `added` and `removed` count all files |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
-| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`). `styles`: names of answer styles (Claude). `can`: of `goal`, `review`, `tools`, `suggest`. A model with a fast speed has `fast: {label, detail}` |
+| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`). `styles`: names of answer styles (Claude). `can`: of `goal`, `review`, `tools`, `suggest`. A model with a fast speed has `fast: {label, detail}`. `images: false` if the program takes no pictures at all |
 | `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
 | `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
-| `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
+| `{type:'queue', items:[{id, text, images, at?, due?}]}` | Added by the host: the messages that wait. With `at` it is sent then; with `due` its time passed, or it was set for another agent, and it waits for the user. See "Send later" below |
 
 **The room left.** A chat whose program says `size` has a meter under the message box: `1 - used / (compactsAt or size)` is left, and it opens to the `parts`. Its button sends the `compact` action; an agent that cannot be asked (`task.canCompact`, or no `/compact` command) has none. `media/transcript.js` keeps one `compact` entry for each compaction, with `before` and `size` (`compactsAt`, else `size`, as the meter measures) from the usage when it began and `after` from the first lower one that follows, and closes one that is still `running` when the turn or the program ends. The handover to another agent leaves it out, the saved file has one line for a done one.
 
@@ -119,6 +120,12 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 - A secret question from Codex is refused: Agent Board never handles passwords.
 - A question or a plan is shown as its card only, with no tool row. A `Write` whose old file cannot be compared (not text, too large) says `Replaces the whole file`.
 - Every `ask` gets exactly one `asked`. `output` is cut to its last 20,000 characters.
+
+## Send later, and the start page
+
+A page sends `send` with `later: {when, at?}`; `when`: `hour`, `tomorrow`, `reset` (`at` is the `resetsAt` of a limit of that agent used to 80% or more) or `time` (the host asks for HH:MM). The page never decides another time, and at most 7 days ahead. The message waits in the queue with `at`, and no other message waits for it. At its time it is sent, or joins the queue if the agent works. Found more than 2 minutes late (VS Code closed, computer asleep), after a switch of agent, or if it cannot leave, it gets `due` instead and waits for the user. A file `later-<id>-<time>` beside the conversations lets only one window send it; those with a time more than 8 days ago are deleted when the extension starts. The question before a task is removed says how many messages with `at` are dropped with it. The workspace state `agentBoard.later` names the chats to open after a reload, once the extension is active.
+
+The start page asks `branches` and is answered `{type:'branches', usual, names}`; the `tasks` message has `from`, the usual one. `newTask` may carry `base` (one of the names) and `background: true`, which shows no chat and is answered `started`. The branch of another task is not offered.
 
 ## Helpers that go on without a turn
 
@@ -164,7 +171,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | Message | Meaning |
 |---|---|
 | `{type:'ready'}` | Send `init` |
-| `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content |
+| `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content. The page makes a larger picture smaller first (longest side 2576 px), except a GIF. An agent or model that takes no pictures refuses the message before it is in the conversation, and `notSent` gives it back |
 | `{type:'stop'}`, `{type:'answer', id, choice, answers?, text?}` | |
 | `{type:'note', name, seq, id?, view?, path, line, side, content, text}` | A note on a line of a diff, see below. `name`: `send`, `insert`. `id`: the card of changes. Without it, from the side bar page and without a `key`: the Changes view `view` |
 | `{type:'prompts', name, text?}` | `save` (with what is in the box) or `remove`. The host asks for the name, or which one. The `key` does not matter |
@@ -175,7 +182,8 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | `{type:'undo', id}`, `{type:'changesSince', id}` | `id` of a `user` event, or the `undo` of a notice |
 | `{type:'toOther', text}` | Show the other agent's chat (usually its review) with the answer in its box. Nothing starts |
 | `{type:'openFile', path}`, `{type:'openLink', url}` | A file opens only if it is inside the task folder (links resolved) or the conversation names it in `files`. Only `http:` and `https:` links open |
-| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on), `goal` (the host asks for the text; not in reviews or teams), `clearGoal`, `ownReview` (the host asks what to look at), `tools` (answered with `tools`), `toggleSuggestions` |
+| `{type:'action', name}` | `reviewChanges`, `handOver`, `finish`, `openInTab`, `openInTerminal`, `newChat`, `workChat`, `history`, `fork`, `export`, `compact`, `sideBySide`, `runChecks`, `stopChecks`, `newTask` (from a chat: show the start page, running chats go on), `goal` (the host asks for the text; not in reviews or teams), `clearGoal`, `ownReview` (the host asks what to look at), `tools` (answered with `tools`), `toggleSuggestions`, `runApp`, `stopApp` |
+| `{type:'openApp', url}` | "Open page" on the card of the app. It opens only if `url` is the one the host gave that card and the app still runs |
 | `{type:'newTask', text, agent, options, images, name?}` | From the start page, `key` is empty. `agent`: `claude`, `astra`, `both`. A second one while a task is made is ignored. If the user cancels, `notSent` gives the text back. With several agents, `models` (`{ [agent]: id }`) has the models that were picked |
 
 VS Code throws a hidden page away. It says `ready` again when shown. What an agent writes is untrusted: the page never uses `innerHTML` and loads nothing from the internet.
@@ -197,7 +205,7 @@ Host to page:
 | Message | Meaning |
 | --- | --- |
 | `{type:'dialog', id, kind:'confirm', title, detail?, buttons:[{id, label, danger?}], cancel?}` | A question over the page. The page adds Cancel (`cancel` is its label). `detail` may have several lines |
-| `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?}` | Choose one, or with `many` up to `most`. More than 8 items get a filter box |
+| `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?, button?}` | Choose one, or with `many` up to `most`, and then press `button` (default `Show`). More than 8 items get a filter box |
 | `{type:'dialog', id, kind:'input', title, detail?, value?, placeholder?, error?, lines?}` | A line of text, or several with `lines` (Shift+Enter). The same `id` again, with `error`: the text was refused, and what was typed stays |
 | `{type:'dialogGone', id}` | The question is withdrawn |
 | `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
@@ -205,8 +213,9 @@ Host to page:
 | `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?, team?, also?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `also` says which other tasks changed the same files (`also in "dark-mode"`); the files are named in `hint`. `message` says why there is no list |
 | `{type:'live', tasks:[{id, live}]}` | What changed of `live`, see below. At most one a second: the first at once, the last never lost |
 | `{type:'work', now, isAll, minutes, hours, busy}` | How much each agent did, see below |
-| `{type:'changes', id, title, detail?, files:[{path, status, note?}]}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff |
-| `{type:'fileDiff', id, path, diff?, note?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
+| `{type:'changes', id, title, detail?, files:[{path, status, note?, reviewed?}], uncommitted?:{detail, files}}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff. `uncommitted`, only for the changes of one task, is what is not committed (compared with HEAD); with it the page has the switch, the ticks and, when it has files, Commit... |
+| `{type:'reviewed', id, path, head, on}` | The same file in the other list is ticked or not |
+| `{type:'fileDiff', id, path, head?, diff?, note?, reviewable?, reviewed?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
 
 Page to host:
 
@@ -214,8 +223,10 @@ Page to host:
 | --- | --- |
 | `{type:'dialog', id, value}` | The `id` of a button or item, a list of them with `many`, the text, or `null` for Cancel and Escape |
 | `{type:'toast', id}` | Its button was pressed |
-| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`, `runChecks`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion`, `checksCommand`, `setupCommand` |
-| `{type:'fileDiff', id, path}` | A file was unfolded |
+| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`, `runChecks`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion`, `checksCommand`, `setupCommand`, `cleanUp` |
+| `{type:'fileDiff', id, path, head?}` | A file was unfolded; `head`: in the list of what is not committed. The answer has `diff` or `note`, and `reviewable` and `reviewed` when the file can be ticked |
+| `{type:'reviewed', id, path, head, on}` | Tick or untick "Reviewed". Only counts for a file the page was sent the lines of; the mark is for that content |
+| `{type:'commit', id}` | Commit what the view shows. The host asks for the message, and refuses and sends a new view when the branch, HEAD or a file is no longer the same |
 | `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
 | `{type:'changesClosed', id}` | Back to the conversation |
 
@@ -223,7 +234,7 @@ Only the page in the side bar gets `tasks`, `live` and `work`. No Git is read fo
 
 Every task of `tasks` has `live: {line?, kind?, helpers?, queued?, model?, effort?}`, and each `live` is whole: a field that is missing is gone. It is that of the chat that waits for the user, also a review, else of the task's own chat.
 
-- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think` (also after a tool: nobody knows yet what comes), `write`, `helpers` (`Helpers go on`). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
+- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think` (also after a tool: nobody knows yet what comes), `write`, `helpers` (`Helpers go on`), `asked` (`Asked: <line>`: the last turn ended by itself and the last line of its answer ends with a question mark, until the next message; not while the chat's team goes on; it counts nowhere and moves no task). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
 - `helpers`, `queued`: how many helpers run and messages wait, left out when 0.
 - `model`: the label that `about.models` has for the chosen model, else for the one in use; or its id, which `modelName` makes readable for Claude. `effort`: the id of the level.
 
@@ -271,7 +282,7 @@ All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no sh
 
 ## Checks, and the setup of new tasks
 
-Two commands that the user typed (`lib/checks.js`). They are kept in global state by the path of the main folder. A page can only say "run the checks of this task", "stop" and "ask for the command"; no message carries a command.
+Two of the three commands that the user typed (`lib/checks.js`; the third is [Run app](#run-app)). They are kept in global state by the path of the main folder. A page can only say "run the checks of this task", "stop" and "ask for the command"; no message carries a command.
 
 - `lib/user-command.js` makes argument lists of the text, one command per line, and refuses what only a shell understands. Each command is spawned without a shell as the leader of a process group. Stop, the 30 minutes, closing VS Code and the end of the command itself end the whole group (`SIGTERM`, after 3 seconds `SIGKILL`). The last 20,000 characters of both streams are kept, without colour codes. A program that makes a group of its own is not reached.
 - The environment is that of other agents (`withoutKeys`).
@@ -279,6 +290,16 @@ Two commands that the user typed (`lib/checks.js`). They are kept in global stat
 - The card is in the work chat of the task's agent. A card that is still `running` when a conversation is opened and nothing runs becomes `stopped`. The page builds "Give this to …" itself: command and output in a fence that they cannot close, put into the box, not sent.
 - `tree` is what the files were when the checks began. **Finish task** compares it with the tree of the commit it merges.
 - **Setup**: `commands.js` makes the folders, shows the chats and returns; the rest goes on by itself. The first message waits in the chat's queue (`prepareChat` in `chat.js`), so it is saved with the conversation. It leaves when the folder is ready. After "Do Not Start" it goes into the box if a page shows that chat, and else stays in the queue. A team starts when all folders are done; with its lead missing, or alone, those that are ready start as to compare. Without a chat (`openIn: terminal`) the description is kept in `agentBoard.unsent` and offered by "Start fresh".
+
+## Run app
+
+The third command of the user (`lib/run-app.js`), kept and asked for like the checks, run by the same `user-command.js` without the time limit. One for a task, at most 4. It reserves nothing, so an agent may work meanwhile.
+
+- The card is not part of a conversation: every chat of the task shows it below the messages, also after "New conversation" or a switch of agent. `init` carries `app`, and later `{type:'app', key, app}` follows, at most four times a second. `app` is null or `{id, command, status, note, output, url, seconds}`; `status` as for checks. Nothing is saved: after a reload there is no card and nothing runs.
+- `output` is the last 200 lines, at most 64 kB, without escape codes.
+- `url` is the first address of this computer in a whole line of the output: `http` or `https`, then `localhost`, `127.0.0.1` or `[::1]` written out, with a port. Anything else gets no button.
+- Removal and undo are refused while it runs (`inTheWay`). It marks its folder for other windows with a lock file of its own, which keeps no agent out. A merge goes on.
+- Stop, the end of the command and closing VS Code end its whole process group. The extension does not run in an untrusted project, and VS Code reloads the window when trust is taken away.
 
 ## The board
 
@@ -344,7 +365,7 @@ Page to host, only accepted from the page in the side bar:
 - **Agent Board never sees a login.** Signing in is done by the program itself, in the browser. Its output is not read, kept or shown. Only ways to sign in with an account are offered: never one that takes a key.
 - **No API charges.** An agent other than Claude and Codex is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
 - **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
-- **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
+- **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes of a program that skip every question are never offered. "Allow all" (`all`) is not one of them: the program hears `ask`, and the host answers `allow`. Such an `ask` event has `auto: true`: it never counts as open, so the page shows only its outcome.
 - **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.
 
 Local models, found by trying them with Codex and Ollama for real:

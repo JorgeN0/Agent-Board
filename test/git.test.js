@@ -313,3 +313,17 @@ test('makes safe names', () => {
   assert.equal(lib.slugify('日本語'), '');
   assert.ok(!lib.slugify(`${'a'.repeat(49)} b`).endsWith('-'));
 });
+
+test('lists the branches a task can start from, newest first and without those of tasks', async (t) => {
+  const { main } = makeRepo(t);
+  run(main, 'checkout', '-q', '-b', 'newer');
+  write(main, 'n.txt', 'n\n');
+  run(main, 'add', '-A');
+  run(main, 'commit', '-qm', 'newer', '--date=2030-01-01T00:00:00');
+  run(main, 'checkout', '-q', 'main');
+  await lib.createTask(await mainOf(main), 'claude', 'x');
+  const names = await lib.listBranches(main);
+  assert.deepEqual([...names].sort(), ['main', 'newer']);
+  await assert.rejects(lib.createTask(await mainOf(main), 'claude', 'y', 'nope'), /not there any more/);
+  await assert.rejects(lib.git(main, ['for-each-ref', 'refs/']), /does not run/);
+});

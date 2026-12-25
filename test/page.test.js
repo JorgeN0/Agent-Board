@@ -408,12 +408,12 @@ test('only the modes that all chosen agents offer, and Ask and Plan before they 
     page.key('Escape');
     return labels;
   };
-  assert.deepEqual(modes(), ['Ask', 'Plan']);
+  assert.deepEqual(modes(), ['Ask', 'Plan', 'Allow all']);
   page.event({ type: 'about', agent: 'claude', ...about });
   page.event({ type: 'about', agent: 'astra', modes: [{ id: 'ask' }, { id: 'auto' }], models: [], commands: [] });
-  assert.deepEqual(modes(), ['Ask', 'Plan', 'Accept edits', 'Auto']);
+  assert.deepEqual(modes(), ['Ask', 'Plan', 'Accept edits', 'Auto', 'Allow all']);
   page.$('#start-several').click();
-  assert.deepEqual(modes(), ['Ask', 'Auto']);
+  assert.deepEqual(modes(), ['Ask', 'Auto', 'Allow all']);
 });
 
 test('the mode and model menus work by keyboard, and Shift+Tab changes the mode', () => {
@@ -422,6 +422,7 @@ test('the mode and model menus work by keyboard, and Shift+Tab changes the mode'
   const mode = page.$('#mode');
   mode.click();
   assert.equal(page.document.activeElement.textContent.startsWith('Ask'), true);
+  page.key('ArrowUp'); // Allow all, which comes last.
   page.key('ArrowUp');
   page.key('Enter');
   assert.deepEqual(page.last(), { type: 'setOptions', key: 'k', options: { model: null, effort: null, mode: 'auto' } });
@@ -636,7 +637,7 @@ test('images: at most 5, at most 5 MB, only pictures, and they go with the messa
   paste(page, Array.from({ length: 6 }, (_, i) => image(`${i}.png`)));
   assert.match(refused.textContent, /At most 5 images/);
   assert.equal(page.$$('#thumbs img').length, 5);
-  page.$('#thumbs button').click();
+  page.$$('#thumbs button')[1].click(); // The first one shows the picture large.
   assert.equal(page.$$('#thumbs img').length, 4);
   page.$('#composer').dispatch('drop', { dataTransfer: { files: [image('d.webp', 'image/webp')], types: ['Files'] } });
   page.type('see these');
@@ -2028,7 +2029,7 @@ test('the card of a command shows its output as text, and hands a failure to the
   assert.equal(page.$('.check button.secondary'), null);
 });
 
-test('the menus run the checks and ask for the two commands', () => {
+test('the menus run the checks and ask for the commands of the user', () => {
   const page = start({ events: [] });
   page.host(listOf(taskOf('1')));
   page.$('#tasks-more').click();
@@ -2037,6 +2038,9 @@ test('the menus run the checks and ask for the two commands', () => {
   page.$('#tasks-more').click();
   labelled(page, '.menuitem .itemlabel', 'Setup of new tasks…').parentNode.click();
   assert.deepEqual(page.last(), { type: 'board', name: 'setupCommand' });
+  page.$('#tasks-more').click();
+  labelled(page, '.menuitem .itemlabel', 'Run app: the command…').parentNode.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'appCommand' });
   page.$('.taskline button.small').click();
   labelled(page, '.menuitem .itemlabel', 'Run checks').parentNode.click();
   assert.deepEqual(page.last(), { type: 'board', name: 'runChecks', id: '1' });
@@ -2875,4 +2879,257 @@ test('the plans are on one line with the fullest window of each, and a click ope
   again.$('#start-limits .usageline').click();
   assert.equal(again.$('#start-limits .usagefull').hidden, true);
   assert.equal(again.window.stored().usage, false);
+});
+
+test('"Allow all" is in the mode menu, is never reached with a key, and its outcomes say so', () => {
+  const page = open();
+  for (let i = 0; i < 6; i += 1) {
+    page.$('#input').focus();
+    page.key('Tab', { shiftKey: true });
+    const sent = page.sent.filter((m) => m.type === 'setOptions').at(-1);
+    assert.notEqual(sent?.options.mode, 'all');
+  }
+  page.$('#mode').click();
+  const items = page.$$('.menuitem').map((n) => n.textContent);
+  assert.match(items.at(-1), /^Allow all/);
+  page.$$('.menuitem').at(-1).click();
+  assert.equal(page.last().options.mode, 'all');
+  page.event({ type: 'ask', id: 'q', auto: true, kind: 'command', title: 'Run a command', choices: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }] });
+  assert.equal(page.$$('button').filter((b) => b.textContent === 'Deny').length, 0, 'nobody is asked');
+  page.event({ type: 'asked', id: 'q', choice: 'allow' });
+  assert.equal(page.$$('span').filter((n) => n.textContent === 'Allowed automatically').length, 1);
+});
+
+test('the card of the app shows its output as text, stops it, opens its page and runs it again', () => {
+  const app = { id: 'a1', command: 'npm run dev', status: 'running', note: '', output: `${HOSTILE}\n\u202E\n`, url: '', seconds: 61 };
+  const page = open({ app });
+  assert.equal(page.$('#app img'), null);
+  assert.equal(page.$('#app strong').textContent, 'App');
+  assert.equal(page.$('#app .outcome').textContent, 'Running… · 1 min 1 s');
+  assert.equal(page.$('#app .output').hidden, false, 'open without a click');
+  assert.ok(page.$('#app .output').textContent.startsWith(HOSTILE));
+  assert.ok(page.$('#app .output').textContent.includes('\\u202E'));
+  const stopButton = labelled(page, '#app button', 'Stop');
+  assert.equal(labelled(page, '#app button', 'Open page').hidden, true);
+
+  const url = 'http://localhost:5173/';
+  page.host({ type: 'app', key: 'other', app: null });
+  page.host({ type: 'app', key: 'k', app: { ...app, url } });
+  assert.equal(labelled(page, '#app button', 'Stop'), stopButton, 'the button stays, with its focus');
+  const openButton = labelled(page, '#app button', 'Open page');
+  assert.equal(openButton.hidden, false);
+  assert.equal(openButton.title, `Open ${url} in your browser`);
+  openButton.click();
+  assert.deepEqual(page.last(), { type: 'openApp', key: 'k', url });
+  stopButton.click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'stopApp' });
+  // Output that the user folded away stays folded.
+  page.$('#app .toggle').click();
+  page.host({ type: 'app', key: 'k', app: { ...app, output: 'more\n' } });
+  assert.equal(page.$('#app .output').hidden, true);
+
+  page.host({ type: 'app', key: 'k', app: { ...app, status: 'failed', note: 'exit code 1' } });
+  assert.equal(page.$('#app .outcome').textContent, 'Failed · 1 min 1 s');
+  labelled(page, '#app button', 'Run again').click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'runApp' });
+  labelled(page, '#app button', 'Give this to Claude').click();
+  assert.ok(page.$('#input').value.startsWith('My app failed'));
+  page.host({ type: 'app', key: 'k', app: { ...app, status: 'passed' } });
+  assert.match(page.$('#app .outcome').textContent, /^Ended/);
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [], about });
+  assert.equal(page.$('#app').children.length, 0);
+});
+
+test('the menus run the app and ask for its command', () => {
+  const page = start({ events: [] });
+  page.host(listOf(taskOf('1')));
+  page.$('#tasks-more').click();
+  labelled(page, '.menuitem .itemlabel', 'Run app: the command…').parentNode.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'appCommand' });
+  page.$('.taskline button.small').click();
+  labelled(page, '.menuitem .itemlabel', 'Run app').parentNode.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'runApp', id: '1' });
+  const chat = open();
+  chat.$('#more').click();
+  labelled(chat, '.menuitem .itemlabel', 'Run app').parentNode.click();
+  assert.deepEqual(chat.last(), { type: 'action', key: 'k', name: 'runApp' });
+});
+
+test('the search hides rows without every word, keeps through news, and Escape brings all back', () => {
+  const page = start();
+  const groups = (line) => ({ type: 'tasks', groups: [
+    { id: 'a', title: 'Working', tasks: [taskOf('1', { name: 'Fix login', live: { line, kind: 'tool' } })] },
+    { id: 'b', title: 'Done', tasks: [taskOf('2', { name: HOSTILE, branch: 'codex/cart', agentLabel: 'Codex' })] },
+  ] });
+  page.host(groups('Run tests'));
+  const shown = () => page.$$('.taskrow').map((row) => !row.hidden);
+  const heads = () => page.$$('.taskgroup').map((group) => !group.hidden);
+  const box = page.$('#tasks-filter');
+  assert.equal(box.hidden, true);
+  const before = page.sent.length;
+  page.$('#tasks-find').click();
+  assert.equal(box.hidden, false);
+  assert.equal(page.document.activeElement, box);
+  page.type('TESTS login', box);
+  assert.deepEqual([shown(), heads()], [[true, false], [true, false]]);
+  page.type('codex CART', box);
+  assert.deepEqual(shown(), [false, true]);
+  page.type('<img', box);
+  assert.deepEqual([shown(), page.$$('img').length], [[false, true], 0]);
+  page.type('nothing here', box);
+  assert.deepEqual([heads(), page.$('#tasks-none').hidden], [[false, false], false]);
+  page.type('tests', box);
+  page.host({ type: 'live', tasks: [{ id: '2', live: { line: 'Run tests', kind: 'tool' } }] });
+  assert.deepEqual([shown(), box.value, page.document.activeElement === box], [[true, true], 'tests', true]);
+  page.type('login', box);
+  page.host(groups('Read a'));
+  assert.deepEqual([shown(), box.value, page.document.activeElement === box], [[true, false], 'login', true]);
+  page.key('ArrowDown', {}, box);
+  assert.equal(page.document.activeElement, page.$('.taskmain'));
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement, page.$('.taskmain'), 'a hidden row is passed over');
+  page.key('Escape');
+  assert.deepEqual([box.hidden, box.value, shown()], [true, '', [true, true]]);
+  assert.equal(page.document.activeElement, page.$('#tasks-find'));
+  assert.equal(page.sent.length, before, 'the host hears nothing of it');
+
+  page.$('#tasks-find').click();
+  page.type('fix', box);
+  page.$('.taskmain').focus();
+  page.host({ type: 'tasks', groups: [{ id: 'a', title: 'Working', tasks: [taskOf('1', { name: 'Other' })] }] });
+  assert.equal(page.document.activeElement, box, 'the focus does not stay on a hidden row');
+  page.$('#tasks-find').click();
+  assert.equal(box.hidden, true);
+  page.$('#tasks-more').click();
+  labelled(page, '.taskshead .menuitem', 'Clean up finished tasks…').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'cleanUp' });
+});
+
+test('a list to tick can say on its button what comes next, and has no limit line without one', () => {
+  const page = open();
+  page.host({ type: 'dialog', id: 'c', kind: 'pick', title: 'Clean up', items: pickItems(2), many: true, button: 'Next' });
+  assert.equal(page.$('.limitline'), null);
+  assert.equal(labelled(page, '.dialog button', 'Next').disabled, true);
+});
+
+test('changes: the switch, the tests last, reviewed ticks and the commit button', () => {
+  const page = open();
+  const files = [{ path: 'test/a.js', status: 'M' }, { path: HOSTILE, status: 'M', reviewed: true }, { path: 'b.js', status: 'A' }, { path: 'p.png', status: 'D', note: 'Not a text file.' }];
+  const changes = { type: 'changes', id: 'c', title: 'Changes: x', files, uncommitted: { detail: '1 file', files: [{ path: 'b.js', status: 'A' }] } };
+  page.host(changes);
+  assert.equal(page.$('#changes-all').textContent, 'All changes 4');
+  assert.equal(page.$('#changes-head').textContent, 'Not committed 1');
+  assert.deepEqual(page.$$('#changes-files li').map((li) => (li.querySelector('h3') || li.querySelector('.filepath')).textContent),
+    [HOSTILE, 'b.js', 'p.png', 'Tests', 'test/a.js']);
+  assert.equal(page.$('#changes-reviewed').textContent, '1 of 3 reviewed');
+  // The first one that is not reviewed is opened, and only what has been seen can be ticked.
+  assert.deepEqual(page.last(), { type: 'fileDiff', id: 'c', path: 'b.js' });
+  const tick = () => page.$$('.reviewed input')[1];
+  assert.equal(tick().disabled, true);
+  page.host({ type: 'fileDiff', id: 'c', path: 'b.js', diff: '+x\n', reviewable: true, reviewed: false });
+  assert.equal(tick().disabled, false);
+  tick().checked = true;
+  tick().dispatch('change');
+  assert.deepEqual(page.last(), { type: 'reviewed', id: 'c', path: 'b.js', head: false, on: true });
+  assert.equal(page.$('#changes-reviewed').textContent, '2 of 3 reviewed');
+  assert.equal(page.$$('.changed .toggle')[1].getAttribute('aria-expanded'), 'false');
+  page.host({ type: 'reviewed', id: 'old', path: 'b.js', head: false, on: false });
+  assert.equal(tick().checked, true);
+
+  page.$('#changes-head').click();
+  assert.equal(page.$('#changes-head').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(page.$$('#changes-files li').length, 1);
+  assert.deepEqual(page.last(), { type: 'fileDiff', id: 'c', path: 'b.js', head: true });
+  page.$('#changes-commit').click();
+  assert.deepEqual(page.last(), { type: 'commit', id: 'c' });
+
+  // The same task after a commit: nothing left to commit, and no button.
+  page.host({ ...changes, id: 'd', uncommitted: { detail: 'Everything is committed.', files: [] } });
+  assert.equal(page.$('#changes-commit').hidden, true);
+  assert.equal(page.$('#changes-all').getAttribute('aria-pressed'), 'true');
+  // A comparison has none of this.
+  page.host({ type: 'changes', id: 'e', title: 'Compare', files });
+  assert.equal(page.$('#changes-bar').hidden, true);
+  assert.equal(page.$$('.reviewed').length, 0);
+  assert.equal(page.$$('img').length, 0);
+});
+
+test('the home page offers a starting branch for one task, as text', () => {
+  const page = start();
+  const branch = page.$('#start-branch');
+  assert.equal(branch.hidden, true);
+  page.host({ type: 'tasks', groups: [], from: 'main' });
+  assert.equal(branch.textContent, 'From main');
+  branch.click();
+  assert.deepEqual(page.last(), { type: 'branches', key: '' });
+  page.host({ type: 'branches', usual: 'main', names: ['main', '<img src=x>\u202E'] });
+  const items = page.$$('#start-menu .menuitem');
+  assert.equal(items.length, 2);
+  items[1].click();
+  assert.equal(branch.textContent, 'From <img src=x>\\u202E');
+  assert.match(page.$('#start-from').textContent, /main folder has to be on/);
+  sendHome(page);
+  assert.equal(page.last().base, '<img src=x>\u202E');
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(branch.textContent, 'From main', 'not remembered');
+});
+
+test('Alt+Enter and its button start in the background, and the box is then empty', () => {
+  const page = start();
+  const [input, behind] = [page.$('#start-input'), page.$('#start-bg')];
+  assert.equal(behind.hidden, true);
+  page.type('One', input);
+  assert.equal(behind.hidden, false);
+  page.key('Enter', { altKey: true }, input);
+  assert.deepEqual([page.last().background, page.last().text], [true, 'One']);
+  page.host({ type: 'started' });
+  assert.deepEqual([input.value, input.disabled, page.document.activeElement], ['', false, input]);
+  page.type('Two', input);
+  behind.click();
+  assert.deepEqual([page.last().background, page.last().text], [true, 'Two']);
+  page.host({ type: 'started' });
+  page.type('Three', input);
+  page.key('Enter', {}, input);
+  assert.equal(page.last().background, undefined);
+});
+
+test('Send later offers an hour, a nearly full limit, tomorrow and a typed time', () => {
+  const soon = Date.now() + 3_600_000;
+  const page = open({ limits: { claude: { windows: [{ label: '5 hours', usedPercent: 91, resetsAt: soon }, { label: '7 days', usedPercent: 10, resetsAt: soon }] } } });
+  const button = page.$('#later');
+  assert.equal(button.hidden, true);
+  page.type('Do it', page.$('#input'));
+  assert.equal(button.hidden, false);
+  button.click();
+  const items = page.$$('#popup .menuitem');
+  assert.equal(items.length, 4);
+  assert.match(items[1].textContent, /^When the 5h limit resets \(/);
+  items[1].click();
+  assert.deepEqual(page.last(), { type: 'send', key: 'k', text: 'Do it', images: [], later: { when: 'reset', at: soon } });
+  assert.equal(page.$('#input').value, '');
+  page.host({ type: 'notSent', key: 'k', text: 'Do it' });
+  assert.equal(page.$('#input').value, 'Do it');
+});
+
+test('a waiting message says when it goes, or that it was not sent', () => {
+  const page = open();
+  page.event({ type: 'queue', items: [
+    { id: '1', text: '<b>x</b>', at: Date.now() + 3 * 86_400_000 },
+    { id: '2', text: 'y', due: Date.now() - 1000 },
+    { id: '3', text: 'z' },
+  ] });
+  const rows = page.$$('#queue li');
+  assert.match(rows[0].querySelector('.timing').textContent, /^Sends .+ at /);
+  assert.match(rows[1].querySelector('.timing').textContent, /^Was due .+, not sent$/);
+  assert.equal(rows[2].querySelector('.timing'), null);
+  assert.equal(rows[0].querySelector('.words').textContent, '<b>x</b>');
+});
+
+test('a question can name its button, and the narrowest panel keeps the paperclip', () => {
+  const page = open();
+  page.host({ type: 'dialog', id: 'c', kind: 'input', title: 'Commit 2 files', value: 'fix-login', button: 'Commit' });
+  labelled(page, '.dialog button', 'Commit').click();
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'c', value: 'fix-login' });
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../media/chat.css'), 'utf8');
+  assert.doesNotMatch(css, /#attach[^{]*\{[^}]*display: none/);
 });

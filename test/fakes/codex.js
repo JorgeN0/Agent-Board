@@ -5,7 +5,7 @@
 // AGENT_BOARD_TEST_OUT: a folder to record how threads were opened. FAKE_CODEX_LOG: a file that gets
 // every line it receives. CODEX_FAKE_CONFIG: the user's settings it reports, as JSON.
 // CODEX_FAKE_LIMITS: the reply to account/rateLimits/read, as JSON. CODEX_FAKE_FAST: the model has a
-// fast speed. CODEX_FAKE_NO_MODELS: model/list fails.
+// fast speed. CODEX_FAKE_NO_MODELS: model/list fails. CODEX_FAKE_BLIND: its models take no pictures.
 // As the real one may, it keeps the permissions of a turn for the thread and reports them on resume.
 
 const fs = require('node:fs');
@@ -35,6 +35,7 @@ const effort = (reasoningEffort) => ({ reasoningEffort, description: reasoningEf
 const MODELS = [
   { id: 'fake-astra', model: 'fake-astra', displayName: 'Fake Astra', description: 'The usual one', hidden: false,
     supportedReasoningEfforts: [effort('low'), effort('high')], defaultReasoningEffort: 'low', inputModalities: ['text', 'image'],
+    ...(process.env.CODEX_FAKE_BLIND && { inputModalities: ['text'] }),
     ...(process.env.CODEX_FAKE_FAST && { serviceTiers: [{ id: 'priority', name: 'Fast', description: '1.5x speed.' }] }) },
   { id: 'secret-model', model: 'secret-model', hidden: true },
 ];
