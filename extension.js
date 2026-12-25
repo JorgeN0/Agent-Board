@@ -10,6 +10,7 @@ const tabs = require('./lib/tabs');
 const { createBoard, createStatus, notifier, loadProject, liveOf } = require('./lib/board');
 const { createCommands, originals, ORIGINAL_SCHEME } = require('./lib/commands');
 const { openNotes } = require('./lib/task-notes');
+const { openReviewed } = require('./lib/reviewed');
 
 // Run on a row, and do nothing without one.
 const ON_ROW = [
@@ -30,7 +31,7 @@ function activate(context) {
   const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
-  const commands = createCommands({ notes, titleOf, storage, memory: context.globalState, alsoChanged: board.alsoChanged });
+  const commands = createCommands({ notes, titleOf, storage, memory: context.globalState, reviewed: openReviewed(context.workspaceState), alsoChanged: board.alsoChanged });
   const status = createStatus();
   const notify = notifier(titleOf);
 

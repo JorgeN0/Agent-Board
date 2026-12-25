@@ -575,6 +575,20 @@ body.none .others { display: none; }
 .filebody > p { margin: var(--s1) var(--s2); }
 #changes-open { margin-left: auto; color: var(--vscode-textLink-foreground); }
 .filebody .diff pre { max-height: none; }
+.changesbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 6px; }
+.changesbar[hidden] { display: none; }
+.segments { display: flex; flex-wrap: wrap; gap: 2px; }
+.segments button[aria-pressed="false"] { background: none; color: var(--muted); }
+.segments button[aria-pressed="true"] { background: var(--vscode-button-secondaryBackground, var(--soft)); color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); border-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, var(--line))); font-weight: 600; }
+#changes-commit { margin-left: auto; }
+.changed.reviewable { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; }
+.changed.reviewable[hidden] { display: none; }
+.changed.reviewable > .filebody { grid-column: 1 / -1; }
+.reviewed { display: flex; align-items: center; gap: 4px; font-size: var(--text-s); color: var(--muted); }
+.reviewed input { margin: 0; }
+.testshead h3 { margin: var(--s3) 2px var(--s1); font-size: var(--text-s); }
+/* Narrow: the tick alone, so that the path has room. Its name is still read out. */
+@media (max-width: 360px) { .reviewed .word { display: none; } }
 
 /* Connecting AI models, over whatever is shown. */
 .connect { z-index: 3; padding-bottom: 32px; }

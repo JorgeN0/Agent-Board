@@ -113,7 +113,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 
 | Action | What it does |
 |---|---|
-| **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
+| **Changes** | Shows everything the task changed, file by file, or only what is not committed. Tick **Reviewed** on the files you have read, and press **Commit...** to commit. See [Look at the changes and commit](#look-at-the-changes-and-commit). |
 | **Hand over for review** | Asks the other agent to review the work, read-only. |
 | **Run checks** | Runs your own command, such as your tests, in the task's folder. See [Checks](#checks-and-setup-of-new-tasks). |
 | **Compare with...** | Shows the differences between two tasks. |
@@ -195,6 +195,12 @@ Good to know:
 - **Finish task...** says whether the checks passed and whether anything changed since, and offers **Run Checks First**. It does not stop you from merging.
 - Only Linux has been tried. On Windows, commands such as `npm` are not found this way.
 
+### Look at the changes and commit
+
+**All changes** compares the task with where it started, **Not committed** with its last commit. Test files come last. **Reviewed** folds a file away and counts it; the tick goes away when the file changes again. It is only a note for you: Git does not know about it.
+
+**Commit...** asks for a message and commits all that is not committed, on the task's own branch. It warns about new files that look private, such as `.env`. If anything changed since you looked, or an agent is at work, nothing is committed. Your project's Git hooks run, and your commit signing applies. Agent Board never uploads anything.
+
 ### Finish a task
 
 **Finish task...** merges only when everything is committed, both in the task and in the main folder. If something is missing it says what, and can ask the agent to commit for you. If both sides changed the same lines, nothing is touched. It never pushes.
@@ -269,7 +275,7 @@ Your task folders and branches stay. Each task also keeps two lines in the proje
 Plain JavaScript, with no dependencies and no build step.
 
 - `extension.js` puts everything together. `lib/board.js` is the task list, `lib/commands.js` what its commands do.
-- `lib/git.js`, with `lib/checkpoints.js` (undo) and `lib/finish.js` (merge and remove), is all Git access. `lib/git-run.js` has the fixed list of allowed Git commands. Push is not on it, and nothing that forces.
+- `lib/git.js`, with `lib/checkpoints.js` (undo), `lib/finish.js` (merge and remove) and `lib/commit.js` (commit), is all Git access. `lib/git-run.js` has the fixed list of allowed Git commands. Push is not on it, and nothing that forces.
 - `lib/agents.js`: prompts, and the exact arguments for each agent.
 - `lib/tabs.js`: starting, finding and placing terminal tabs.
 - `lib/connect.js`: which agents are installed, signed in and turned on. `lib/ollama.js`: the local models.
