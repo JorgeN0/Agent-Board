@@ -116,6 +116,7 @@ Click a task to open its chat. Its **...** menu has everything else:
 | **Changes** | Shows everything the task changed, file by file: committed, uncommitted and new files. |
 | **Hand over for review** | Asks the other agent to review the work, read-only. |
 | **Run checks** | Runs your own command, such as your tests, in the task's folder. See [Checks](#checks-and-setup-of-new-tasks). |
+| **Run app** | Starts your app in the task's folder, so that you can try the work. See [Run app](#run-app). |
 | **Compare with...** | Shows the differences between two tasks. |
 | **Finish task...** | Merges the task into the branch it started from, then offers to remove its folder and branch. |
 | **Rename...**, **Pin**, **Mark as unread**, **Mark as done** | Keep the list tidy. Renaming changes only the title you see. |
@@ -183,7 +184,7 @@ A task whose files are changed in another task too says so in the list, such as 
 
 ### Checks, and setup of new tasks
 
-You can give each project two commands of your own, in the **...** menu above your tasks:
+You can give each project your own commands, in the **...** menu above your tasks. Two are for testing and setup, and one is for [running your app](#run-app):
 
 - **Checks...**: what shows that the work is fine, such as `npm test`. **Run checks** in the menu of a task or of its chat runs it in the task's folder. It asks for the command the first time. A card in the chat shows whether it passed, how long it took and its output. A failed one has **Give this to Claude** (or whoever works there), which puts the end of the output into the message box for you to send.
 - **Setup of new tasks...**: what a new folder needs before work can start, such as `npm ci`. It runs in each new task before the AI gets your message. If it fails or you stop it, you choose **Start Anyway** or **Do Not Start**; your message is not lost.
@@ -197,6 +198,16 @@ Good to know:
 - While one runs, no agent can work in that folder, and the task cannot be merged, removed or undone.
 - **Finish task...** says whether the checks passed and whether anything changed since, and offers **Run Checks First**. It does not stop you from merging.
 - Only Linux has been tried. On Windows, commands such as `npm` are not found this way.
+
+### Run app
+
+**Run app** in the menu of a task or of its chat starts your app in the task's folder, such as `npm run dev`. It asks for the command the first time; **Run app: the command...** above your tasks changes it. A card in the chat shows what the app prints, with **Stop**, and **Run again** after it ended.
+
+- When the app prints an address on this computer, such as `http://localhost:5173/`, **Open page** opens it in your browser. Nothing opens by itself.
+- The AI can go on working while the app runs. To remove the task or undo its changes, stop the app first.
+- It runs on your computer with your rights, and it runs what an AI wrote. It is typed by you, runs without a shell and without variables that look like keys, like the checks.
+- At most 4 apps run at once, one for each task. All of them stop when you close VS Code, and none starts again by itself.
+- A program that puts itself in the background may not be stopped with the rest.
 
 ### Finish a task
 

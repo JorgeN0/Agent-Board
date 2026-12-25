@@ -35,6 +35,7 @@
         item('Changes', 'reviewChanges'),
         item('Hand over for review', 'handOver'),
         item('Run checks', 'runChecks'),
+        item('Run app', 'runApp'),
         ...(task.busy ? [item('Stop', 'stop')] : []),
       ] },
       { items: [
@@ -244,6 +245,7 @@
   listMenu.addEventListener('click', () => menu(listMenu, listMenu.parentNode, 'For the list', [{ items: [
     { label: 'Refresh the list', run: () => board('refresh') },
     { label: 'Checks…', run: () => board('checksCommand') },
+    { label: 'Run app: the command…', run: () => board('appCommand') },
     { label: 'Setup of new tasks…', run: () => board('setupCommand') },
     { label: 'Plan usage', run: () => board('usage') },
     { label: 'Connect AI models', run: () => ui.openConnect() },

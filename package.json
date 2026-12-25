@@ -97,10 +97,23 @@
         "icon": "$(beaker)"
       },
       {
+        "command": "agentBoard.runApp",
+        "title": "Run App",
+        "category": "Agent Board",
+        "icon": "$(play)"
+      },
+      {
         "command": "agentBoard.checksCommand",
         "title": "Checks…",
         "category": "Agent Board",
         "icon": "$(checklist)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.appCommand",
+        "title": "Run App: the Command…",
+        "category": "Agent Board",
+        "icon": "$(play-circle)",
         "enablement": "workspaceFolderCount > 0"
       },
       {
@@ -246,9 +259,14 @@
           "group": "2_commands@1"
         },
         {
-          "command": "agentBoard.setupCommand",
+          "command": "agentBoard.appCommand",
           "when": "view == agentBoard.chat",
           "group": "2_commands@2"
+        },
+        {
+          "command": "agentBoard.setupCommand",
+          "when": "view == agentBoard.chat",
+          "group": "2_commands@3"
         },
         {
           "command": "agentBoard.connect",
@@ -299,6 +317,10 @@
         },
         {
           "command": "agentBoard.runChecks",
+          "when": "false"
+        },
+        {
+          "command": "agentBoard.runApp",
           "when": "false"
         },
         {

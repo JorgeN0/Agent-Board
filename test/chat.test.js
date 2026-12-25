@@ -3566,3 +3566,96 @@ test('a new task with "Allow all" is only made after a yes', async (t) => {
   assert.equal(ask.auto, true);
   await until(() => page.events('asked').some((one) => one.choice === 'allow'), 'the answer');
 });
+
+// ---------------------------------------------------------------- Run app
+
+// Listens on a port of its own, says where, and writes down its process number.
+const APP = (root) => `const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(path.join(root, 'app-pids'))}, process.pid + '\\n');
+const server = require('http').createServer(() => {});
+server.listen(0, '127.0.0.1', () => console.log('<img src=x> http://127.0.0.1:' + server.address().port + '/'));
+`;
+const appOf = (page) => page.posted.findLast((m) => m.type === 'app' || (m.type === 'init' && m.app))?.app;
+const appPids = (root) => (fs.existsSync(path.join(root, 'app-pids'))
+  ? fs.readFileSync(path.join(root, 'app-pids'), 'utf8').split('\n').filter(Boolean).map(Number) : []);
+
+test('Run app asks once, shows a card in the chat, and only the address it offered can be opened', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, main, folder, board, global, reload } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'app.js', APP(root));
+  await board.run('runApp', await rowOf(board), `'${process.execPath}' ../app.js`);
+  assert.deepEqual(board.errors, []);
+  assert.deepEqual(board.asked.map((a) => a.title), ['Run app: the command']);
+  assert.equal(global.get(COMMANDS)[main].app, `'${process.execPath}' ../app.js`);
+  const app = await until(() => appOf(page)?.url && appOf(page), 'the address');
+  assert.match((await rowOf(board)).description, /app running/);
+
+  // The agent works on meanwhile.
+  await page.tell({ type: 'send', text: 'And again' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  assert.deepEqual(board.errors, []);
+
+  const { key } = lastInit(page);
+  await page.tell({ type: 'openApp', key, url: 'http://evil.example/' });
+  await page.tell({ type: 'openApp', key, url: `${app.url}other` });
+  await page.tell({ type: 'openApp', key: 'another chat', url: app.url });
+  assert.deepEqual(board.opened, []);
+  await page.tell({ type: 'openApp', key, url: app.url });
+  assert.deepEqual(board.opened, [app.url]);
+  // A page cannot bring a command, and a second start only shows the card.
+  await page.tell({ type: 'action', name: 'runApp', command: 'rm -rf /' });
+  await sleep(100);
+  assert.equal(appPids(root).length, 1);
+
+  await page.tell({ type: 'action', name: 'stopApp' });
+  await until(() => appOf(page).status === 'stopped', 'the end');
+  assert.equal(appOf(page).url, '');
+  await page.tell({ type: 'openApp', key, url: app.url });
+  assert.equal(board.opened.length, 1, 'an old button opens nothing');
+  await page.tell({ type: 'action', name: 'runApp' });
+  await until(() => appPids(root).length === 2 && appOf(page).url, 'it runs again');
+  assert.equal(board.asked.length, 1);
+
+  // A reload ends it, and nothing starts it again.
+  const after = await reload();
+  assert.ok(appPids(root).every((pid) => !isAlive(pid)));
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await sleep(100);
+  assert.equal(lastInit(after.sideBar).app, null);
+  assert.equal(appPids(root).length, 2);
+});
+
+test('while the app runs a merge goes on, but removal and undo are refused', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, main, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  const [message] = shown(page).entries.filter((e) => e.type === 'user');
+  write(folder, 'new.txt', 'new\n');
+  run(folder, 'add', '-A');
+  run(folder, 'commit', '-qm', 'work');
+  write(root, 'app.js', APP(root));
+  command(context, 'app', APP(root));
+  await board.run('runApp', await rowOf(board));
+  await until(() => appOf(page)?.url, 'the app');
+
+  await board.run('finish', await rowOf(board), 'Merge', undefined);
+  assert.ok(fs.existsSync(path.join(main, 'new.txt')), 'the merge went on');
+  assert.match(board.asked.at(-1).detail, /Stop the app first/);
+  await board.run('removeTask', await rowOf(board), undefined);
+  assert.match(board.asked.at(-1).detail, /Stop the app first/);
+  assert.ok(fs.existsSync(folder));
+  await page.tell({ type: 'undo', id: message.id });
+  assert.match(board.errors.pop(), /Stop the app first/);
+  assert.ok(appPids(root).every(isAlive));
+
+  await page.tell({ type: 'action', name: 'stopApp' });
+  await until(() => appOf(page).status === 'stopped', 'the end');
+  assert.ok(appPids(root).every((pid) => !isAlive(pid)));
+  await board.run('removeTask', await rowOf(board), 'Remove Folder and Branch');
+  assert.ok(!fs.existsSync(folder));
+});

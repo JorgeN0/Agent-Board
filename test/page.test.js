@@ -2896,3 +2896,58 @@ test('"Allow all" is in the mode menu, is never reached with a key, and its outc
   page.event({ type: 'asked', id: 'q', choice: 'allow' });
   assert.equal(page.$$('span').filter((n) => n.textContent === 'Allowed automatically').length, 1);
 });
+
+test('the card of the app shows its output as text, stops it, opens its page and runs it again', () => {
+  const app = { id: 'a1', command: 'npm run dev', status: 'running', note: '', output: `${HOSTILE}\n\u202E\n`, url: '', seconds: 61 };
+  const page = open({ app });
+  assert.equal(page.$('#app img'), null);
+  assert.equal(page.$('#app strong').textContent, 'App');
+  assert.equal(page.$('#app .outcome').textContent, 'Running… · 1 min 1 s');
+  assert.equal(page.$('#app .output').hidden, false, 'open without a click');
+  assert.ok(page.$('#app .output').textContent.startsWith(HOSTILE));
+  assert.ok(page.$('#app .output').textContent.includes('\\u202E'));
+  const stopButton = labelled(page, '#app button', 'Stop');
+  assert.equal(labelled(page, '#app button', 'Open page').hidden, true);
+
+  const url = 'http://localhost:5173/';
+  page.host({ type: 'app', key: 'other', app: null });
+  page.host({ type: 'app', key: 'k', app: { ...app, url } });
+  assert.equal(labelled(page, '#app button', 'Stop'), stopButton, 'the button stays, with its focus');
+  const openButton = labelled(page, '#app button', 'Open page');
+  assert.equal(openButton.hidden, false);
+  assert.equal(openButton.title, `Open ${url} in your browser`);
+  openButton.click();
+  assert.deepEqual(page.last(), { type: 'openApp', key: 'k', url });
+  stopButton.click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'stopApp' });
+  // Output that the user folded away stays folded.
+  page.$('#app .toggle').click();
+  page.host({ type: 'app', key: 'k', app: { ...app, output: 'more\n' } });
+  assert.equal(page.$('#app .output').hidden, true);
+
+  page.host({ type: 'app', key: 'k', app: { ...app, status: 'failed', note: 'exit code 1' } });
+  assert.equal(page.$('#app .outcome').textContent, 'Failed · 1 min 1 s');
+  labelled(page, '#app button', 'Run again').click();
+  assert.deepEqual(page.last(), { type: 'action', key: 'k', name: 'runApp' });
+  labelled(page, '#app button', 'Give this to Claude').click();
+  assert.ok(page.$('#input').value.startsWith('My app failed'));
+  page.host({ type: 'app', key: 'k', app: { ...app, status: 'passed' } });
+  assert.match(page.$('#app .outcome').textContent, /^Ended/);
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [], about });
+  assert.equal(page.$('#app').children.length, 0);
+});
+
+test('the menus run the app and ask for its command', () => {
+  const page = start({ events: [] });
+  page.host(listOf(taskOf('1')));
+  page.$('#tasks-more').click();
+  labelled(page, '.menuitem .itemlabel', 'Run app: the command…').parentNode.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'appCommand' });
+  page.$('.taskline button.small').click();
+  labelled(page, '.menuitem .itemlabel', 'Run app').parentNode.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'runApp', id: '1' });
+  const chat = open();
+  chat.$('#more').click();
+  labelled(chat, '.menuitem .itemlabel', 'Run app').parentNode.click();
+  assert.deepEqual(chat.last(), { type: 'action', key: 'k', name: 'runApp' });
+});

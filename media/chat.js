@@ -245,6 +245,7 @@
     action('newChat').setAttribute('aria-label', again);
     action('newChat').querySelector('.label').textContent = again;
     strip.show(message.team, true);
+    drawApp(message.app);
     for (const event of message.events || []) receive(event);
     if (message.options) receive({ type: 'options', ...message.options });
     images.show(ui.key);
@@ -433,6 +434,7 @@
   });
   const drawHelpers = ui.helpersCard();
   const drawGoal = ui.goalLine();
+  const drawApp = ui.appCard(byId('app'));
   const drawContext = ui.contextMeter(() => action('compact'));
   const start = ui.startPage({
     about: () => about,
@@ -467,7 +469,7 @@
         // The side bar has no room for this button in its head.
         ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
         ...(mayCheck ? [{ label: 'Have Another AI Check This…', run: check }] : []),
-        ...(task.isReview ? [] : [item('Run checks', 'runChecks')]),
+        ...(task.isReview ? [] : [item('Run checks', 'runChecks'), item('Run app', 'runApp')]),
         ...(strip.isRunning() ? [{ label: 'End the teamwork', run: () => post('team', { name: 'end' }) }] : []),
         item('New task', 'newTask'),
         ...(task.isReview ? [] : [item('Finish this task…', 'finish')]),
@@ -548,6 +550,7 @@
   const resized = new ResizeObserver(() => { if (follow) toBottom(); });
   resized.observe(scroller);
   resized.observe(log);
+  resized.observe(byId('app'));
   // On the home page short messages stay above the box for a new task, clear of the top of the list.
   const newTask = document.querySelector('.newtask');
   new ResizeObserver(() => { byId('toasts').style.bottom = newTask.offsetHeight ? `${newTask.offsetHeight}px` : ''; }).observe(newTask);
@@ -570,6 +573,8 @@
       Object.assign(about, data.offers);
       drawChrome();
       start.draw();
+    } else if (data.type === 'app') {
+      if (data.key === ui.key) drawApp(data.app);
     } else if (data.type === 'prompts') {
       ui.setPrompts(data.prompts);
     } else if (data.type === 'used') {
