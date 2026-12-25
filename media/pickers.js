@@ -343,37 +343,114 @@
   }
 
   const TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+  const BY_NAME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
   const MAX_IMAGES = 5;
   const MAX_BYTES = 5 * 1024 * 1024;
+  const MAX_SIDE = 8000; // Agents take no picture with a longer side.
+  const SMALL_SIDE = 2576; // What a picture that is too large is made into.
+  const MAX_READ = 50 * 1024 * 1024; // Larger files are not even opened to be made smaller.
 
-  /** Images waiting to be sent with what is written in one box. Each chat has its own. */
-  function attachments({ thumbs, refused, attach, file, target, allowed, changed }) {
-    const store = new Map(); // key -> [{name, mime, src}]; src is empty while it is being read
+  /** A smaller copy of a picture that no agent would take as it is, or nothing if it is fine. */
+  async function shrink(file) {
+    const bitmap = await window.createImageBitmap(file);
+    try {
+      const longest = Math.max(bitmap.width, bitmap.height);
+      if (file.size <= MAX_BYTES && longest <= MAX_SIDE) return undefined;
+      const scale = Math.min(1, SMALL_SIDE / longest);
+      const canvas = h('canvas');
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const paint = canvas.getContext('2d');
+      paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const as = (type) => new Promise((done) => canvas.toBlob(done, type, 0.85));
+      let small = await as('image/png');
+      if (!small || small.size > MAX_BYTES) {
+        // JPEG has nothing see-through, which would turn black: it gets a white ground.
+        paint.globalCompositeOperation = 'destination-over';
+        paint.fillStyle = 'white';
+        paint.fillRect(0, 0, canvas.width, canvas.height);
+        small = await as('image/jpeg');
+      }
+      if (!small || small.size > MAX_BYTES) throw new Error('Still too large.');
+      return small;
+    } finally {
+      bitmap.close?.();
+    }
+  }
+
+  let viewer; // The picture that is shown large: { node, from }
+
+  function closePicture() {
+    if (!viewer) return;
+    const { node, from } = viewer;
+    viewer = undefined;
+    node.remove();
+    if (document.body.contains(from)) from.focus();
+  }
+
+  /** A picture over the whole panel. A click or Escape goes back. */
+  function showPicture(src, name, from) {
+    closePicture();
+    const node = h('div', 'backdrop viewer');
+    node.setAttribute('role', 'dialog');
+    node.setAttribute('aria-modal', 'true');
+    node.setAttribute('aria-label', `${name}, shown large`);
+    const picture = h('img');
+    picture.src = src;
+    picture.alt = name;
+    const back = button('secondary', 'Back', closePicture);
+    node.append(picture, back);
+    node.addEventListener('click', closePicture);
+    node.addEventListener('keydown', (event) => {
+      if (event.key === 'Tab') event.preventDefault(); // There is only the one button.
+      if (event.key !== 'Escape') return;
+      event.preventDefault(); // So that it does not stop the agent too.
+      closePicture();
+    });
+    document.body.append(node);
+    viewer = { node, from };
+    back.focus();
+  }
+
+  /**
+   * Images waiting to be sent with what is written in one box. Each chat has its own. A paste or drop
+   * anywhere in the panel is for this box while `when()` says that it is the one on the page.
+   */
+  function attachments({ thumbs, refused, attach, file, when, allowed, changed }) {
+    const store = new Map(); // key -> [{name, mime, src, isSmaller?}]; src is empty while it is being read
     let key = '';
     const items = () => store.get(key) || [];
 
     function draw() {
       thumbs.replaceChildren(...items().map((image) => {
         const box = h('span', 'thumb');
-        const img = h('img');
-        img.src = image.src;
-        img.alt = image.name;
-        box.append(img, iconButton('close', `Remove ${image.name}`, () => {
+        const name = visible(image.name);
+        let view = h('span', 'reading muted', 'Reading…');
+        if (image.src) {
+          view = button('quiet view', undefined, () => showPicture(image.src, name, view));
+          view.title = `Show ${name} large`;
+          view.setAttribute('aria-label', view.title);
+          const img = h('img');
+          img.src = image.src;
+          img.alt = name;
+          view.append(img);
+        }
+        box.append(view, iconButton('close', `Remove ${name}`, () => {
           store.set(key, items().filter((other) => other !== image));
           refused.hidden = true;
           draw();
           changed();
         }));
+        if (image.isSmaller) box.append(h('span', 'madesmall muted', 'Made smaller to fit'));
         return box;
       }));
       thumbs.hidden = !items().length;
     }
 
     /** Why an image cannot join the others, or nothing. */
-    function problem(name, type, size) {
-      if (!allowed()) return 'This model cannot look at images.';
+    function problem(name, type, size, most = MAX_BYTES) {
       if (!TYPES.includes(type)) return `"${name}" was not added. Only PNG, JPEG, GIF and WebP images can be attached.`;
-      if (size > MAX_BYTES) return `"${name}" was not added. An image can be at most 5 MB.`;
+      if (size > most) return `"${name}" was not added. An image can be at most 5 MB.`;
       if (items().length >= MAX_IMAGES) return `"${name}" was not added. At most 5 images fit in one message.`;
     }
 
@@ -384,7 +461,10 @@
       changed();
     }
 
-    /** Images from the host, as `message()` gives them: those of a waiting message. */
+    /**
+     * Images from the host, as `message()` gives them: those of a waiting message. They are taken even
+     * if the model cannot see them, or they would be gone: the host refuses to send them.
+     */
     function put(given) {
       if (!given.length) return;
       const problems = [];
@@ -397,51 +477,78 @@
       report(problems);
     }
 
+    /** Fills in the picture, made smaller first if need be. */
+    function load(image, one, into) {
+      const failed = () => {
+        if (!(store.get(into) || []).includes(image)) return;
+        store.set(into, store.get(into).filter((other) => other !== image));
+        refused.textContent = `"${visible(image.name)}" could not be read.`;
+        refused.hidden = false;
+        draw();
+        changed();
+      };
+      const read = (blob) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = String(reader.result);
+          // Some files come without a type: the one that was worked out goes in front.
+          image.src = `data:${image.mime};base64,${url.slice(url.indexOf(',') + 1)}`;
+          draw();
+          changed();
+        };
+        reader.onerror = failed;
+        reader.readAsDataURL(blob);
+      };
+      // A GIF would lose its movement.
+      if (image.mime === 'image/gif' || !window.createImageBitmap) return read(one);
+      shrink(one).then((small) => {
+        if (small) Object.assign(image, { mime: small.type, isSmaller: true });
+        read(small || one);
+      }).catch(failed);
+    }
+
     function add(files) {
       const problems = [];
       const into = key;
       for (const one of files) {
         const name = one.name || 'image';
-        const why = problem(name, one.type, one.size);
+        const mime = one.type || BY_NAME[name.split('.').pop().toLowerCase()] || '';
+        const most = mime !== 'image/gif' && window.createImageBitmap ? MAX_READ : MAX_BYTES;
+        const why = allowed() ? problem(name, mime, one.size, most) : 'This model cannot look at images.';
         if (why) problems.push(why);
         else {
-          const image = { name, mime: one.type, src: '' };
+          const image = { name, mime, src: '' };
           store.set(into, [...items(), image]);
-          const reader = new FileReader();
-          reader.onload = () => {
-            image.src = String(reader.result);
-            draw();
-            changed();
-          };
-          reader.onerror = () => {
-            store.set(into, (store.get(into) || []).filter((other) => other !== image));
-            refused.textContent = `"${name}" could not be read.`;
-            refused.hidden = false;
-            draw();
-          };
-          reader.readAsDataURL(one);
+          load(image, one, into);
         }
       }
       report(problems);
     }
+
+    // Not under a question, and not in a view that covers the message box.
+    const COVERS = ['changes', 'connect', 'backdrop'];
+    const isCovering = (node) => !!node && (COVERS.some((name) => node.classList?.contains(name)) || isCovering(node.parentNode));
+    const isMine = (event) => when() && !ui.dialogOpen() && !isCovering(event.target);
 
     attach.addEventListener('click', () => file.click());
     file.addEventListener('change', () => {
       add([...file.files]);
       file.value = '';
     });
-    target.addEventListener('paste', (event) => {
+    document.body.addEventListener('paste', (event) => {
       const files = [...(event.clipboardData?.files || [])];
-      if (!files.length) return;
-      event.preventDefault();
+      if (!files.length || !isMine(event)) return;
+      // Office programs give words and a picture of them: both are kept. The name of a file is no words.
+      const words = event.clipboardData.getData?.('text/plain').trim();
+      if (!words || files.some((one) => one.name && words.endsWith(one.name))) event.preventDefault();
       add(files);
     });
-    target.addEventListener('dragover', (event) => {
-      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    document.body.addEventListener('dragover', (event) => {
+      if (event.dataTransfer?.types.includes('Files') && isMine(event)) event.preventDefault();
     });
-    target.addEventListener('drop', (event) => {
+    document.body.addEventListener('drop', (event) => {
       const files = [...(event.dataTransfer?.files || [])];
-      if (!files.length) return;
+      if (!files.length || !isMine(event)) return;
       event.preventDefault();
       add(files);
     });
@@ -454,6 +561,7 @@
         draw();
       },
       count: (of = key) => (store.get(of) || []).length,
+      isReading: () => items().some((image) => !image.src),
       /** What goes to the host, or null while an image is still being read. */
       message: () => (items().some((image) => !image.src) ? null
         : items().map(({ name, mime, src }) => ({ name, mime, data: src.slice(src.indexOf(',') + 1) }))),
@@ -472,5 +580,5 @@
     };
   }
 
-  Object.assign(ui, { pickers, attachments, modelFor, effortName, MODE_LABEL });
+  Object.assign(ui, { pickers, attachments, closePicture, modelFor, effortName, MODE_LABEL });
 })();

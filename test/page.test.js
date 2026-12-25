@@ -636,7 +636,7 @@ test('images: at most 5, at most 5 MB, only pictures, and they go with the messa
   paste(page, Array.from({ length: 6 }, (_, i) => image(`${i}.png`)));
   assert.match(refused.textContent, /At most 5 images/);
   assert.equal(page.$$('#thumbs img').length, 5);
-  page.$('#thumbs button').click();
+  page.$$('#thumbs button')[1].click(); // The first one shows the picture large.
   assert.equal(page.$$('#thumbs img').length, 4);
   page.$('#composer').dispatch('drop', { dataTransfer: { files: [image('d.webp', 'image/webp')], types: ['Files'] } });
   page.type('see these');

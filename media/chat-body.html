@@ -72,14 +72,14 @@
         <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Short name (optional)" hidden>
         <div class="effort" id="start-effort" hidden></div>
         <div class="tools">
-          <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+          <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Picture or screenshot… Ctrl+V pastes one" aria-label="Picture or screenshot…"></button>
           <button type="button" class="quiet pick" id="start-mode" aria-haspopup="menu" aria-expanded="false"></button>
           <button type="button" class="quiet pick" id="start-model" aria-haspopup="true" aria-expanded="false"></button>
           <button type="button" class="primary send" id="start-go" data-icon="send" title="Start the task" aria-label="Start the task"></button>
         </div>
       </div>
       <div class="limits" id="start-limits"></div>
-      <input type="file" id="start-file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <input type="file" id="start-file" accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/gif,image/webp" multiple hidden>
     </div>
   </section>
   <section class="changes" id="changes" aria-labelledby="changes-title" hidden>
@@ -139,7 +139,7 @@
     </div>
     <div class="sr" id="ghost-live" aria-live="polite"></div>
     <div class="tools">
-      <button type="button" class="quiet small" id="attach" data-icon="attach" title="Attach images" aria-label="Attach images"></button>
+      <button type="button" class="quiet small" id="attach" data-icon="attach" title="Picture or screenshot… Ctrl+V pastes one" aria-label="Picture or screenshot…"></button>
       <button type="button" class="quiet small" id="file" data-icon="at" title="Mention a file" aria-label="Mention a file"></button>
       <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
       <button type="button" class="quiet pick" id="model" aria-haspopup="true" aria-expanded="false"></button>
@@ -147,7 +147,7 @@
       <button type="button" class="primary send" id="send"></button>
     </div>
   </div>
-  <input type="file" id="picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+  <input type="file" id="picker" accept=".png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/gif,image/webp" multiple hidden>
   <p class="refused" id="refused" role="status" hidden></p>
   <div class="context" id="context" hidden>
     <button type="button" class="quiet small" id="context-meter" aria-expanded="false" aria-controls="context-more"></button>

@@ -99,7 +99,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'changes', id, message, from, to, files, added, removed, more?}` | Added by the host: what a turn changed, see below. `message`: the `user` event that began the turn. `from`, `to`: the checkpoints before and after it. `files`: `[{path, status, added?, removed?, note?}]`, at most 200; `more` is how many are left out. `added` and `removed` count all files |
 | `{type:'turn', status, error?}` | A turn ended: `done`, `stopped`, `failed` |
 | `{type:'end', error?}` | The program ended. The next message starts it again |
-| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`). `styles`: names of answer styles (Claude). `can`: of `goal`, `review`, `tools`, `suggest`. A model with a fast speed has `fast: {label, detail}` |
+| `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`). `styles`: names of answer styles (Claude). `can`: of `goal`, `review`, `tools`, `suggest`. A model with a fast speed has `fast: {label, detail}`. `images: false` if the program takes no pictures at all |
 | `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
 | `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
 | `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
@@ -164,7 +164,7 @@ Page to host. All but `ready` carry the `key` of their chat. A message with anot
 | Message | Meaning |
 |---|---|
 | `{type:'ready'}` | Send `init` |
-| `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content |
+| `{type:'send', text, images}` | `images`: `[{name, mime, data}]`, base64, at most 5 of 5 MB, checked by content. The page makes a larger picture smaller first (longest side 2576 px), except a GIF. An agent or model that takes no pictures refuses the message before it is in the conversation, and `notSent` gives it back |
 | `{type:'stop'}`, `{type:'answer', id, choice, answers?, text?}` | |
 | `{type:'note', name, seq, id?, view?, path, line, side, content, text}` | A note on a line of a diff, see below. `name`: `send`, `insert`. `id`: the card of changes. Without it, from the side bar page and without a `key`: the Changes view `view` |
 | `{type:'prompts', name, text?}` | `save` (with what is in the box) or `remove`. The host asks for the name, or which one. The `key` does not matter |
