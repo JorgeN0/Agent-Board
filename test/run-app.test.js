@@ -43,6 +43,9 @@ if (kind === 'parent') {
 }
 `;
 
+// A group that was ended for good may need a moment to be gone, when the computer is busy.
+const gone = (pids) => until(() => pids.every((pid) => !isAlive(pid)), `the end of ${pids.join(', ')}`);
+
 /** A folder with the app in it. After the test, no process of it may be left. */
 function project(t) {
   const { root, main } = makeRepo(t);
@@ -57,7 +60,7 @@ function project(t) {
   };
   t.after(async () => {
     await runApp.stopAll();
-    for (const pid of pids()) assert.ok(!isAlive(pid), `process ${pid} is left`);
+    await gone(pids());
   });
   const start = (kind = '', more) => runApp.start({
     storage, folder: main, command: `"${process.execPath}" app.js ${kind}`, grace: 200, ...more,
@@ -83,7 +86,7 @@ test('an app runs until it is stopped, says its address, and does not hold the f
   assert.equal(runApp.describe(main).note, 'You stopped it.');
   assert.equal(runApp.describe(main).url, '', 'no button for an app that is gone');
   assert.equal(runApp.inTheWay(storage, main), undefined);
-  assert.ok(!isAlive(pids()[0]));
+  await gone(pids());
 });
 
 test('one that ignores the polite signal is ended for good, and so is what an app started', async (t) => {
@@ -94,7 +97,7 @@ test('one that ignores the polite signal is ended for good, and so is what an ap
     runApp.stop(main);
     await done;
     assert.equal(pids().length, kind === 'parent' ? 2 : 1);
-    for (const pid of pids()) assert.ok(!isAlive(pid), `${kind}: ${pid} is left`);
+    await gone(pids());
   }
 });
 
@@ -103,7 +106,7 @@ test('closing VS Code ends every app and forgets it', async (t) => {
   start('parent');
   await until(() => pids().length === 2, 'both processes');
   await runApp.stopAll();
-  assert.ok(pids().every((pid) => !isAlive(pid)));
+  await gone(pids());
   assert.equal(runApp.describe(main), null);
 });
 

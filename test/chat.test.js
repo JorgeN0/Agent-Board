@@ -3567,6 +3567,22 @@ test('a new task with "Allow all" is only made after a yes', async (t) => {
   await until(() => page.events('asked').some((one) => one.choice === 'allow'), 'the answer');
 });
 
+test('in "Allow all" a message with a picture arrives with it, and the program is told to ask', async (t) => {
+  const { board, folder, told, started } = open(t);
+  const page = await newTask(board, 'Claude', 'hello');
+  await isIdle('claude', folder);
+  board.answers = ['Allow All'];
+  await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+  await page.tell({ type: 'send', text: 'run it', images: [{ name: 'shot.png', mime: 'image/png', data: PNG }] });
+  assert.equal((await asked(page)).auto, true);
+  await isIdle('claude', folder);
+  assert.ok(told().includes(`"data":"${PNG}"`));
+  assert.equal(chatOf('claude', folder).options().mode, 'all');
+  assert.doesNotMatch(told(), /"(permissionMode|mode)":"all"|bypassPermissions|dontAsk/);
+  const [{ args }] = started();
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'manual');
+});
+
 // ---------------------------------------------------------------- Run app
 
 // Listens on a port of its own, says where, and writes down its process number.
@@ -3658,6 +3674,70 @@ test('while the app runs a merge goes on, but removal and undo are refused', asy
   assert.ok(appPids(root).every((pid) => !isAlive(pid)));
   await board.run('removeTask', await rowOf(board), 'Remove Folder and Branch');
   assert.ok(!fs.existsSync(folder));
+});
+
+test('cleaning up leaves a task whose app runs, also one that starts while it is asked', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'app.js', APP(root));
+  command(context, 'app', APP(root));
+  await board.run('runApp', await rowOf(board));
+  await until(() => appOf(page)?.url, 'the app');
+  await board.run('cleanUp', undefined, undefined);
+  assert.equal(board.asked.at(-1).message, 'No task can be removed now.');
+  assert.match(board.asked.at(-1).detail, /1 with an agent or command at work/);
+  await page.tell({ type: 'action', name: 'stopApp' });
+  await until(() => appOf(page).status === 'stopped', 'the end');
+
+  // It starts after the list was made, while the confirmation is open.
+  const dialogs = require('../lib/dialogs');
+  const ask = dialogs.confirm;
+  t.after(() => { dialogs.confirm = ask; });
+  dialogs.confirm = async (...args) => {
+    const chosen = await ask(...args);
+    await board.run('runApp', await rowOf(board));
+    return chosen;
+  };
+  await board.run('cleanUp', undefined, ['fix'], 'Remove Folder and Branch');
+  assert.match(board.errors.at(-1), /^"fix" was not removed\. Stop the app first/);
+  assert.ok(fs.existsSync(folder));
+  await until(() => appPids(root).length === 2 && appOf(page).url, 'it still runs');
+  assert.ok(isAlive(appPids(root)[1]));
+});
+
+// ---------------------------------------------------------------- Commit
+
+test('a commit from the Changes view goes on while the app runs, but not while an agent works', async (t) => {
+  const context = openWithGlobal(t);
+  const { root, folder, board } = context;
+  const page = await newTask(board, 'Claude', 'Say hello');
+  await turnEnds(page);
+  write(root, 'app.js', APP(root));
+  command(context, 'app', APP(root));
+  await board.run('runApp', await rowOf(board));
+  await until(() => appOf(page)?.url, 'the app');
+  write(folder, 'new.txt', 'new\n');
+  await board.run('reviewChanges', await rowOf(board));
+  const { id } = await until(() => page.posted.findLast((m) => m.type === 'changes'), 'the Changes view');
+
+  await page.tell({ type: 'send', text: 'slow please' });
+  await until(() => chatOf('claude', folder).status() === 'working', 'the turn');
+  board.asked.length = 0;
+  board.answers = [undefined]; // Only reads why not.
+  await page.tell({ type: 'commit', id });
+  assert.equal(board.asked.length, 1);
+  assert.match(board.asked[0].detail, /still busy/);
+  assert.equal(run(folder, 'status', '--porcelain'), '?? new.txt');
+
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  board.answers = ['Add it'];
+  await page.tell({ type: 'commit', id });
+  assert.deepEqual(board.errors, []);
+  assert.equal(run(folder, 'log', '-1', '--format=%s'), 'Add it');
+  assert.ok(appPids(root).every(isAlive));
 });
 
 test('a turn that ended with a question keeps it on the live line, without a badge, until the next message', async (t) => {

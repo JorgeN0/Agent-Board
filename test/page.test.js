@@ -2029,7 +2029,7 @@ test('the card of a command shows its output as text, and hands a failure to the
   assert.equal(page.$('.check button.secondary'), null);
 });
 
-test('the menus run the checks and ask for the two commands', () => {
+test('the menus run the checks and ask for the commands of the user', () => {
   const page = start({ events: [] });
   page.host(listOf(taskOf('1')));
   page.$('#tasks-more').click();
@@ -2038,6 +2038,9 @@ test('the menus run the checks and ask for the two commands', () => {
   page.$('#tasks-more').click();
   labelled(page, '.menuitem .itemlabel', 'Setup of new tasks…').parentNode.click();
   assert.deepEqual(page.last(), { type: 'board', name: 'setupCommand' });
+  page.$('#tasks-more').click();
+  labelled(page, '.menuitem .itemlabel', 'Run app: the command…').parentNode.click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'appCommand' });
   page.$('.taskline button.small').click();
   labelled(page, '.menuitem .itemlabel', 'Run checks').parentNode.click();
   assert.deepEqual(page.last(), { type: 'board', name: 'runChecks', id: '1' });
