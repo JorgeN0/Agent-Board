@@ -127,7 +127,10 @@
       <div id="tasklist"></div>
     </div>
     <div class="newtask">
-      <button type="button" class="quiet textbtn" id="start-several" aria-expanded="false" aria-controls="start-team">Use several AIs</button>
+      <div class="startrow">
+        <button type="button" class="quiet textbtn" id="start-several" aria-expanded="false" aria-controls="start-team">Use several AIs</button>
+        <button type="button" class="quiet textbtn pick" id="start-branch" aria-haspopup="menu" aria-expanded="false" hidden></button>
+      </div>
       <div class="teamsetup" id="start-team" role="group" aria-label="Use several AIs" hidden>
         <button type="button" class="quiet textbtn" id="start-one">Use one AI</button>
         <fieldset>
@@ -145,6 +148,7 @@
         </fieldset>
         <p class="muted" id="start-cost" role="status"></p>
       </div>
+      <p class="muted frombranch" id="start-from" role="status" hidden></p>
       <p class="refused" id="start-note" role="status" hidden></p>
       <p class="refused" id="start-refused" role="status" hidden></p>
       <div class="prompts" id="start-prompts" role="toolbar" aria-label="Saved prompts"></div>
@@ -152,7 +156,10 @@
       <div class="composer" id="start-composer">
         <div class="thumbs" id="start-thumbs" hidden></div>
         <textarea id="start-input" rows="2" aria-label="What should be done?" placeholder="What should be done?"></textarea>
-        <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Short name (optional)" hidden>
+        <div class="shortrow">
+          <input type="text" class="shortname" id="start-name" maxlength="40" aria-label="Short name (optional)" placeholder="Short name (optional)" hidden>
+          <button type="button" class="quiet textbtn" id="start-bg" title="Start it and stay on this page (Alt+Enter)" hidden>Start in background</button>
+        </div>
         <div class="effort" id="start-effort" hidden></div>
         <div class="tools">
           <button type="button" class="quiet small" id="start-attach" data-icon="attach" title="Picture or screenshot… Ctrl+V pastes one" aria-label="Picture or screenshot…"></button>
@@ -235,6 +242,7 @@
       <button type="button" class="quiet pick" id="mode" aria-haspopup="menu" aria-expanded="false"></button>
       <button type="button" class="quiet pick" id="model" aria-haspopup="true" aria-expanded="false"></button>
       <button type="button" class="quiet small" id="prompts" data-icon="saved" title="Saved prompts" aria-label="Saved prompts" aria-haspopup="menu" aria-expanded="false"></button>
+      <button type="button" class="quiet small" id="later" data-icon="later" title="Send later…" aria-label="Send later…" aria-haspopup="menu" aria-expanded="false" hidden></button>
       <button type="button" class="primary send" id="send"></button>
     </div>
   </div>

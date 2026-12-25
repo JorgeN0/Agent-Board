@@ -92,6 +92,7 @@ function activate(context) {
 
   // What the buttons in a chat's page may run.
   const onAction = (name, task, data) => {
+    if (name === 'branches') return commands.branches();
     if (name === 'newTask') {
       // The start page is told of a failure or a "no", so that the text is not lost.
       if (data) return commands.newTask(data).finally(refresh);

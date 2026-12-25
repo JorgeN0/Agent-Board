@@ -126,6 +126,7 @@
       send.title = stop ? 'Stop (Esc)' : 'Send (Enter)';
     }
     send.disabled = !stop && (!text || !!switching || images.isReading());
+    byId('later').hidden = !text || !!switching || images.isReading();
 
     byId('hint').textContent = state.ended ? `${task.agentLabel}'s program has stopped. A message starts it again.`
       : images.isReading() ? 'Reading the picture…'
@@ -300,12 +301,13 @@
     drawChrome();
   }
 
-  function submit() {
+  /** `later`: when, if not now. */
+  function submit(later) {
     const text = input.value.trim();
     const attached = images.message();
     if (!text || !attached || switching) return;
     suggest.close();
-    post('send', { text, images: attached });
+    post('send', { text, images: attached, ...(later && { later }) });
     sentImages.set(ui.key, images.take());
     input.value = '';
     follow = true;
@@ -317,6 +319,23 @@
 
   const canSee = () => about[task.agent]?.images !== false
     && ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false;
+  /** The choices of "Send later". The host works out the time, and takes no other. */
+  function laterMenu(anchor, container) {
+    const choose = (label, later) => ({ label, run: () => submit(later) });
+    const now = Date.now();
+    const resets = (limits[task.agent]?.windows || [])
+      .filter((w) => w.usedPercent >= 80 && w.resetsAt > now && w.resetsAt - now < 7 * 86_400_000);
+    menu(anchor, container, 'Send later', [{
+      title: 'Send later',
+      items: [
+        choose('In 1 hour', { when: 'hour' }),
+        ...resets.map((w) => choose(`When the ${transcript.shortPeriod(w.label)} limit resets (${ui.clock(w.resetsAt)})`, { when: 'reset', at: w.resetsAt })),
+        choose('Tomorrow at 9:00', { when: 'tomorrow' }),
+        choose('At another time…', { when: 'time' }),
+      ],
+    }]);
+  }
+
   const images = ui.attachments({
     thumbs: byId('thumbs'), refused: byId('refused'), attach: byId('attach'), file: byId('picker'),
     when: () => task !== NO_TASK,
@@ -469,8 +488,10 @@
         run: () => post('checkWith', { agent: id }),
       })),
     }]);
+    const hasText = !!input.value.trim() && !switching;
     menu(byId('more'), byId('head'), 'More actions', [{
       items: [
+        { label: 'Send later…', disabled: !hasText, ...(!hasText && { detail: 'Write a message first' }), run: () => laterMenu(byId('more'), byId('head')) },
         // The side bar has no room for this button in its head.
         ...(sideBar && !task.isReview ? [item('Hand over for review', 'handOver')] : []),
         ...(mayCheck ? [{ label: 'Have Another AI Check This…', run: check }] : []),
@@ -510,6 +531,7 @@
     event.preventDefault();
     submit();
   });
+  byId('later').addEventListener('click', () => laterMenu(byId('later'), bottom));
   document.addEventListener('keydown', (event) => {
     if (ui.dialogOpen()) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f' && task !== NO_TASK) {
@@ -580,6 +602,12 @@
       start.draw();
     } else if (data.type === 'app') {
       if (data.key === ui.key) drawApp(data.app);
+    } else if (data.type === 'tasks') {
+      start.usual(data.from);
+    } else if (data.type === 'branches') {
+      start.branches(data);
+    } else if (data.type === 'started') {
+      start.started();
     } else if (data.type === 'prompts') {
       ui.setPrompts(data.prompts);
     } else if (data.type === 'used') {

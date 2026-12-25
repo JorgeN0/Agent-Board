@@ -433,6 +433,10 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .queue li { display: flex; align-items: center; gap: 4px; padding: 1px 0; }
 .queue .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sendnow { flex: none; font-size: var(--text-s); white-space: nowrap; }
+/* When it goes out: a line of its own, under the message. */
+.queue li:has(.timing) { flex-wrap: wrap; }
+.queue .timing { order: 1; flex: 1 0 100%; font-size: var(--text-s); }
+#later[hidden] { display: none; }
 
 /* How much room the conversation has left. The bar empties, unlike those of the plans. */
 .context { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 4px 0 0; font-size: var(--text-s); color: var(--muted); }
@@ -492,6 +496,14 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .prompts.more-after { --after: 28px; }
 .chip { flex: none; padding: 0 8px; white-space: nowrap; font-size: var(--text-s); border-color: var(--vscode-contrastBorder, var(--line)); border-radius: var(--pill); }
 .textbtn { padding: 1px 6px; font-size: var(--text-s); color: var(--muted); }
+.startrow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.startrow[hidden] { display: none; }
+#start-branch { margin-left: auto; padding-right: 18px; }
+#start-branch[hidden], .frombranch[hidden], #start-bg[hidden] { display: none; }
+.frombranch { margin: 0; font-size: var(--text-s); overflow-wrap: anywhere; }
+.shortrow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+.composer .shortrow .shortname { flex: 1 1 7em; width: 0; min-width: 0; }
+#start-bg { margin-left: auto; }
 .composer .shortname { flex: none; margin: 2px 4px; }
 .start .limits { font-size: var(--text-s); color: var(--muted); }
 
@@ -714,6 +726,10 @@ body:has(.menu) .toasts { visibility: hidden; }
 /* The bar and the number say it, and Compact stays on their line. */
 @media (max-width: 239px) {
   #context-meter > span:first-child { display: none; }
+}
+/* The narrowest panels keep "Send later" in the "..." menu only. */
+@media (max-width: 299px) {
+  #later { display: none; }
 }
 @media (max-height: 340px) {
   .foot, .context, .others, .queuehead, .start .limits, .teammembers, .helpers ul, .goalstate { display: none; }

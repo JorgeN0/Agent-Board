@@ -21,6 +21,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/chat-content.js` | Pictures, `@` file search, export as Markdown |
 | `lib/chat-pages.js` | The side bar page and the tabs, side by side, the content security policy |
 | `lib/chat-log.js` | A file for each conversation, and the list of earlier ones |
+| `lib/later.js` | The times of "Send later" |
 | `lib/handover.js` | A conversation as text for the next agent |
 | `lib/prompts.js` | The saved prompts |
 | `lib/checks.js`, `lib/user-command.js` | The two commands of the user, see below |
@@ -102,7 +103,7 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 | `{type:'about', models, modes, commands}` | What the program offers, after the plan check. `models`: `[{id, label, detail, efforts, defaultEffort?, images}]`. `modes`: `[{id, label, detail}]`. `commands`: `[{name, detail, hint}]`, without `/` (Codex skills start with `$`). `styles`: names of answer styles (Claude). `can`: of `goal`, `review`, `tools`, `suggest`. A model with a fast speed has `fast: {label, detail}`. `images: false` if the program takes no pictures at all |
 | `{type:'options', model, effort, mode, modelInUse, effortInUse, revert?}` | `model` and `effort` are the choice (`null`: none), the `InUse` values what the program reports, `mode` as it really is. `revert` is what a program that refused a change tells the host to put back |
 | `{type:'limits', windows:[{label, usedPercent, resetsAt?}], note?}` | Use of the subscription. `resetsAt` in milliseconds. Unknown values are left out |
-| `{type:'queue', items:[{id, text, images}]}` | Added by the host: the messages that wait |
+| `{type:'queue', items:[{id, text, images, at?, due?}]}` | Added by the host: the messages that wait. With `at` it is sent then; with `due` its time passed, or it was set for another agent, and it waits for the user. See "Send later" below |
 
 **The room left.** A chat whose program says `size` has a meter under the message box: `1 - used / (compactsAt or size)` is left, and it opens to the `parts`. Its button sends the `compact` action; an agent that cannot be asked (`task.canCompact`, or no `/compact` command) has none. `media/transcript.js` keeps one `compact` entry for each compaction, with `before` and `size` (`compactsAt`, else `size`, as the meter measures) from the usage when it began and `after` from the first lower one that follows, and closes one that is still `running` when the turn or the program ends. The handover to another agent leaves it out, the saved file has one line for a done one.
 
@@ -119,6 +120,12 @@ Plain JSON. A later event with the same `type` and `id` updates the earlier one:
 - A secret question from Codex is refused: Agent Board never handles passwords.
 - A question or a plan is shown as its card only, with no tool row. A `Write` whose old file cannot be compared (not text, too large) says `Replaces the whole file`.
 - Every `ask` gets exactly one `asked`. `output` is cut to its last 20,000 characters.
+
+## Send later, and the start page
+
+A page sends `send` with `later: {when, at?}`; `when`: `hour`, `tomorrow`, `reset` (`at` is the `resetsAt` of a limit of that agent used to 80% or more) or `time` (the host asks for HH:MM). The page never decides another time, and at most 7 days ahead. The message waits in the queue with `at`, and no other message waits for it. At its time it is sent, or joins the queue if the agent works. Found more than 2 minutes late (VS Code closed, computer asleep), after a switch of agent, or if it cannot leave, it gets `due` instead and waits for the user. A file `later-<id>-<time>` beside the conversations lets only one window send it. The workspace state `agentBoard.later` names the chats to open after a reload, once the extension is active.
+
+The start page asks `branches` and is answered `{type:'branches', usual, names}`; the `tasks` message has `from`, the usual one. `newTask` may carry `base` (one of the names) and `background: true`, which shows no chat and is answered `started`. The branch of another task is not offered.
 
 ## Helpers that go on without a turn
 
