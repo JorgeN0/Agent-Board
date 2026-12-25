@@ -715,7 +715,7 @@ body:has(.menu) .toasts { visibility: hidden; }
 }
 /* Pictures can still be pasted or dropped, and again the agent's name needs the room. */
 @media (max-width: 240px) {
-  #attach { display: none; }
+  #prompts { display: none; } /* The paperclip stays. */
 }
 /* The state stays readable to a screen reader, and as a tooltip on the dot. */
 @media (max-width: 460px) {
@@ -844,4 +844,5 @@ body.vscode-high-contrast .workplot, body.vscode-high-contrast-light .workplot {
 }
 /* Nothing is asked any more: this must be seen at a glance. */
 .composer[data-mode="all"] { border-color: var(--vscode-errorForeground); }
-.pick[data-mode="all"] { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
+.pick[data-mode="all"] { border-color: var(--vscode-errorForeground); }
+.pick[data-mode="all"], .menuitem[data-mode="all"] .itemlabel { color: var(--error-text); }

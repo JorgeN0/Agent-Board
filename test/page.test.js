@@ -3124,3 +3124,12 @@ test('a waiting message says when it goes, or that it was not sent', () => {
   assert.equal(rows[2].querySelector('.timing'), null);
   assert.equal(rows[0].querySelector('.words').textContent, '<b>x</b>');
 });
+
+test('a question can name its button, and the narrowest panel keeps the paperclip', () => {
+  const page = open();
+  page.host({ type: 'dialog', id: 'c', kind: 'input', title: 'Commit 2 files', value: 'fix-login', button: 'Commit' });
+  labelled(page, '.dialog button', 'Commit').click();
+  assert.deepEqual(page.last(), { type: 'dialog', id: 'c', value: 'fix-login' });
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../media/chat.css'), 'utf8');
+  assert.doesNotMatch(css, /#attach[^{]*\{[^}]*display: none/);
+});

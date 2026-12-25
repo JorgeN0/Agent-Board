@@ -163,7 +163,7 @@
         typed.set(id, box.value);
         return box.value;
       };
-      buttons.append(answers('primary', 'OK', send));
+      buttons.append(answers('primary', visible(message.button || 'OK'), send));
       body.append(box, error);
       shown.box = box;
       shown.send = send;
