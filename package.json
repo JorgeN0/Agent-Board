@@ -195,6 +195,27 @@
         "enablement": "workspaceFolderCount > 0"
       },
       {
+        "command": "agentBoard.cleanUp",
+        "title": "Clean Up Finished Tasks…",
+        "category": "Agent Board",
+        "icon": "$(clear-all)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.nextTask",
+        "title": "Next Task",
+        "category": "Agent Board",
+        "icon": "$(arrow-down)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "agentBoard.previousTask",
+        "title": "Previous Task",
+        "category": "Agent Board",
+        "icon": "$(arrow-up)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
         "command": "agentBoard.addToChat",
         "title": "Add to Chat",
         "category": "Agent Board",
@@ -416,6 +437,16 @@
         "command": "agentBoard.nextQuestion",
         "key": "alt+shift+q",
         "when": "agentBoard.ready && !terminalFocus"
+      },
+      {
+        "command": "agentBoard.nextTask",
+        "key": "alt+shift+j",
+        "when": "agentBoard.ready && focusedView == agentBoard.chat"
+      },
+      {
+        "command": "agentBoard.previousTask",
+        "key": "alt+shift+u",
+        "when": "agentBoard.ready && focusedView == agentBoard.chat"
       }
     ]
   },

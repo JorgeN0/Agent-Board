@@ -18,11 +18,11 @@ const ON_ROW = [
 ];
 // These ask which task when they are not run on a row, so they also work from the command palette.
 const ASKS = ['finish', 'removeTask', 'compare', 'openTerminal'];
-const ALONE = ['sideBySide', 'nextQuestion', 'usage', 'checksCommand', 'setupCommand'];
+const ALONE = ['sideBySide', 'nextQuestion', 'usage', 'checksCommand', 'setupCommand', 'cleanUp', 'nextTask', 'previousTask'];
 // What the list in the panel may run: on a task, and without one.
 const FROM_PANEL = [...ON_ROW, ...ASKS];
 const FROM_PANEL_ALONE = ['refresh', 'compare', 'usage', 'nextQuestion', 'toggleGroups', 'connect',
-  'checksCommand', 'setupCommand'];
+  'checksCommand', 'setupCommand', 'cleanUp'];
 
 function activate(context) {
   const notes = openNotes(context.globalState);
@@ -30,7 +30,7 @@ function activate(context) {
   const { titleOf, redraw, refresh } = board;
   const storage = path.join(context.globalStorageUri.fsPath, 'chats');
   tabs.setUp(storage);
-  const commands = createCommands({ notes, titleOf, storage, memory: context.globalState, alsoChanged: board.alsoChanged });
+  const commands = createCommands({ notes, titleOf, storage, memory: context.globalState, alsoChanged: board.alsoChanged, listOrder: board.order, rowOf: board.rowOf });
   const status = createStatus();
   const notify = notifier(titleOf);
 

@@ -35,10 +35,13 @@
   <section class="start" id="start" aria-labelledby="tasks-title" hidden>
     <div class="taskshead">
       <h2 id="tasks-title">Your tasks</h2>
+      <button type="button" class="quiet small" id="tasks-find" data-icon="search" title="Search your tasks" aria-label="Search your tasks" aria-expanded="false" aria-controls="tasks-filter"></button>
       <button type="button" class="quiet small" id="tasks-more" data-icon="more" title="Refresh, plan usage, connect" aria-label="More for the list" aria-haspopup="menu" aria-expanded="false"></button>
     </div>
     <section class="work" id="work" aria-label="Work of your agents" hidden></section>
+    <input type="text" id="tasks-filter" aria-label="Search your tasks" placeholder="Search your tasks" autocomplete="off" hidden>
     <div class="tasks" id="tasks">
+      <p class="muted welcome" id="tasks-none" role="status" hidden>No task matches</p>
       <p class="muted welcome" id="welcome" hidden>No tasks yet. Each task gets its own folder and branch, so agents never get in each other's way.</p>
       <p class="muted" id="tasks-message" hidden></p>
       <div id="tasklist"></div>

@@ -3472,3 +3472,18 @@ test('what the host tells of the work is what the page shows', async (t) => {
   assert.equal(others.length, 0);
   assert.equal(chip.getAttribute('aria-label'), `Claude: ${steps(page, 'claude')} steps in the last hour`);
 });
+
+test('a turn that ended with a question keeps it on the live line, without a badge, until the next message', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'I wonder');
+  await isIdle('claude', folder);
+  await lineIs(page, 'Asked: **Which one, `a` or "b"?**');
+  assert.equal(liveNow(page).kind, 'asked');
+  assert.equal(require('../lib/chat').waiting(), 0);
+  assert.equal(chatOf('claude', folder).status(), 'idle');
+  await page.tell({ type: 'send', text: 'slow please' });
+  await lineIs(page, 'Writing the answer');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  await until(() => liveNow(page).line === undefined, 'no line any more');
+});

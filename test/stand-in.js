@@ -303,6 +303,7 @@ function fakeChats() {
     waiting: () => [...all.values()].filter((c) => c.status() === 'needs you').length,
     showChat: (task, agent) => fake.calls.push(['showChat', agent, task.branch]),
     showStart: () => fake.calls.push(['showStart']),
+    currentFolder: () => fake.current,
     openConnect: () => fake.calls.push(['openConnect']),
     setBadge: () => {},
     available: () => ['claude', 'astra'],
