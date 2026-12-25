@@ -1003,6 +1003,20 @@ test('cleaning up removes only what was ticked and confirmed, and only what the 
   assert.equal(folderLock.isReserved(folderOf('done')), false);
 });
 
+test('removing a task forgets its "Reviewed" ticks, also when it is cleaned up', async (t) => {
+  const memory = new Map();
+  const { board, rowFor, folderOf } = await withTasks(t, ['x', 'y', 'kept'], { memory });
+  const marks = Object.fromEntries(['x', 'y', 'kept'].map((name) => [folderOf(name), [['a.txt', 'seen']]]));
+  memory.set('agentBoard.reviewed', marks);
+  const left = () => Object.keys(memory.get('agentBoard.reviewed'));
+
+  await board.run('removeTask', await rowFor('x'), 'Remove Folder and Branch');
+  assert.deepEqual(left(), [folderOf('y'), folderOf('kept')]);
+  await board.run('cleanUp', undefined, ['y'], 'Remove Folder and Branch');
+  assert.deepEqual(left(), [folderOf('kept')]);
+  assert.deepEqual(board.errors, []);
+});
+
 test('cleaning up says how many stay and why when nothing can be removed', async (t) => {
   const { board, chats, rowFor, folderOf } = await withTasks(t, ['dirty', 'ahead', 'busy']);
   write(folderOf('dirty'), 'x.txt', 'x\n');

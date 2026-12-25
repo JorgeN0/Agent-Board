@@ -24,7 +24,7 @@ The rules in CLAUDE.md apply everywhere.
 | `lib/later.js` | The times of "Send later" |
 | `lib/handover.js` | A conversation as text for the next agent |
 | `lib/prompts.js` | The saved prompts |
-| `lib/checks.js`, `lib/user-command.js` | The two commands of the user, see below |
+| `lib/checks.js`, `lib/user-command.js` | The commands of the user (checks, setup, app), see below |
 | `lib/folder-lock.js` | Says to other VS Code windows that an agent works in a folder |
 | `media/` | The page. `scripts.json` gives the order of its scripts: each uses those before it. `transcript.js` also runs in the host. `suggest.js`: the grey text and earlier messages. `activity.js`: the card of helpers and the line of the goal. `connected.js`: the connected tools |
 
@@ -282,7 +282,7 @@ All Git goes through `git()` in `lib/git-run.js`: a list of allowed forms, no sh
 
 ## Checks, and the setup of new tasks
 
-Two commands that the user typed (`lib/checks.js`). They are kept in global state by the path of the main folder. A page can only say "run the checks of this task", "stop" and "ask for the command"; no message carries a command.
+Two of the three commands that the user typed (`lib/checks.js`; the third is [Run app](#run-app)). They are kept in global state by the path of the main folder. A page can only say "run the checks of this task", "stop" and "ask for the command"; no message carries a command.
 
 - `lib/user-command.js` makes argument lists of the text, one command per line, and refuses what only a shell understands. Each command is spawned without a shell as the leader of a process group. Stop, the 30 minutes, closing VS Code and the end of the command itself end the whole group (`SIGTERM`, after 3 seconds `SIGKILL`). The last 20,000 characters of both streams are kept, without colour codes. A program that makes a group of its own is not reached.
 - The environment is that of other agents (`withoutKeys`).

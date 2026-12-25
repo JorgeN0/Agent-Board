@@ -131,6 +131,19 @@ test('JPEG when PNG stays too large; small ones and GIFs are not redrawn; broken
   assert.equal(thumbs(page), 3);
 });
 
+test('only a picture over 3.75 MB is made smaller, also one under the 5 MB that may be sent', async () => {
+  const page = open();
+  const drawn = drawing(page, { 'image/png': MB });
+  paste(page, [image({ name: 'fits.png', size: 3.75 * MB })]);
+  await settle();
+  assert.deepEqual(drawn, []);
+  assert.doesNotMatch(page.$('#thumbs').textContent, /Made smaller/);
+  paste(page, [image({ name: 'over.png', size: 3.75 * MB + 1 })]);
+  await settle();
+  assert.equal(drawn.length, 1);
+  assert.match(page.$('#thumbs').textContent, /Made smaller to fit/);
+});
+
 test('a task cannot start while its picture is being read', async () => {
   const page = createPage();
   page.host({ type: 'init', place: 'sideBar', key: '', events: [], about: {} });
