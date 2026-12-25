@@ -3472,3 +3472,176 @@ test('what the host tells of the work is what the page shows', async (t) => {
   assert.equal(others.length, 0);
   assert.equal(chip.getAttribute('aria-label'), `Claude: ${steps(page, 'claude')} steps in the last hour`);
 });
+
+// ---------------------------------------------------------------- Send later, and starting from the home page
+
+const later = require('../lib/later');
+
+/** The real clock plus `jump`, looked at often. */
+function clock(t) {
+  const real = Date.now;
+  const time = { jump: 0 };
+  t.mock.method(Date, 'now', () => real() + time.jump);
+  const { check } = later.timing;
+  later.timing.check = 20;
+  t.after(() => { later.timing.check = check; });
+  return time;
+}
+
+const times = (told, text) => told().split(`"${text}"`).length - 1;
+const HOUR = 3_600_000;
+
+test('a message set for later does not hold back others, and is sent once when its time comes', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'in a while', later: { when: 'hour' } });
+  const [item] = inQueue(page);
+  assert.ok(Math.abs(item.at - Date.now() - HOUR) < 5000);
+  await page.tell({ type: 'send', text: 'right away' });
+  await turnEnds(page, 2);
+  await isIdle('claude', folder);
+  await sleep(100);
+  assert.equal(times(told, 'in a while'), 0);
+  time.jump = HOUR;
+  await until(() => times(told, 'in a while'), 'the message');
+  await isIdle('claude', folder);
+  await sleep(100);
+  assert.equal(times(told, 'in a while'), 1);
+  assert.deepEqual(inQueue(page), []);
+});
+
+test('a time that was missed is not sent by itself; Send now sends it', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'slept through', later: { when: 'hour' } });
+  const [{ at, id }] = inQueue(page);
+  time.jump = HOUR + 3 * 60_000;
+  await until(() => inQueue(page)[0]?.due, 'the missed time');
+  assert.deepEqual([inQueue(page)[0].due, inQueue(page)[0].at], [at, undefined]);
+  await sleep(100);
+  assert.equal(times(told, 'slept through'), 0);
+  await page.tell({ type: 'queue', name: 'sendNow', id });
+  await until(() => times(told, 'slept through'), 'the message');
+});
+
+test('a time that comes while the agent works joins the normal queue', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'later on', later: { when: 'hour' } });
+  await page.tell({ type: 'send', text: 'run it' });
+  const ask = await until(() => transcript.openAsks(shown(page))[0], 'a question');
+  time.jump = HOUR;
+  await until(() => inQueue(page)[0] && !inQueue(page)[0].at, 'the queue');
+  assert.equal(inQueue(page)[0].due, undefined);
+  assert.equal(times(told, 'later on'), 0);
+  await page.tell({ type: 'answer', id: ask.id, choice: 'allow' });
+  await until(() => times(told, 'later on'), 'the message');
+  await isIdle('claude', folder);
+  assert.equal(times(told, 'later on'), 1);
+});
+
+test('a message set for later is kept over a reload, and goes without a page', async (t) => {
+  const time = clock(t);
+  const { board, folder, told, reload } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'after reload', later: { when: 'hour' } });
+  await reload();
+  await sleep(100);
+  assert.equal(times(told, 'after reload'), 0);
+  time.jump = HOUR;
+  await until(() => times(told, 'after reload'), 'the message');
+  await isIdle('claude', folder);
+  assert.equal(times(told, 'after reload'), 1);
+});
+
+test('closed at its time, or sent by another window: not sent from here', async (t) => {
+  const time = clock(t);
+  const { board, folder, told, reload, root } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'other window', later: { when: 'hour' } });
+  const [{ at, id }] = inQueue(page);
+  fs.writeFileSync(path.join(root, 'storage', 'chats', `later-${id}-${at}`), '');
+  time.jump = HOUR;
+  await until(() => !inQueue(page).length, 'the message leaving the queue');
+  await page.tell({ type: 'send', text: 'closed', later: { when: 'hour' } });
+  const after = await reload();
+  time.jump = 3 * HOUR;
+  after.focusChat();
+  await after.sideBar.tell({ type: 'ready' });
+  await until(() => chatOf('claude', folder).queue().some((one) => one.due), 'the missed time');
+  await sleep(100);
+  assert.deepEqual([times(told, 'other window'), times(told, 'closed')], [0, 0]);
+});
+
+test('a switch of agent and a new conversation never send or lose a message set for later', async (t) => {
+  const time = clock(t);
+  const { board, folder, told } = open(t);
+  const page = await oneTurn(board, folder);
+  await page.tell({ type: 'send', text: 'for claude only', later: { when: 'hour' } });
+  await switchTo(page, 'astra');
+  const [item] = shown(page).queue;
+  assert.ok(item.due && !item.at);
+  await page.tell({ type: 'send', text: 'still set', later: { when: 'hour' } });
+  board.answers = ['New Conversation'];
+  await page.tell({ type: 'action', name: 'newChat' });
+  assert.match(shown(page).entries.at(-1).text, /stays with the earlier conversation/);
+  time.jump = 2 * HOUR;
+  await sleep(100);
+  assert.deepEqual([times(told, 'for claude only'), times(told, 'still set')], [0, 0]);
+  const { listLogs } = require('../lib/chat-log');
+  assert.ok(listLogs(path.join(folder, '..', 'storage', 'chats'), { folder, agent: 'astra' }).length >= 1);
+});
+
+test('only an offered time counts, and a typed one is asked for in the panel', async (t) => {
+  clock(t);
+  const { board, folder } = open(t);
+  const page = await oneTurn(board, folder);
+  for (const choice of [{ when: 'reset', at: Date.now() + HOUR }, { when: 'yesterday' }, null, 'hour']) {
+    await page.tell({ type: 'send', text: 'forged', later: choice });
+    assert.match(board.errors.pop(), /cannot be chosen/);
+    assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, 'forged');
+  }
+  board.answers = [undefined];
+  await page.tell({ type: 'send', text: 'cancelled', later: { when: 'time' } });
+  assert.equal(page.posted.findLast((m) => m.type === 'notSent').text, 'cancelled');
+  assert.deepEqual(inQueue(page), []);
+  board.answers = ['23:59'];
+  await page.tell({ type: 'send', text: 'typed', later: { when: 'time' } });
+  assert.equal(new Date(inQueue(page)[0].at).getMinutes(), 59);
+  assert.equal(chatOf('claude', folder).isWaiting(), false);
+  assert.equal(chatOf('claude', folder).isHeld(), false);
+});
+
+test('the home page starts in the background from another branch, and only from one that is there', async (t) => {
+  const { board, main, root, told } = open(t);
+  run(main, 'checkout', '-q', '-b', 'other');
+  write(main, 'other.txt', 'x\n');
+  run(main, 'add', '-A');
+  run(main, 'commit', '-qm', 'other');
+  run(main, 'checkout', '-q', 'main');
+  board.focusChat();
+  const page = await startPage(board);
+  await page.tell({ type: 'branches', key: '' });
+  const offered = page.posted.findLast((m) => m.type === 'branches');
+  assert.deepEqual([offered.usual, [...offered.names].sort()], ['main', ['main', 'other']]);
+
+  const make = (more) => page.tell({ type: 'newTask', key: '', text: 'quietly', agents: ['claude'], options: {}, images: [], ...more });
+  await make({ background: true, base: 'gone' });
+  assert.match(board.errors.pop(), /branch "gone" is not there any more/);
+  assert.equal(page.posted.at(-1).type, 'notSent');
+  assert.equal(run(main, 'branch', '--list', 'claude/*'), '');
+
+  await make({ background: true, base: 'other' });
+  assert.deepEqual(board.errors, []);
+  assert.ok(page.posted.some((m) => m.type === 'started'));
+  assert.equal(page.posted.findLast((m) => m.type === 'init').key, '', 'the home page stays');
+  await until(() => told().includes('Task: quietly'), 'the message');
+  assert.equal(run(main, 'config', 'branch.claude/quietly.agentBoardBase'), 'other');
+  assert.ok(fs.existsSync(path.join(root, 'project-quietly', 'other.txt')));
+  // The branch of a task is not offered: a task from it could never be finished.
+  await page.tell({ type: 'branches', key: '' });
+  assert.ok(!page.posted.findLast((m) => m.type === 'branches').names.includes('claude/quietly'));
+});

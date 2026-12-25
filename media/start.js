@@ -19,6 +19,9 @@
     const input = byId('start-input');
     const go = byId('start-go');
     const short = byId('start-name');
+    const behind = byId('start-bg');
+    const branch = byId('start-branch');
+    const fromNote = byId('start-from');
     const attach = byId('start-attach');
     const note = byId('start-note');
     const group = byId('start-who');
@@ -36,6 +39,8 @@
     let options = { model: null, effort: null, mode: null };
     let pending = null; // What was picked before the page was made again, until the models are known.
     let sent = false; // A task is being made.
+    let usual = ''; // The branch new tasks start from.
+    let from = ''; // Another one that was picked for the next task only.
     let waiting = ''; // The agent that is being turned on.
     let scrolled = 0; // Where the list was.
 
@@ -85,11 +90,23 @@
     const fit = () => ui.grow(input);
 
     function enable() {
-      for (const control of [input, short, attach, several, ...['input', 'button', 'select'].flatMap((kind) => [...setup.querySelectorAll(kind)])]) control.disabled = sent;
+      for (const control of [input, short, attach, several, branch, ...['input', 'button', 'select'].flatMap((kind) => [...setup.querySelectorAll(kind)])]) control.disabled = sent;
       go.disabled = sent || !input.value.trim() || (isSeveral() && chosen().length < 2);
       go.title = sent ? 'Starting…' : 'Start the task';
       go.setAttribute('aria-label', go.title);
       short.hidden = !input.value.trim();
+      behind.hidden = short.hidden;
+      behind.disabled = go.disabled;
+    }
+
+    function drawBranch() {
+      branch.hidden = !usual;
+      if (from === usual) from = '';
+      const name = visible(from || usual);
+      branch.textContent = `From ${name}`;
+      branch.title = `The new task starts from the last commit on ${name}`;
+      fromNote.hidden = !from;
+      fromNote.textContent = from ? `To finish this task, the main folder has to be on ${name}.` : '';
     }
 
     /** A check box or radio button with its words. */
@@ -286,7 +303,8 @@
     });
     for (const [how, box] of Object.entries(hows)) box.addEventListener('change', () => choose({ together: how === 'together' }));
 
-    function start() {
+    /** `background`: the home page stays. */
+    function start(background) {
       const text = input.value.trim();
       const attached = images.message();
       const ids = chosen();
@@ -299,6 +317,8 @@
         ...(ids.length > 1 && Object.keys(models).length && { models }),
         ...(ids.length > 1 && who.together && { together: true, lead: leadOf(ids) }),
         ...(short.value.trim() && { name: short.value.trim() }),
+        ...(from && { base: from }),
+        ...(background && { background: true }),
         options: ids.length > 1 ? { ...options, model: null, effort: null } : options,
       });
     }
@@ -317,9 +337,28 @@
       }
       if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      if (!event.repeat) start();
+      if (!event.repeat) start(event.altKey);
     });
     go.addEventListener('click', (event) => { if (event.detail < 2) start(); });
+    behind.addEventListener('click', (event) => {
+      if (event.detail > 1) return;
+      start(true);
+      input.focus();
+    });
+    // Asked for on each press: branches come and go.
+    branch.addEventListener('click', () => post('branches'));
+
+    /** The next task goes to one agent again, from the usual branch. */
+    function done() {
+      sent = false;
+      from = '';
+      short.value = '';
+      draft.set('');
+      images.take('');
+      // Several would use several plans without a word.
+      if (isSeveral()) choose({ several: false });
+      drawBranch();
+    }
 
     return {
       input,
@@ -344,13 +383,37 @@
       hide() {
         if (!node.hidden) scrolled = list.scrollTop;
         node.hidden = true;
+        if (sent) done();
+      },
+      /** The task was started in the background: this page stays, ready for the next. */
+      started() {
         if (!sent) return;
-        sent = false;
-        short.value = '';
-        draft.set('');
-        images.take('');
-        // The next task goes to one agent again: several would use several plans without a word.
-        if (isSeveral()) choose({ several: false });
+        done();
+        input.value = '';
+        enable();
+        fit();
+        input.focus();
+      },
+      /** The branch new tasks start from today. */
+      usual(name) {
+        usual = typeof name === 'string' ? name : '';
+        drawBranch();
+      },
+      /** The answer to a press on the branch button. */
+      branches({ usual: now, names }) {
+        if (node.hidden || sent) return;
+        usual = now;
+        drawBranch();
+        const items = names.map((name) => ({
+          label: visible(name),
+          checked: name === (from || usual),
+          ...(name === usual && { detail: 'The main folder is on it' }),
+          run() {
+            from = name;
+            drawBranch();
+          },
+        }));
+        ui.menu(branch, byId('start-menu'), 'Start from', [{ title: 'Start from', items }], { search: items.length > 8 && 'Search branches' });
       },
       failed(text) {
         sent = false;

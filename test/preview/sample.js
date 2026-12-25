@@ -51,7 +51,9 @@
   const extra = {
     plan: { type: 'ask', id: 'p1', kind: 'plan', title: 'Plan', markdown: 'The fix:\n\n1. Find the handler\n2. Remove it\n\n- then run the tests', choices: [{ id: 'planAsk' }, { id: 'planEdits' }, { id: 'deny', label: 'Keep planning' }] },
     question: { type: 'ask', id: 'p2', kind: 'question', title: 'Questions', questions: [{ id: 'a', header: 'Tests', text: 'Which test runner?', options: [{ label: 'node:test', detail: 'Built in' }, { label: 'Jest' }] }, { id: 'b', text: 'Also run', multi: true, options: [{ label: 'The linter' }, { label: 'The type check' }] }], choices: [{ id: 'submit' }, { id: 'deny', label: 'Skip' }] },
-    queue: { type: 'queue', items: [{ id: '1', text: 'Also update the README when you are done', images: [] }] },
+    queue: { type: 'queue', items: [{ id: '1', text: 'Also update the README when you are done', images: [] },
+      { id: '2', text: 'Run the whole test suite once more', images: [], at: Date.now() + 2 * 86400000 },
+      { id: '3', text: 'Ask about the slow test', images: [], due: Date.now() - 3600000 }] },
   }[wanted];
   const about = {
     models: [{ id: 'default', label: 'Default', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'], defaultEffort: 'high', fast: { label: 'Fast', detail: 'Answers about 1.5 times as fast.' } }],
@@ -112,7 +114,7 @@
           const agent = Object.keys(names)[i % 4];
           working.push(task_(String(i), `another-task-${i}`, agent, 'working', { detail: '1 file changed', ...live('Sample', 'high', 'tool', `Read src/part-${i}.js`) }));
         }
-        send({ type: 'tasks', groups: wanted === 'none' ? [] : [
+        send({ type: 'tasks', from: 'main', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: needs },
           { id: 'working', title: 'Working', tasks: working },
           { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit', live: { model: 'Sample large', effort: 'high' } })] },
@@ -166,6 +168,15 @@
             box.dispatchEvent(new Event('input'));
           }
           const input = document.getElementById('input');
+          // ?open=typed|branches|later: a text in the box, the starting branches, the choices of "Send later".
+          if (['typed', 'branches', 'later'].includes(query.get('open'))) {
+            const box = document.getElementById(wanted === 'home' ? 'start-input' : 'input');
+            box.value = 'Fix the total in the shopping cart';
+            box.dispatchEvent(new Event('input'));
+          }
+          if (query.get('open') === 'branches') document.getElementById('start-branch').click();
+          if (query.get('open') === 'later') document.getElementById(window.innerWidth < 300 ? 'more' : 'later').click();
+          if (query.get('open') === 'later' && window.innerWidth < 300) document.querySelector('#head .menuitem').click();
           if (query.get('open') === 'model') document.getElementById(wanted === 'none' || wanted === 'home' ? 'start-model' : 'model').click();
           if (query.get('open') === 'more') document.getElementById('more').click();
           // ?open=hover shows the buttons of the messages.
@@ -192,6 +203,8 @@
         send({ type: 'turnDiff', key: message.key, id: message.id, path: message.path, diff });
       } else if (message.type === 'note') {
         send({ type: 'noted', seq: message.seq, name: message.name });
+      } else if (message.type === 'branches') {
+        send({ type: 'branches', usual: 'main', names: ['main', 'release/2.1', 'feature/a-branch-with-a-very-long-name-that-has-to-wrap', '<img src=x>'] });
       } else if (message.type === 'send') {
         send({ type: 'event', event: { type: 'user', text: message.text } });
       } else if (message.type === 'answer') {

@@ -41,6 +41,10 @@ Write what should be done and press Enter. The button in the box, such as **Clau
 
 Each task gets a branch and a folder of its own. "Fix login" given to Claude in a project called `shop` becomes the branch `claude/fix-login` in the folder `shop-fix-login`, beside `shop`.
 
+**Start in the background** (the button under the box, or Alt+Enter) starts the task and leaves you on this page, ready for the next one.
+
+A new task starts from the branch your main folder is on. **From main** above the box picks another one, for this task only. To finish such a task, the main folder has to be on that branch. The branches of other tasks are not offered.
+
 ### Saved prompts
 
 Above the box are buttons for things you ask often: **Write tests**, **Explain this code**, **Find bugs** and **Tidy up**. In a chat the same are behind the bookmark button under the message box. A click writes the text into the box, where you can finish it. Nothing is sent until you send it.
@@ -151,6 +155,7 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 - A command that can cost money beyond your plan, such as `/fast` or `/ultrareview`, is asked about first.
 - **Questions**: before an agent does something that needs permission, you see exactly what it wants, with buttons to allow or deny it. "Allow for this conversation" lasts until its program ends, so it may ask again later.
 - **Enter** sends, **Shift+Enter** makes a new line, **Esc** stops the agent. A message you send while it works waits above the box until it is done; you can change it, remove it or send it right away.
+- **Send later...** (the clock beside Send, or the **...** menu) sends the message in an hour, tomorrow at 9:00, at a time you type, or when a nearly full plan limit resets. At most 7 days ahead. It waits above the box. If VS Code was closed or the computer asleep at that time, it is not sent: it says so and waits for you. After you restart VS Code, open the Agent Board once so that it can send. If you hand the chat to another AI, it also waits for you.
 - Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
 - **Mode and model** are below the box. Every new chat starts in the mode that asks:
 

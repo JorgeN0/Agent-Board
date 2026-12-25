@@ -2876,3 +2876,74 @@ test('the plans are on one line with the fullest window of each, and a click ope
   assert.equal(again.$('#start-limits .usagefull').hidden, true);
   assert.equal(again.window.stored().usage, false);
 });
+
+test('the home page offers a starting branch for one task, as text', () => {
+  const page = start();
+  const branch = page.$('#start-branch');
+  assert.equal(branch.hidden, true);
+  page.host({ type: 'tasks', groups: [], from: 'main' });
+  assert.equal(branch.textContent, 'From main');
+  branch.click();
+  assert.deepEqual(page.last(), { type: 'branches', key: '' });
+  page.host({ type: 'branches', usual: 'main', names: ['main', '<img src=x>\u202E'] });
+  const items = page.$$('#start-menu .menuitem');
+  assert.equal(items.length, 2);
+  items[1].click();
+  assert.equal(branch.textContent, 'From <img src=x>\\u202E');
+  assert.match(page.$('#start-from').textContent, /main folder has to be on/);
+  sendHome(page);
+  assert.equal(page.last().base, '<img src=x>\u202E');
+  page.host({ type: 'init', place: 'sideBar', key: 'k', task, events: [] });
+  assert.equal(branch.textContent, 'From main', 'not remembered');
+});
+
+test('Alt+Enter and its button start in the background, and the box is then empty', () => {
+  const page = start();
+  const [input, behind] = [page.$('#start-input'), page.$('#start-bg')];
+  assert.equal(behind.hidden, true);
+  page.type('One', input);
+  assert.equal(behind.hidden, false);
+  page.key('Enter', { altKey: true }, input);
+  assert.deepEqual([page.last().background, page.last().text], [true, 'One']);
+  page.host({ type: 'started' });
+  assert.deepEqual([input.value, input.disabled, page.document.activeElement], ['', false, input]);
+  page.type('Two', input);
+  behind.click();
+  assert.deepEqual([page.last().background, page.last().text], [true, 'Two']);
+  page.host({ type: 'started' });
+  page.type('Three', input);
+  page.key('Enter', {}, input);
+  assert.equal(page.last().background, undefined);
+});
+
+test('Send later offers an hour, a nearly full limit, tomorrow and a typed time', () => {
+  const soon = Date.now() + 3_600_000;
+  const page = open({ limits: { claude: { windows: [{ label: '5 hours', usedPercent: 91, resetsAt: soon }, { label: '7 days', usedPercent: 10, resetsAt: soon }] } } });
+  const button = page.$('#later');
+  assert.equal(button.hidden, true);
+  page.type('Do it', page.$('#input'));
+  assert.equal(button.hidden, false);
+  button.click();
+  const items = page.$$('#popup .menuitem');
+  assert.equal(items.length, 4);
+  assert.match(items[1].textContent, /^When the 5h limit resets \(/);
+  items[1].click();
+  assert.deepEqual(page.last(), { type: 'send', key: 'k', text: 'Do it', images: [], later: { when: 'reset', at: soon } });
+  assert.equal(page.$('#input').value, '');
+  page.host({ type: 'notSent', key: 'k', text: 'Do it' });
+  assert.equal(page.$('#input').value, 'Do it');
+});
+
+test('a waiting message says when it goes, or that it was not sent', () => {
+  const page = open();
+  page.event({ type: 'queue', items: [
+    { id: '1', text: '<b>x</b>', at: Date.now() + 3 * 86_400_000 },
+    { id: '2', text: 'y', due: Date.now() - 1000 },
+    { id: '3', text: 'z' },
+  ] });
+  const rows = page.$$('#queue li');
+  assert.match(rows[0].querySelector('.timing').textContent, /^Sends .+ at /);
+  assert.match(rows[1].querySelector('.timing').textContent, /^Was due .+, not sent$/);
+  assert.equal(rows[2].querySelector('.timing'), null);
+  assert.equal(rows[0].querySelector('.words').textContent, '<b>x</b>');
+});

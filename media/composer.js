@@ -167,6 +167,8 @@
       words.title = words.textContent;
       row.append(words);
       if (count) row.append(h('span', 'muted', count === 1 ? '1 image' : `${count} images`));
+      if (item.at) row.append(h('span', 'timing muted', `Sends ${ui.clock(item.at, true)}`));
+      else if (item.due) row.append(h('span', 'timing', `${item.due > Date.now() ? 'Was set for' : 'Was due'} ${ui.clock(item.due)}, not sent`));
       const act = (name) => () => post('queue', { name, id: item.id });
       const which = `waiting message ${i + 1}`;
       row.append(
@@ -183,6 +185,15 @@
     const date = new Date(time);
     const clock = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return time - Date.now() < 86_400_000 ? clock : `${date.toLocaleDateString([], { weekday: 'short' })} ${clock}`;
+  }
+
+  /** "14:30", with the day unless it is today. `isSaid`: as part of "Sends …". */
+  function clock(time, isSaid) {
+    const date = new Date(time);
+    const hour = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (date.toDateString() === new Date().toDateString()) return isSaid ? `at ${hour}` : hour;
+    const day = date.toLocaleDateString([], { weekday: 'short' });
+    return isSaid ? `${day} at ${hour}` : `${day} ${hour}`;
   }
 
   const usageLines = new WeakMap(); // node -> its line and what the line opens
@@ -338,5 +349,5 @@
     };
   }
 
-  Object.assign(ui, { suggestions, drawQueue, drawLimits, contextMeter });
+  Object.assign(ui, { clock, suggestions, drawQueue, drawLimits, contextMeter });
 })();
