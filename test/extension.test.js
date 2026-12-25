@@ -575,6 +575,7 @@ test('Finish Task merges after a yes, then removes only after a second yes that 
   assert.equal(question.cancel, 'Keep Them');
   assert.match(question.detail, /\.env/);
   assert.match(question.detail, /and 7 more/);
+  assert.doesNotMatch(question.detail, /send later/);
   assert.equal(question.detail.split('\n').filter((line) => /\.log$|^\.env$|^node_modules\/$/.test(line)).length, 15);
   assert.equal((await board.items())[0].merged, true);
 
@@ -582,8 +583,9 @@ test('Finish Task merges after a yes, then removes only after a second yes that 
   await board.run('removeTask', await rowFor('x'), undefined);
   assert.ok(fs.existsSync(folder));
   assert.deepEqual(chats.calls, [], 'a closed dialog ends no program');
-  chats.add((await rowFor('x')).task, 'claude');
+  chats.add((await rowFor('x')).task, 'claude', { later: 1 });
   await board.run('removeTask', await rowFor('x'), 'Remove Folder and Branch');
+  assert.match(board.asked.at(-1).detail, /\n1 message set to send later is dropped too\.\n/);
   assert.deepEqual(board.errors, []);
   assert.deepEqual(chats.calls, [['endTask', folder]]);
   assert.equal(fs.existsSync(folder), false);
@@ -969,6 +971,9 @@ test('cleaning up removes only what was ticked and confirmed, and only what the 
   commitAll(folderOf('done'), 'ignore');
   run(main, 'merge', '-q', 'claude/done');
   write(folderOf('done'), '.env', 'secret\n');
+  const { task } = await rowFor('other');
+  chats.add(task, 'claude', { later: 2 });
+  chats.add(task, 'astra', { later: 1 }, true);
 
   await board.run('cleanUp', undefined, undefined);
   const list = board.asked.at(-1);
@@ -981,6 +986,8 @@ test('cleaning up removes only what was ticked and confirmed, and only what the 
   assert.equal(question.cancel, 'Keep Them');
   for (const part of [folderOf('done'), folderOf('other'), 'claude/done', 'claude/other', '.env']) assert.ok(question.detail.includes(part), part);
   assert.ok(!question.detail.includes(folderOf('kept')));
+  assert.ok(question.detail.includes('claude/other\n3 messages set to send later are dropped too.\n'));
+  assert.equal(question.detail.match(/send later/g).length, 1);
   assert.ok(fs.existsSync(folderOf('done')) && fs.existsSync(folderOf('other')));
   assert.equal(chats.calls.filter(([name]) => name === 'endTask').length, 0);
 

@@ -2,7 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { typedTime, offeredTime, MAX_AHEAD } = require('../lib/later');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { removeOldClaims, typedTime, offeredTime, MAX_AHEAD } = require('../lib/later');
 
 const at = (day, hours, minutes) => new Date(2026, 0, day, hours, minutes).getTime();
 const NOW = at(5, 14, 0);
@@ -25,4 +28,19 @@ test('only an offered choice gives a time, and a reset only of a limit that is n
     { when: 'reset' }, { when: 'now' }, { at: soon }, undefined]) {
     assert.equal(offeredTime(choice, NOW, windows), undefined, JSON.stringify(choice));
   }
+});
+
+test('claim files older than 8 days go; fresh ones and other names stay', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'later-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const DAY = 24 * 3_600_000;
+  const id = '01234567-89ab-cdef-0123-456789abcdef';
+  const old = `later-${id}-${NOW - 9 * DAY}`;
+  const kept = [`later-${id}-${NOW - 7 * DAY}`, `later-${id}-${NOW + DAY}`, `${old}.json`, `x-${old}`, 'later-abc-1', 'chat.json'];
+  for (const name of [old, ...kept]) fs.writeFileSync(path.join(dir, name), '');
+  const folder = `later-${id}-1`;
+  fs.mkdirSync(path.join(dir, folder));
+  removeOldClaims(dir, NOW);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [...kept, folder].sort());
+  removeOldClaims(path.join(dir, 'missing'), NOW);
 });
