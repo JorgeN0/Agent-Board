@@ -401,7 +401,13 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px; }
 .thumbs img { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: var(--radius-s); border: 1px solid var(--line); }
-.thumb { display: inline-flex; align-items: flex-start; }
+.thumb { display: inline-grid; grid-template-columns: auto auto; align-content: start; align-items: start; justify-content: start; }
+.thumb .view { padding: 0; cursor: zoom-in; }
+.thumb .reading { display: grid; place-items: center; min-width: 48px; min-height: 48px; font-size: var(--text-s); }
+.thumb .madesmall { grid-column: 1 / -1; width: min-content; min-width: 100%; font-size: var(--text-s); line-height: 1.3; }
+.backdrop.viewer { flex-direction: column; gap: 8px; cursor: zoom-out; background: rgba(0, 0, 0, .9); }
+.viewer img { flex: 0 1 auto; min-height: 0; max-width: 100%; object-fit: contain; }
+.viewer button { flex: none; }
 .refused { flex: none; margin: 4px 4px 0; font-size: var(--text-s); color: var(--warn-text); overflow-wrap: anywhere; }
 
 /* Menus open above the message box, or in place, so they never stick out to the side. */

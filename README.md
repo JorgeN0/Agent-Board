@@ -156,7 +156,7 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 - A command that can cost money beyond your plan, such as `/fast` or `/ultrareview`, is asked about first.
 - **Questions**: before an agent does something that needs permission, you see exactly what it wants, with buttons to allow or deny it. "Allow for this conversation" lasts until its program ends, so it may ask again later.
 - **Enter** sends, **Shift+Enter** makes a new line, **Esc** stops the agent. A message you send while it works waits above the box until it is done; you can change it, remove it or send it right away.
-- Type **/** for commands and **@** for files. Paste or drop pictures into the box. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
+- Type **/** for commands and **@** for files. To send a screenshot, press **Ctrl+V** (on a Mac, Cmd+V), drop the file on the panel, or use the paperclip. If VS Code opens a dropped file instead, hold Shift while you drop it. A picture that is too large is made smaller, and a click on its small copy shows it large. To add code, select it in the editor and use **Add to Chat** from the right-click menu.
 - **Mode and model** are below the box. Every new chat starts in the mode that asks:
 
 | Mode | Claude | Codex |

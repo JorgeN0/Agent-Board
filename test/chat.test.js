@@ -3674,3 +3674,47 @@ test('a turn that ended with a question keeps it on the live line, without a bad
   await isIdle('claude', folder);
   await until(() => liveNow(page).line === undefined, 'no line any more');
 });
+
+// ---------------------------------------------------------------------------------------------
+// Pictures on every way to an agent
+
+const SHOT = [{ name: 'shot.png', mime: 'image/png', data: PNG }];
+
+test('an agent that takes no pictures says so before a message is in the conversation, and gives it back', async (t) => {
+  const blind = { models: [{ id: 'm', label: 'm', images: false }], modes: [], commands: [] };
+  process.env.CODEX_FAKE_BLIND = '1';
+  t.after(() => delete process.env.CODEX_FAKE_BLIND);
+  const { board, folder, told } = open(t, undefined, { global: new Map([['agentBoard.about', { astra: blind }]]) });
+  const page = await oneTurn(board, folder);
+  await switchTo(page, 'astra');
+  const before = userEvents(page).length;
+  await page.tell({ type: 'send', text: 'look', images: SHOT });
+  assert.match(board.errors.at(-1), /Codex cannot look at images/);
+  assert.equal(aboutChat(page).at(-1).type, 'notSent');
+  assert.equal(userEvents(page).length, before);
+  assert.doesNotMatch(told(), /localImage|turn\/start/);
+});
+
+test('a new task whose agent opens in a terminal tab refuses pictures before anything is made', async (t) => {
+  const { board, main } = open(t, { openIn: 'terminal' });
+  const page = await startPage(board);
+  await page.tell({ type: 'newTask', key: '', text: 'look', agents: ['claude'], images: SHOT });
+  assert.match(board.errors.at(-1), /terminal tab, which takes no pictures/);
+  assert.equal(aboutChat(page).at(-1).type, 'notSent');
+  assert.equal(run(main, 'branch', '--list', '*/*'), '');
+});
+
+test('a picture goes along with a queued message and with the first one after a switch', async (t) => {
+  const { board, folder, told } = open(t);
+  const page = await newTask(board, 'Claude', 'slow please');
+  await until(() => page.events('text').length, 'the first word');
+  await page.tell({ type: 'send', text: 'and this', images: SHOT });
+  assert.equal(lastEvent(page, 'queue').items[0].images.length, 1);
+  await page.tell({ type: 'queue', name: 'sendNow', id: lastEvent(page, 'queue').items[0].id });
+  await until(() => /"type":"image"/.test(told()), 'the picture for Claude');
+  await page.tell({ type: 'stop' });
+  await isIdle('claude', folder);
+  await switchTo(page, 'astra');
+  await page.tell({ type: 'send', text: 'your turn', images: SHOT });
+  await until(() => /"localImage"/.test(told()), 'the picture for Codex');
+});

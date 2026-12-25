@@ -54,7 +54,7 @@
 
     const images = ui.attachments({
       thumbs: byId('start-thumbs'), refused: byId('start-refused'), attach,
-      file: byId('start-file'), target: node, allowed: () => true, changed: () => {},
+      file: byId('start-file'), when: () => !node.hidden, allowed: () => true, changed: () => enable(),
     });
     const picks = ui.pickers({
       model: byId('start-model'), mode: byId('start-mode'), effort: byId('start-effort'), container: byId('start-menu'),
@@ -86,7 +86,7 @@
 
     function enable() {
       for (const control of [input, short, attach, several, ...['input', 'button', 'select'].flatMap((kind) => [...setup.querySelectorAll(kind)])]) control.disabled = sent;
-      go.disabled = sent || !input.value.trim() || (isSeveral() && chosen().length < 2);
+      go.disabled = sent || !input.value.trim() || images.isReading() || (isSeveral() && chosen().length < 2);
       go.title = sent ? 'Starting…' : 'Start the task';
       go.setAttribute('aria-label', go.title);
       short.hidden = !input.value.trim();

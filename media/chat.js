@@ -125,10 +125,12 @@
       send.setAttribute('aria-label', action);
       send.title = stop ? 'Stop (Esc)' : 'Send (Enter)';
     }
-    send.disabled = !stop && (!text || !!switching);
+    send.disabled = !stop && (!text || !!switching || images.isReading());
 
     byId('hint').textContent = state.ended ? `${task.agentLabel}'s program has stopped. A message starts it again.`
-      : !text && images.count() ? 'Write a few words to go with the images.'
+      : images.isReading() ? 'Reading the picture…'
+        : images.count() && !canSee() ? 'This model cannot look at images.'
+        : !text && images.count() ? 'Write a few words to go with the images.'
         : background ? (text ? 'Enter to send · Esc to stop' : 'Helpers are still at work · Esc to stop')
           : !state.busy ? 'Enter to send · Shift+Enter for a new line'
             : text ? 'Will be queued until this turn ends · Esc to stop' : 'Esc to stop';
@@ -197,6 +199,7 @@
     const isBack = !message.task && task !== NO_TASK; // From a chat to the home page.
     if (message.key !== ui.key) { // The same page is also drawn again, as news arrives.
       ui.closeMenu();
+      ui.closePicture();
       ghost.changed(); // What was put away belongs to the chat that goes.
     }
     clearTimeout(switching);
@@ -312,10 +315,12 @@
 
   const action = (name) => post('action', { name });
 
+  const canSee = () => about[task.agent]?.images !== false
+    && ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false;
   const images = ui.attachments({
     thumbs: byId('thumbs'), refused: byId('refused'), attach: byId('attach'), file: byId('picker'),
-    target: byId('composer'),
-    allowed: () => ui.modelFor(about[task.agent]?.models, state.options || {})?.images !== false,
+    when: () => task !== NO_TASK,
+    allowed: canSee,
     changed: () => drawChrome(),
   });
   function endSwitching() {

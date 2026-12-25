@@ -117,7 +117,7 @@
         ...(event.style && { style: event.style }),
       };
     } else if (type === 'about') {
-      state.about = { models: event.models, modes: event.modes, commands: event.commands, styles: event.styles, can: event.can };
+      state.about = { models: event.models, modes: event.modes, commands: event.commands, styles: event.styles, can: event.can, images: event.images };
     } else if (type === 'limits') {
       state.limits = { windows: event.windows, note: event.note, at: event.at };
     } else if (type === 'queue') {
