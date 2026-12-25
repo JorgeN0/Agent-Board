@@ -206,8 +206,9 @@ Host to page:
 | `{type:'tasks', groups:[{id, title, tasks:[...]}], message?}` | The list. A task is `{id, name, branch, agent, agentLabel, state, detail, current?, pinned?, done?, unread?, busy?, merged?, team?, also?}`; `state` is `needs`, `working`, `ready`, `idle` or `done`. `also` says which other tasks changed the same files (`also in "dark-mode"`); the files are named in `hint`. `message` says why there is no list |
 | `{type:'live', tasks:[{id, live}]}` | What changed of `live`, see below. At most one a second: the first at once, the last never lost |
 | `{type:'work', now, isAll, minutes, hours, busy}` | How much each agent did, see below |
-| `{type:'changes', id, title, detail?, files:[{path, status, note?}]}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff |
-| `{type:'fileDiff', id, path, diff?, note?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
+| `{type:'changes', id, title, detail?, files:[{path, status, note?, reviewed?}], uncommitted?:{detail, files}}` | Show these changes over the conversation. `status`: `A`, `M`, `D`. A file with a `note` has no diff. `uncommitted`, only for the changes of one task, is what is not committed (compared with HEAD); with it the page has the switch, the ticks and, when it has files, Commit... |
+| `{type:'reviewed', id, path, head, on}` | The same file in the other list is ticked or not |
+| `{type:'fileDiff', id, path, head?, diff?, note?, reviewable?, reviewed?}` | The answer to `fileDiff`: a unified diff without file headers, or why there is none |
 
 Page to host:
 
@@ -216,7 +217,9 @@ Page to host:
 | `{type:'dialog', id, value}` | The `id` of a button or item, a list of them with `many`, the text, or `null` for Cancel and Escape |
 | `{type:'toast', id}` | Its button was pressed |
 | `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`, `runChecks`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion`, `checksCommand`, `setupCommand`, `cleanUp` |
-| `{type:'fileDiff', id, path}` | A file was unfolded |
+| `{type:'fileDiff', id, path, head?}` | A file was unfolded; `head`: in the list of what is not committed. The answer has `diff` or `note`, and `reviewable` and `reviewed` when the file can be ticked |
+| `{type:'reviewed', id, path, head, on}` | Tick or untick "Reviewed". Only counts for a file the page was sent the lines of; the mark is for that content |
+| `{type:'commit', id}` | Commit what the view shows. The host asks for the message, and refuses and sends a new view when the branch, HEAD or a file is no longer the same |
 | `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
 | `{type:'changesClosed', id}` | Back to the conversation |
 

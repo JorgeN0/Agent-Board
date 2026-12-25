@@ -3008,3 +3008,45 @@ test('a list to tick can say on its button what comes next, and has no limit lin
   assert.equal(page.$('.limitline'), null);
   assert.equal(labelled(page, '.dialog button', 'Next').disabled, true);
 });
+
+test('changes: the switch, the tests last, reviewed ticks and the commit button', () => {
+  const page = open();
+  const files = [{ path: 'test/a.js', status: 'M' }, { path: HOSTILE, status: 'M', reviewed: true }, { path: 'b.js', status: 'A' }, { path: 'p.png', status: 'D', note: 'Not a text file.' }];
+  const changes = { type: 'changes', id: 'c', title: 'Changes: x', files, uncommitted: { detail: '1 file', files: [{ path: 'b.js', status: 'A' }] } };
+  page.host(changes);
+  assert.equal(page.$('#changes-all').textContent, 'All changes 4');
+  assert.equal(page.$('#changes-head').textContent, 'Not committed 1');
+  assert.deepEqual(page.$$('#changes-files li').map((li) => (li.querySelector('h3') || li.querySelector('.filepath')).textContent),
+    [HOSTILE, 'b.js', 'p.png', 'Tests', 'test/a.js']);
+  assert.equal(page.$('#changes-reviewed').textContent, '1 of 3 reviewed');
+  // The first one that is not reviewed is opened, and only what has been seen can be ticked.
+  assert.deepEqual(page.last(), { type: 'fileDiff', id: 'c', path: 'b.js' });
+  const tick = () => page.$$('.reviewed input')[1];
+  assert.equal(tick().disabled, true);
+  page.host({ type: 'fileDiff', id: 'c', path: 'b.js', diff: '+x\n', reviewable: true, reviewed: false });
+  assert.equal(tick().disabled, false);
+  tick().checked = true;
+  tick().dispatch('change');
+  assert.deepEqual(page.last(), { type: 'reviewed', id: 'c', path: 'b.js', head: false, on: true });
+  assert.equal(page.$('#changes-reviewed').textContent, '2 of 3 reviewed');
+  assert.equal(page.$$('.changed .toggle')[1].getAttribute('aria-expanded'), 'false');
+  page.host({ type: 'reviewed', id: 'old', path: 'b.js', head: false, on: false });
+  assert.equal(tick().checked, true);
+
+  page.$('#changes-head').click();
+  assert.equal(page.$('#changes-head').getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(page.$$('#changes-files li').length, 1);
+  assert.deepEqual(page.last(), { type: 'fileDiff', id: 'c', path: 'b.js', head: true });
+  page.$('#changes-commit').click();
+  assert.deepEqual(page.last(), { type: 'commit', id: 'c' });
+
+  // The same task after a commit: nothing left to commit, and no button.
+  page.host({ ...changes, id: 'd', uncommitted: { detail: 'Everything is committed.', files: [] } });
+  assert.equal(page.$('#changes-commit').hidden, true);
+  assert.equal(page.$('#changes-all').getAttribute('aria-pressed'), 'true');
+  // A comparison has none of this.
+  page.host({ type: 'changes', id: 'e', title: 'Compare', files });
+  assert.equal(page.$('#changes-bar').hidden, true);
+  assert.equal(page.$$('.reviewed').length, 0);
+  assert.equal(page.$$('img').length, 0);
+});

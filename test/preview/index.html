@@ -171,6 +171,14 @@
       <h2 id="changes-title"></h2>
       <button type="button" class="quiet" id="changes-open">Open in the editor</button>
     </div>
+    <div class="changesbar" id="changes-bar" hidden>
+      <div class="segments" id="changes-which" role="group" aria-label="Which changes">
+        <button type="button" class="secondary small" id="changes-all"></button>
+        <button type="button" class="secondary small" id="changes-head"></button>
+      </div>
+      <button type="button" class="primary" id="changes-commit">Commit...</button>
+    </div>
+    <p class="muted" id="changes-reviewed" role="status" hidden></p>
     <p class="muted" id="changes-detail" hidden></p>
     <input type="text" id="changes-filter" placeholder="Type to filter the files" aria-label="Filter the files" hidden>
     <ul id="changes-files"></ul>

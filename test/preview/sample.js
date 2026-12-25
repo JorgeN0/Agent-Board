@@ -149,6 +149,7 @@
           pick: { kind: 'pick', title: 'Which tasks should be side by side?', many: true, most: 4, items: Array.from({ length: 10 }, (_, i) => ({ id: String(i), label: `task-${i}`, detail: 'claude' })) },
           commands: { kind: 'input', title: 'Checks: the command', lines: true, value: 'npm test\ncargo test', detail: '"Run checks" runs it in the folder of a task. It runs on this computer, in the task\'s folder, with your rights, and it also runs what an AI wrote there.\n\nOne command per line, without a shell (Shift+Enter for a new line). Leave empty to have none.\n\nThe text in the box is a suggestion from the files of this project. It is used only if you press OK.' },
           cleanup: { kind: 'pick', title: 'Clean up finished tasks', many: true, button: 'Next', detail: '3 tasks cannot be removed now: 2 not merged yet, 1 with changes not committed.', items: [{ id: '0', label: 'typo', detail: 'codex/typo' }, { id: '1', label: 'shopping-cart-total-is-wrong-again', detail: 'claude/shopping-cart-total-is-wrong-again' }] },
+          commit: { kind: 'input', title: 'Commit 2 files', value: 'fix-login', detail: 'All 2 files that are not committed go into the branch "claude/fix-login". Nothing is uploaded by Agent Board. Type the message.\n\nWarning: these new files may hold passwords or keys:\n.env\n\nThe project\'s Git hooks run too: pre-commit.' },
           input: { kind: 'input', title: 'New name for the task', value: 'fix-login', error: 'A task with this name is already there.' },
         };
         if (dialogs[query.get('dialog')]) send({ type: 'dialog', id: 'd', ...dialogs[query.get('dialog')] });
@@ -159,8 +160,9 @@
         }
         if (query.get('changes')) {
           send({ type: 'changes', id: 'c', title: 'fix-login', detail: 'Compared with main', notes: { of: 'sample', agent: 'Claude' }, files: [
-            { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }] });
-          send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff });
+            { path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: 'test/login.test.js', status: 'A' }, { path: 'src/login.js', status: 'M', reviewed: true }, { path: 'logo.png', status: 'D', note: 'Not a text file.' }],
+            uncommitted: { detail: '2 files', files: [{ path: 'src/components/forms/login/submit-handler.js', status: 'M' }, { path: '.env', status: 'A' }] } });
+          send({ type: 'fileDiff', id: 'c', path: 'src/components/forms/login/submit-handler.js', diff, reviewable: true });
         }
         // ?open=model or ?open=slash shows that menu.
         setTimeout(() => {
@@ -172,6 +174,7 @@
             find.dispatchEvent(new Event('input'));
           }
           if (query.get('open') === 'list') document.getElementById('tasks-more').click();
+          if (query.get('open') === 'head') document.getElementById('changes-head').click();
           if (query.get('open') === 'task') document.querySelector('.taskline button.small').click();
           if (query.get('open') === 'compare') {
             document.getElementById('start-several').click();
