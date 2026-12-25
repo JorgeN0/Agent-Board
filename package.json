@@ -6,6 +6,10 @@
   "publisher": "local",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JorgeN0/Agent-Board.git"
+  },
   "engines": {
     "vscode": "^1.151.0"
   },
