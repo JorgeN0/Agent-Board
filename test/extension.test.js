@@ -931,7 +931,7 @@ test('removing a task closes only the plain terminals that are known to be idle'
 
 test('the keys are ones VS Code does not use', () => {
   // Checked against the defaults of the installed VS Code, on all three systems.
-  assert.deepEqual(manifest.contributes.keybindings.map((k) => k.key), ['alt+shift+k', 'alt+shift+n', 'alt+shift+q']);
+  assert.deepEqual(manifest.contributes.keybindings.map((k) => k.key), ['alt+shift+k', 'alt+shift+n', 'alt+shift+q', 'alt+shift+j', 'alt+shift+u']);
 });
 
 test('there is one view, and its page may run what is not about a task', async (t) => {
@@ -958,4 +958,80 @@ test('the manifest keeps the promises made in the README', () => {
   const board = start(undefined);
   assert.deepEqual(Object.keys(board.commands).sort(), manifest.contributes.commands.map((c) => c.command).sort());
   for (const command of manifest.contributes.commands) assert.match(command.icon, /^\$\(.+\)$/, command.command);
+});
+
+test('cleaning up removes only what was ticked and confirmed, and only what the removal allows', async (t) => {
+  const { main, board, chats, rowFor, folderOf } = await withTasks(t, ['done', 'other', 'dirty', 'ahead', 'busy', 'kept']);
+  write(folderOf('dirty'), 'x.txt', 'x\n');
+  work(folderOf('ahead'));
+  chats.add((await rowFor('busy')).task, 'claude', { status: 'working' });
+  write(folderOf('done'), '.gitignore', '.env\n');
+  commitAll(folderOf('done'), 'ignore');
+  run(main, 'merge', '-q', 'claude/done');
+  write(folderOf('done'), '.env', 'secret\n');
+
+  await board.run('cleanUp', undefined, undefined);
+  const list = board.asked.at(-1);
+  assert.deepEqual([...list.labels].sort(), ['done', 'kept', 'other']);
+  assert.ok(fs.existsSync(folderOf('done')), 'closed: nothing happens');
+
+  await board.run('cleanUp', undefined, ['done', 'other'], undefined);
+  const question = board.asked.at(-1);
+  assert.deepEqual(question.danger, ['Remove Folders and Branches']);
+  assert.equal(question.cancel, 'Keep Them');
+  for (const part of [folderOf('done'), folderOf('other'), 'claude/done', 'claude/other', '.env']) assert.ok(question.detail.includes(part), part);
+  assert.ok(!question.detail.includes(folderOf('kept')));
+  assert.ok(fs.existsSync(folderOf('done')) && fs.existsSync(folderOf('other')));
+  assert.equal(chats.calls.filter(([name]) => name === 'endTask').length, 0);
+
+  // One changes while the question is open: it stays and is named, the other goes.
+  const dialogs = require('../lib/dialogs');
+  const ask = dialogs.confirm;
+  dialogs.confirm = async (...args) => {
+    const chosen = await ask(...args);
+    write(folderOf('done'), 'late.txt', 'late\n');
+    return chosen;
+  };
+  await board.run('cleanUp', undefined, ['done', 'other'], 'Remove Folders and Branches');
+  dialogs.confirm = ask;
+  assert.equal(fs.existsSync(folderOf('other')), false);
+  assert.equal(run(main, 'branch', '--list', 'claude/other'), '');
+  assert.ok(fs.existsSync(folderOf('done')) && fs.existsSync(path.join(folderOf('done'), '.env')));
+  assert.equal(board.errors.length, 1);
+  assert.match(board.errors[0], /^"done" was not removed\. .*not committed/);
+  for (const name of ['dirty', 'ahead', 'busy', 'kept']) assert.ok(fs.existsSync(folderOf(name)), name);
+  assert.equal(folderLock.isReserved(folderOf('done')), false);
+});
+
+test('cleaning up says how many stay and why when nothing can be removed', async (t) => {
+  const { board, chats, rowFor, folderOf } = await withTasks(t, ['dirty', 'ahead', 'busy']);
+  write(folderOf('dirty'), 'x.txt', 'x\n');
+  work(folderOf('ahead'));
+  chats.add((await rowFor('busy')).task, 'claude', { status: 'working' });
+  await board.run('cleanUp', undefined, undefined);
+  assert.deepEqual(board.errors, []);
+  const said = board.asked.at(-1);
+  assert.equal(said.message, 'No task can be removed now.');
+  assert.match(said.detail, /^3 tasks cannot be removed now: /);
+  for (const part of ['1 with changes not committed', '1 not merged yet', '1 with an agent or command at work']) assert.ok(said.detail.includes(part), said.detail);
+});
+
+test('next and previous task open the neighbours in the list, and go round', async (t) => {
+  const { board, chats } = await withTasks(t, ['a', 'b', 'c']);
+  const names = (await board.items()).map((item) => item.label);
+  const opened = async (command) => {
+    chats.calls.length = 0;
+    await board.run(command);
+    assert.deepEqual(board.errors, []);
+    const [, , branch] = chats.calls.find(([name]) => name === 'showChat' || name === 'show');
+    chats.current = path.join(path.dirname(chats.current || (await board.rows())[0].task.folder), `project-${branch.slice('claude/'.length)}`);
+    return branch.slice('claude/'.length);
+  };
+  const order = [];
+  for (let i = 0; i < 4; i += 1) order.push(await opened('nextTask'));
+  assert.deepEqual([...order.slice(0, 3)].sort(), [...names].sort());
+  assert.equal(order[3], order[0]);
+  assert.equal(await opened('previousTask'), order[2]);
+  chats.current = undefined;
+  assert.equal(await opened('previousTask'), order[2], 'from nowhere, the last one');
 });

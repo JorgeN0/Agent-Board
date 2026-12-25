@@ -105,7 +105,11 @@ Expect weaker work than from the others, and answers that take a minute or more 
 
 Tasks are grouped: **Needs you**, **Working**, **Ready for review**, **Idle** and **Done**. A blue dot means that an agent finished while you were looking elsewhere. A number on the Agent Board icon says how many questions wait for you.
 
-Every AI has its own color and two letters, such as `Cl` for Claude and `Cx` for Codex. They are the same everywhere. Under the name of a task you see what its agent does right now, such as the command it runs, with the model and how hard it thinks.
+Every AI has its own color and two letters, such as `Cl` for Claude and `Cx` for Codex. They are the same everywhere. Under the name of a task you see what its agent does right now, such as the command it runs, with the model and how hard it thinks. An agent whose last answer ended with a question says `Asked:` and the question, until you send your next message.
+
+The magnifier above the list searches your tasks: it keeps those whose name, branch, agent or current line has every word you type. Escape shows all again.
+
+The **...** menu above the list has **Clean up finished tasks…**. It lists the tasks that can be removed now: merged, everything committed, nobody at work there. Tick the ones you want gone. It then names every folder, branch and ignored file, and asks once more.
 
 While you are in a chat, a strip at the top shows the other tasks that need you, are being worked on, or have just finished. Click one to go there.
 
@@ -254,7 +258,7 @@ These can only be set for your computer, not by a project, so a project cannot c
 | `agentBoard.groupTasks`: sort the tasks into groups | on |
 | `agentBoard.notifyWhenDone`: say so when an agent finishes | on |
 
-Keys: `Alt+Shift+N` new task, `Alt+Shift+Q` next question, `Alt+Shift+K` add the selected code to the chat.
+Keys: `Alt+Shift+N` new task, `Alt+Shift+Q` next question, `Alt+Shift+K` add the selected code to the chat. While the panel has the focus, `Alt+Shift+J` opens the next task and `Alt+Shift+U` the one before.
 
 If Agent Board says it could not find a program, put its full path here (`command -v claude` prints it).
 

@@ -2951,3 +2951,60 @@ test('the menus run the app and ask for its command', () => {
   labelled(chat, '.menuitem .itemlabel', 'Run app').parentNode.click();
   assert.deepEqual(chat.last(), { type: 'action', key: 'k', name: 'runApp' });
 });
+
+test('the search hides rows without every word, keeps through news, and Escape brings all back', () => {
+  const page = start();
+  const groups = (line) => ({ type: 'tasks', groups: [
+    { id: 'a', title: 'Working', tasks: [taskOf('1', { name: 'Fix login', live: { line, kind: 'tool' } })] },
+    { id: 'b', title: 'Done', tasks: [taskOf('2', { name: HOSTILE, branch: 'codex/cart', agentLabel: 'Codex' })] },
+  ] });
+  page.host(groups('Run tests'));
+  const shown = () => page.$$('.taskrow').map((row) => !row.hidden);
+  const heads = () => page.$$('.taskgroup').map((group) => !group.hidden);
+  const box = page.$('#tasks-filter');
+  assert.equal(box.hidden, true);
+  const before = page.sent.length;
+  page.$('#tasks-find').click();
+  assert.equal(box.hidden, false);
+  assert.equal(page.document.activeElement, box);
+  page.type('TESTS login', box);
+  assert.deepEqual([shown(), heads()], [[true, false], [true, false]]);
+  page.type('codex CART', box);
+  assert.deepEqual(shown(), [false, true]);
+  page.type('<img', box);
+  assert.deepEqual([shown(), page.$$('img').length], [[false, true], 0]);
+  page.type('nothing here', box);
+  assert.deepEqual([heads(), page.$('#tasks-none').hidden], [[false, false], false]);
+  page.type('tests', box);
+  page.host({ type: 'live', tasks: [{ id: '2', live: { line: 'Run tests', kind: 'tool' } }] });
+  assert.deepEqual([shown(), box.value, page.document.activeElement === box], [[true, true], 'tests', true]);
+  page.type('login', box);
+  page.host(groups('Read a'));
+  assert.deepEqual([shown(), box.value, page.document.activeElement === box], [[true, false], 'login', true]);
+  page.key('ArrowDown', {}, box);
+  assert.equal(page.document.activeElement, page.$('.taskmain'));
+  page.key('ArrowDown');
+  assert.equal(page.document.activeElement, page.$('.taskmain'), 'a hidden row is passed over');
+  page.key('Escape');
+  assert.deepEqual([box.hidden, box.value, shown()], [true, '', [true, true]]);
+  assert.equal(page.document.activeElement, page.$('#tasks-find'));
+  assert.equal(page.sent.length, before, 'the host hears nothing of it');
+
+  page.$('#tasks-find').click();
+  page.type('fix', box);
+  page.$('.taskmain').focus();
+  page.host({ type: 'tasks', groups: [{ id: 'a', title: 'Working', tasks: [taskOf('1', { name: 'Other' })] }] });
+  assert.equal(page.document.activeElement, box, 'the focus does not stay on a hidden row');
+  page.$('#tasks-find').click();
+  assert.equal(box.hidden, true);
+  page.$('#tasks-more').click();
+  labelled(page, '.taskshead .menuitem', 'Clean up finished tasks…').click();
+  assert.deepEqual(page.last(), { type: 'board', name: 'cleanUp' });
+});
+
+test('a list to tick can say on its button what comes next, and has no limit line without one', () => {
+  const page = open();
+  page.host({ type: 'dialog', id: 'c', kind: 'pick', title: 'Clean up', items: pickItems(2), many: true, button: 'Next' });
+  assert.equal(page.$('.limitline'), null);
+  assert.equal(labelled(page, '.dialog button', 'Next').disabled, true);
+});

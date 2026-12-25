@@ -168,8 +168,57 @@
     return view;
   }
 
-  // What can move: the rows and the headings of their groups.
-  const moving = () => [...list.querySelectorAll('h3'), ...list.querySelectorAll('.taskrow')];
+  // What can move: the rows and the headings of their groups, without what the search hides.
+  const moving = () => [...list.querySelectorAll('h3'), ...list.querySelectorAll('.taskrow')]
+    .filter((node) => !node.hidden && !node.parentNode.hidden);
+
+  // The search: it only hides rows of this page, and nothing of it is kept or sent.
+  const find = byId('tasks-find');
+  const box = byId('tasks-filter');
+  const none = byId('tasks-none');
+
+  /** Shows the tasks whose name, branch, agent or live line has every typed word. */
+  function filter() {
+    const words = box.hidden ? [] : box.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let matches = 0;
+    for (const { node, task } of rows.values()) {
+      const said = visible([task.name, task.branch, task.agentLabel, task.live?.line].filter(Boolean).join('\n')).toLowerCase();
+      node.hidden = !words.every((word) => said.includes(word));
+      if (!node.hidden) matches += 1;
+      else if (node.querySelector('[aria-expanded="true"]')) ui.closeMenu();
+    }
+    for (const { node, items } of groupNodes.values()) node.hidden = [...items.children].every((item) => item.hidden);
+    none.hidden = !words.length || !!matches || !rows.size;
+  }
+
+  /** The focus must not stay on a row the search has just hidden. */
+  function keepFocus(had) {
+    if ([...rows.values()].some((view) => view.node.hidden && view.node.contains(had))) box.focus();
+  }
+
+  function search(isOpen) {
+    box.hidden = !isOpen;
+    if (!isOpen) box.value = '';
+    find.setAttribute('aria-expanded', String(isOpen));
+    filter();
+    (isOpen ? box : find).focus();
+  }
+
+  function leaveSearch(event) {
+    if (event.key !== 'Escape' || box.hidden || event.defaultPrevented || event.isComposing) return false;
+    event.preventDefault();
+    search(false);
+    return true;
+  }
+
+  find.addEventListener('click', () => search(box.hidden));
+  box.addEventListener('input', filter);
+  box.addEventListener('keydown', (event) => {
+    if (leaveSearch(event) || event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    [...rows.values()].filter((view) => !view.node.hidden)
+      .sort((a, b) => ordered.indexOf(a.task.id) - ordered.indexOf(b.task.id))[0]?.main.focus();
+  });
 
   function changed() {
     for (const watch of watchers) watch(ordered.map((id) => rows.get(id).task));
@@ -201,23 +250,28 @@
       empty.hidden = !message;
       byId('welcome').hidden = !!message || !!views.length;
       arrange(list, message ? [] : views);
+      filter();
     }, !isDrawn || count > MOVING);
     isDrawn = true;
     ordered = message ? [] : [...shown];
     // Moving a node takes the focus from it.
     if (had !== document.activeElement && had && section.contains(had)) had.focus();
+    keepFocus(had);
     ui.opening = undefined;
     changed();
   }
 
   /** The news of what some agents do now. */
   function drawLive(news) {
+    const had = document.activeElement;
     ui.glide(moving, () => {
       for (const { id, live } of news) {
         const view = rows.get(id);
         if (view) drawRow(view, withLive(view.task, live, view.task.live));
       }
+      filter();
     }, rows.size > MOVING);
+    keepFocus(had);
     changed();
   }
 
@@ -233,7 +287,8 @@
   }
 
   list.addEventListener('keydown', (event) => {
-    const mains = list.querySelectorAll('.taskmain');
+    if (leaveSearch(event)) return;
+    const mains = [...list.querySelectorAll('.taskmain')].filter((main) => !main.parentNode.parentNode.hidden);
     if (arrows(event, mains, 'ArrowUp', 'ArrowDown')) return;
     const view = [...rows.values()].find((one) => one.main === event.target || one.more === event.target);
     const to = view && { ArrowRight: view.more, ArrowLeft: view.main }[event.key];
@@ -247,6 +302,7 @@
     { label: 'Checks…', run: () => board('checksCommand') },
     { label: 'Run app: the command…', run: () => board('appCommand') },
     { label: 'Setup of new tasks…', run: () => board('setupCommand') },
+    { label: 'Clean up finished tasks…', run: () => board('cleanUp') },
     { label: 'Plan usage', run: () => board('usage') },
     { label: 'Connect AI models', run: () => ui.openConnect() },
   ] }]));
@@ -264,7 +320,8 @@
   ui.focusTask = () => {
     const view = rows.get(cameFrom);
     cameFrom = undefined;
-    view?.main.focus({ preventScroll: true });
-    return !!view;
+    if (!view || view.node.hidden) return false;
+    view.main.focus({ preventScroll: true });
+    return true;
   };
 })();

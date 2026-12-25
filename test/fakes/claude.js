@@ -306,6 +306,9 @@ function reply(content) {
     assistant('msg_helper', { type: 'text', text: 'Whole from the helper.' }, 'toolu_parent');
     say([['text', 'From the main agent.']]);
     finish();
+  } else if (text.includes('wonder')) {
+    say([['text', 'Both work.\n\n', '**Which one, `a` or "b"?**']]);
+    finish();
   } else if (text.includes('run')) {
     runEcho();
   } else if (text.includes('edit')) {

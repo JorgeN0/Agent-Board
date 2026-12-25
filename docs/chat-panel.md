@@ -198,7 +198,7 @@ Host to page:
 | Message | Meaning |
 | --- | --- |
 | `{type:'dialog', id, kind:'confirm', title, detail?, buttons:[{id, label, danger?}], cancel?}` | A question over the page. The page adds Cancel (`cancel` is its label). `detail` may have several lines |
-| `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?}` | Choose one, or with `many` up to `most`. More than 8 items get a filter box |
+| `{type:'dialog', id, kind:'pick', title, detail?, items:[{id, label, detail?}], many?, most?, button?}` | Choose one, or with `many` up to `most`, and then press `button` (default `Show`). More than 8 items get a filter box |
 | `{type:'dialog', id, kind:'input', title, detail?, value?, placeholder?, error?, lines?}` | A line of text, or several with `lines` (Shift+Enter). The same `id` again, with `error`: the text was refused, and what was typed stays |
 | `{type:'dialogGone', id}` | The question is withdrawn |
 | `{type:'toast', id, level, text, button?}` | A short message. `info` goes away by itself, `warning` and `error` stay until closed |
@@ -215,7 +215,7 @@ Page to host:
 | --- | --- |
 | `{type:'dialog', id, value}` | The `id` of a button or item, a list of them with `many`, the text, or `null` for Cancel and Escape |
 | `{type:'toast', id}` | Its button was pressed |
-| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`, `runChecks`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion`, `checksCommand`, `setupCommand` |
+| `{type:'board', name, id}` | Run a command of the list on the task `id`: `openAgent`, `reviewChanges`, `handOver`, `stop`, `rename`, `pin`, `unpin`, `markUnread`, `markDone`, `restore`, `compare`, `finish`, `removeTask`, `openTerminal`, `openFolder`, `runChecks`. Without an `id`: `refresh`, `compare`, `usage`, `nextQuestion`, `checksCommand`, `setupCommand`, `cleanUp` |
 | `{type:'fileDiff', id, path}` | A file was unfolded |
 | `{type:'openDiffs', id}` | Show the same changes in VS Code's own diff editor |
 | `{type:'changesClosed', id}` | Back to the conversation |
@@ -224,7 +224,7 @@ Only the page in the side bar gets `tasks`, `live` and `work`. No Git is read fo
 
 Every task of `tasks` has `live: {line?, kind?, helpers?, queued?, model?, effort?}`, and each `live` is whole: a field that is missing is gone. It is that of the chat that waits for the user, also a review, else of the task's own chat.
 
-- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think` (also after a tool: nobody knows yet what comes), `write`, `helpers` (`Helpers go on`). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
+- `line`: what the chat does, in one line of at most 120 characters; missing when nothing goes on. `kind` says which: `ask` (`Asks: <title of the question>`), `tool` (the title of the newest tool that runs), `think` (also after a tool: nobody knows yet what comes), `write`, `helpers` (`Helpers go on`), `asked` (`Asked: <line>`: the last turn ended by itself and the last line of its answer ends with a question mark, until the next message; not while the chat's team goes on; it counts nowhere and moves no task). With a `line`, `detail` does not say `working`, `needs you` or `helpers at work`.
 - `helpers`, `queued`: how many helpers run and messages wait, left out when 0.
 - `model`: the label that `about.models` has for the chosen model, else for the one in use; or its id, which `modelName` makes readable for Claude. `effort`: the id of the level.
 

@@ -120,7 +120,7 @@
         send({ type: 'tasks', groups: wanted === 'none' ? [] : [
           { id: 'needs', title: 'Needs you', tasks: needs },
           { id: 'working', title: 'Working', tasks: working },
-          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit', live: { model: 'Sample large', effort: 'high' } })] },
+          { id: 'ready', title: 'Ready for review', tasks: [task_('3', 'dark-mode', 'claude', 'ready', { unread: true, detail: '2 files, 1 commit', live: { model: 'Sample large', effort: 'high', kind: 'asked', line: 'Asked: Should the theme follow the system setting?' } })] },
           { id: 'done', title: 'Done', tasks: [task_('4', 'typo', 'astra', 'done', { done: true, merged: true, detail: 'Merged' })] },
         ] });
         // The work of a day: bursts and pauses. ?work=none|quiet leaves it out or shows a silent hour.
@@ -148,6 +148,7 @@
           confirm: { kind: 'confirm', title: 'Remove the folder and branch of "typo"?', detail: 'These files are not in Git and will be lost:\n\n' + Array.from({ length: 30 }, (_, i) => `cache/file-${i}.tmp`).join('\n'), buttons: [{ id: 'remove', label: 'Remove Folder and Branch', danger: true }] },
           pick: { kind: 'pick', title: 'Which tasks should be side by side?', many: true, most: 4, items: Array.from({ length: 10 }, (_, i) => ({ id: String(i), label: `task-${i}`, detail: 'claude' })) },
           commands: { kind: 'input', title: 'Checks: the command', lines: true, value: 'npm test\ncargo test', detail: '"Run checks" runs it in the folder of a task. It runs on this computer, in the task\'s folder, with your rights, and it also runs what an AI wrote there.\n\nOne command per line, without a shell (Shift+Enter for a new line). Leave empty to have none.\n\nThe text in the box is a suggestion from the files of this project. It is used only if you press OK.' },
+          cleanup: { kind: 'pick', title: 'Clean up finished tasks', many: true, button: 'Next', detail: '3 tasks cannot be removed now: 2 not merged yet, 1 with changes not committed.', items: [{ id: '0', label: 'typo', detail: 'codex/typo' }, { id: '1', label: 'shopping-cart-total-is-wrong-again', detail: 'claude/shopping-cart-total-is-wrong-again' }] },
           input: { kind: 'input', title: 'New name for the task', value: 'fix-login', error: 'A task with this name is already there.' },
         };
         if (dialogs[query.get('dialog')]) send({ type: 'dialog', id: 'd', ...dialogs[query.get('dialog')] });
@@ -163,6 +164,14 @@
         }
         // ?open=model or ?open=slash shows that menu.
         setTimeout(() => {
+          // ?open=search shows the search of the list, with ?find= typed into it.
+          if (query.get('open') === 'search') {
+            document.getElementById('tasks-find').click();
+            const find = document.getElementById('tasks-filter');
+            find.value = query.get('find') || 'claude';
+            find.dispatchEvent(new Event('input'));
+          }
+          if (query.get('open') === 'list') document.getElementById('tasks-more').click();
           if (query.get('open') === 'task') document.querySelector('.taskline button.small').click();
           if (query.get('open') === 'compare') {
             document.getElementById('start-several').click();
