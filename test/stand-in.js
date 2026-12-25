@@ -304,6 +304,7 @@ function fakeChats() {
     showChat: (task, agent) => fake.calls.push(['showChat', agent, task.branch]),
     showStart: () => fake.calls.push(['showStart']),
     currentFolder: () => fake.current,
+    laterCount: (folder) => [...all.values()].filter((c) => c.task.folder === folder).reduce((sum, c) => sum + (c.state.later ?? 0), 0),
     openConnect: () => fake.calls.push(['openConnect']),
     setBadge: () => {},
     available: () => ['claude', 'astra'],

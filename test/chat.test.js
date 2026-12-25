@@ -3744,6 +3744,8 @@ test('a message set for later does not hold back others, and is sent once when i
   await page.tell({ type: 'send', text: 'in a while', later: { when: 'hour' } });
   const [item] = inQueue(page);
   assert.ok(Math.abs(item.at - Date.now() - HOUR) < 5000);
+  const { laterCount } = require('../lib/chat');
+  assert.deepEqual([laterCount(folder), laterCount(`${folder}-other`)], [1, 0]);
   await page.tell({ type: 'send', text: 'right away' });
   await turnEnds(page, 2);
   await isIdle('claude', folder);
@@ -3791,14 +3793,17 @@ test('a time that comes while the agent works joins the normal queue', async (t)
 
 test('a message set for later is kept over a reload, and goes without a page', async (t) => {
   const time = clock(t);
-  const { board, folder, told, reload } = open(t);
+  const { board, folder, told, reload, root } = open(t);
   const page = await oneTurn(board, folder);
+  const old = path.join(root, 'storage', 'chats', `later-${crypto.randomUUID()}-${Date.now() - 9 * 24 * HOUR}`);
+  fs.writeFileSync(old, '');
   await page.tell({ type: 'send', text: 'after reload', later: { when: 'hour' } });
   // Another chat is the one the panel shows after the reload.
   await newTask(board, 'Claude', 'Say hello', 'other');
   await isIdle('claude', path.join(folder, '..', 'project-other'));
   await reload();
   await sleep(100);
+  assert.equal(fs.existsSync(old), false);
   assert.equal(times(told, 'after reload'), 0);
   time.jump = HOUR;
   await until(() => times(told, 'after reload'), 'the message');
