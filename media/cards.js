@@ -188,7 +188,7 @@
         const label = entry.choices?.find((c) => c.id === entry.choice)?.label;
         const refused = { plan: 'Kept planning', question: 'Skipped' }[entry.kind] || 'Denied';
         outcome.textContent = {
-          deny: refused, none: 'Not answered', allow: 'Allowed', submit: 'Answered',
+          deny: refused, none: 'Not answered', allow: entry.auto ? 'Allowed automatically' : 'Allowed', submit: 'Answered',
           planAsk: 'Approved', planEdits: 'Approved, edits accepted',
         }[entry.choice] || label || 'Allowed';
         outcome.dataset.choice = entry.choice || '';

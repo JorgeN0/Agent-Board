@@ -9,6 +9,7 @@ const {
   AGENTS, agentFor, buildChatLaunch, buildLaunch, buildResume, programExists, programFor, taskPrompt, reviewPrompt, tabName,
   tabNamesOf, prefixOf, checkOptions, checkImages,
   modelName,
+  ALLOW_ALL, forProgram,
 } = require('../lib/agents');
 
 test('exact arguments for each agent and action', () => {
@@ -234,4 +235,10 @@ test('all the names a tab of Codex can have include the one from when it was cal
 test('the id of a Claude model is shown as people say it, and any other as it is', () => {
   const names = { 'claude-opus-5-6': 'Opus 5.6', 'claude-opus-5-6[1m]': 'Opus 5.6', 'claude-haiku-5-5-20261001': 'Haiku 5.5', 'claude-sonnet-6': 'Sonnet 6', 'claude-sonnet-4-20250514': 'Sonnet 4', 'gpt-5.5-codex': 'gpt-5.5-codex', opus: 'opus', 'claude-x': 'claude-x' };
   for (const [id, name] of Object.entries(names)) assert.equal(modelName(id), name, id);
+});
+
+test('no program ever hears of "Allow all": for them it is the mode that asks', () => {
+  assert.deepEqual(forProgram({ mode: ALLOW_ALL, model: 'x' }), { mode: 'ask', model: 'x' });
+  assert.deepEqual(forProgram({ mode: 'plan' }), { mode: 'plan' });
+  for (const agent of Object.keys(AGENTS)) assert.throws(() => checkOptions(agent, { mode: ALLOW_ALL }), /cannot use the mode/);
 });

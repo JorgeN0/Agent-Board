@@ -3472,3 +3472,97 @@ test('what the host tells of the work is what the page shows', async (t) => {
   assert.equal(others.length, 0);
   assert.equal(chip.getAttribute('aria-label'), `Claude: ${steps(page, 'claude')} steps in the last hour`);
 });
+
+// ---------------------------------------------------------------- Allow all
+
+const modeOf = (page) => page.events('options').at(-1)?.mode;
+
+for (const [agent, label] of [['claude', 'Claude'], ['astra', 'Codex']]) {
+  test(`"Allow all" says yes for the user, after a confirmation and only there: ${label}`, async (t) => {
+    const made = open(t);
+    const { board, folder } = made;
+    const page = await newTask(board, label, 'hello');
+    await isIdle(agent, folder);
+    const chat = chatOf(agent, folder);
+
+    board.answers = [undefined]; // No.
+    await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+    assert.equal(chat.options().mode, 'ask');
+    assert.equal(modeOf(page), 'ask', 'the page is told that it stays as it was');
+
+    board.answers = ['Allow All'];
+    await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+    assert.equal(chat.options().mode, 'all');
+    const before = board.asked.length;
+    await page.tell({ type: 'setOptions', options: { mode: 'all', effort: 'low' } });
+    assert.equal(board.asked.length, before, 'once is enough');
+
+    let needed = false;
+    const watch = setInterval(() => { needed ||= chat.status() === 'needs you'; }, 1);
+    t.after(() => clearInterval(watch));
+    await page.tell({ type: 'send', text: 'run it' });
+    const ask = await asked(page);
+    assert.equal(ask.auto, true);
+    await until(() => page.events('asked').some((one) => one.id === ask.id && one.choice === 'allow'), 'the answer');
+    await isIdle(agent, folder);
+    assert.equal(needed, false, 'nobody was needed');
+    assert.equal(chat.options().mode, 'all', 'it stays on for the next message');
+
+    const count = page.events('ask').length;
+    await page.tell({ type: 'send', text: 'question' });
+    const question = await until(() => page.events('ask')[count], 'a question');
+    assert.equal(question.kind, 'question');
+    assert.equal(question.auto, undefined);
+    await until(() => chat.status() === 'needs you', 'the user');
+    await page.tell({ type: 'answer', id: question.id, choice: 'deny' });
+    await isIdle(agent, folder);
+
+    const again = await made.reload();
+    again.focusChat();
+    await again.sideBar.tell({ type: 'ready' });
+    await until(() => chatOf(agent, folder), 'the chat');
+    assert.equal(chatOf(agent, folder).options().mode, 'ask', 'off after a reload');
+  });
+}
+
+test('"Allow all" ends with another mode, and is not for a review, a copy or the next task', async (t) => {
+  const { board, folder } = open(t);
+  const page = await newTask(board, 'Claude', 'hello');
+  await isIdle('claude', folder);
+  const chat = chatOf('claude', folder);
+  board.answers = ['Allow All'];
+  await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+  await page.tell({ type: 'setOptions', options: { mode: 'ask' } });
+  await page.tell({ type: 'send', text: 'run it' });
+  const ask = await asked(page);
+  assert.equal(ask.auto, undefined);
+  await until(() => chat.status() === 'needs you', 'the user');
+  // Turned on while a question is open: that one is still the user's.
+  board.answers = ['Allow All'];
+  await page.tell({ type: 'setOptions', options: { mode: 'all' } });
+  assert.equal(chat.status(), 'needs you');
+  await page.tell({ type: 'answer', id: ask.id, choice: 'deny' });
+  await isIdle('claude', folder);
+  await chat.fork();
+  assert.equal(chat.options().mode, 'ask', 'a copy asks again');
+  const { cleanOptions } = require('../lib/chat-actions');
+  assert.equal(cleanOptions({ mode: 'all' }).mode, undefined);
+  assert.equal(cleanOptions({ mode: 'all' }, true, [], true).mode, undefined);
+});
+
+test('a new task with "Allow all" is only made after a yes', async (t) => {
+  const { board } = open(t);
+  board.focusChat();
+  const page = board.sideBar;
+  await page.tell({ type: 'ready' });
+  const start = { type: 'newTask', text: 'run it', agents: ['claude'], options: { mode: 'all' }, images: [], key: '' };
+  board.answers = [undefined];
+  await page.tell(start);
+  assert.equal((await board.shownItems()).length, 0);
+  assert.equal(ofType(page, 'notSent').at(-1).text, 'run it', 'the words come back');
+  board.answers = ['Allow All'];
+  await page.tell(start);
+  const ask = await asked(page);
+  assert.equal(ask.auto, true);
+  await until(() => page.events('asked').some((one) => one.choice === 'allow'), 'the answer');
+});

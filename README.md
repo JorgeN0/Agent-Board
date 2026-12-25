@@ -160,6 +160,9 @@ While the panel is hidden, VS Code shows a short message when an agent finishes 
 | **Plan** | Reads and makes a plan, changes nothing | The same |
 | **Accept edits** | Edits files in the task without asking; most commands still ask | Not offered: it already edits inside the task's folder |
 | **Auto** | Claude decides what is safe to do without asking | Codex's own reviewer decides |
+| **Allow all** | Does everything without asking you | The same |
+
+**Allow all** is for work you trust an AI with completely. It can then run any command, change or delete files outside the task too, and use the internet. You confirm it first. It counts for that one chat, ends when you pick another mode or close VS Code, and never becomes the default. The AI's questions and plans still come to you, and everything that was allowed is listed in the chat. The message box has a red border as long as it is on.
 
 Gemini and the others have the modes that their own programs offer. If one changes by itself to a mode that asks you less, Agent Board changes it back, and ends the chat if that does not work.
 

@@ -408,12 +408,12 @@ test('only the modes that all chosen agents offer, and Ask and Plan before they 
     page.key('Escape');
     return labels;
   };
-  assert.deepEqual(modes(), ['Ask', 'Plan']);
+  assert.deepEqual(modes(), ['Ask', 'Plan', 'Allow all']);
   page.event({ type: 'about', agent: 'claude', ...about });
   page.event({ type: 'about', agent: 'astra', modes: [{ id: 'ask' }, { id: 'auto' }], models: [], commands: [] });
-  assert.deepEqual(modes(), ['Ask', 'Plan', 'Accept edits', 'Auto']);
+  assert.deepEqual(modes(), ['Ask', 'Plan', 'Accept edits', 'Auto', 'Allow all']);
   page.$('#start-several').click();
-  assert.deepEqual(modes(), ['Ask', 'Auto']);
+  assert.deepEqual(modes(), ['Ask', 'Auto', 'Allow all']);
 });
 
 test('the mode and model menus work by keyboard, and Shift+Tab changes the mode', () => {
@@ -422,6 +422,7 @@ test('the mode and model menus work by keyboard, and Shift+Tab changes the mode'
   const mode = page.$('#mode');
   mode.click();
   assert.equal(page.document.activeElement.textContent.startsWith('Ask'), true);
+  page.key('ArrowUp'); // Allow all, which comes last.
   page.key('ArrowUp');
   page.key('Enter');
   assert.deepEqual(page.last(), { type: 'setOptions', key: 'k', options: { model: null, effort: null, mode: 'auto' } });
@@ -2875,4 +2876,23 @@ test('the plans are on one line with the fullest window of each, and a click ope
   again.$('#start-limits .usageline').click();
   assert.equal(again.$('#start-limits .usagefull').hidden, true);
   assert.equal(again.window.stored().usage, false);
+});
+
+test('"Allow all" is in the mode menu, is never reached with a key, and its outcomes say so', () => {
+  const page = open();
+  for (let i = 0; i < 6; i += 1) {
+    page.$('#input').focus();
+    page.key('Tab', { shiftKey: true });
+    const sent = page.sent.filter((m) => m.type === 'setOptions').at(-1);
+    assert.notEqual(sent?.options.mode, 'all');
+  }
+  page.$('#mode').click();
+  const items = page.$$('.menuitem').map((n) => n.textContent);
+  assert.match(items.at(-1), /^Allow all/);
+  page.$$('.menuitem').at(-1).click();
+  assert.equal(page.last().options.mode, 'all');
+  page.event({ type: 'ask', id: 'q', auto: true, kind: 'command', title: 'Run a command', choices: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }] });
+  assert.equal(page.$$('button').filter((b) => b.textContent === 'Deny').length, 0, 'nobody is asked');
+  page.event({ type: 'asked', id: 'q', choice: 'allow' });
+  assert.equal(page.$$('span').filter((n) => n.textContent === 'Allowed automatically').length, 1);
 });

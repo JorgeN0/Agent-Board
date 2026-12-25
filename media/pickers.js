@@ -7,12 +7,13 @@
   const ui = window.AgentBoardUI;
   const { h, button, iconButton, menu, visible } = ui;
 
-  const MODE_LABEL = { ask: 'Ask', plan: 'Plan', edits: 'Accept edits', auto: 'Auto' };
+  const MODE_LABEL = { ask: 'Ask', plan: 'Plan', edits: 'Accept edits', auto: 'Auto', all: 'Allow all' };
   const MODE_DETAIL = {
     ask: 'Asks you before it changes files or runs commands.',
     plan: 'Looks around and proposes a plan, without changing anything.',
     edits: 'Changes files without asking, and still asks before other things.',
     auto: 'Decides by itself what is safe to do, without asking you each time.',
+    all: 'Does everything without asking you. You confirm this first.',
   };
   const EFFORT = {
     none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Very high', max: 'Maximum', ultra: 'Ultra',
@@ -33,7 +34,8 @@
   /** The modes an agent offers. Before it has said so, those that every agent has. */
   function modesOf(about) {
     const modes = about?.modes?.length ? about.modes : [{ id: 'ask' }, { id: 'plan' }];
-    return modes.map(({ id, label, detail }) => ({
+    // The last one is not the agent's: Agent Board says yes for the user.
+    return [...modes.filter(({ id }) => id !== 'all'), { id: 'all' }].map(({ id, label, detail }) => ({
       id, label: label || MODE_LABEL[id] || id, detail: detail || MODE_DETAIL[id] || '',
     }));
   }
@@ -333,7 +335,7 @@
       offers: (id) => list().some((m) => m.id === id),
       setMode: (id) => { if (list().some((m) => m.id === id)) change({ mode: id }); },
       nextMode() {
-        const modes = list();
+        const modes = list().filter((m) => m.id !== 'all'); // Never by a key that was pressed once too often.
         if (get().noMode || !modes.length) return false;
         const at = modes.findIndex((m) => m.id === (get().options.mode || 'ask'));
         change({ mode: modes[(at + 1) % modes.length].id });

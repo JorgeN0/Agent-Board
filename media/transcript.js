@@ -87,7 +87,7 @@
         state.thinking = entry;
       }
       if (type === 'plan' && !entry.closed) state.plan = entry;
-      if (type === 'ask') state.asks[entry.choice === undefined ? 'add' : 'delete'](entry);
+      if (type === 'ask') state.asks[entry.choice === undefined && !entry.auto ? 'add' : 'delete'](entry); // `auto`: nobody is asked.
     } else if (type === 'check') {
       // A command of the user. Looked up in the list, because a change of agent forgets the keys.
       const known = state.entries.findLast((entry) => entry.type === 'check' && entry.id === event.id);

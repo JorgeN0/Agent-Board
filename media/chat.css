@@ -261,7 +261,7 @@ input[type="radio"], input[type="checkbox"] { flex: none; font: inherit; width: 
 /* A long name is cut off rather than pushing the send button to a line of its own. */
 .composer .tools { flex-wrap: nowrap; }
 .composer:focus-within { border-color: var(--vscode-focusBorder); }
-.composer[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); border-width: 2px; }
+.composer:is([data-mode="auto"], [data-mode="all"]) { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); border-width: 2px; }
 .composer textarea { width: 100%; min-width: 0; resize: none; border: 0; outline: 0; padding: 4px 8px; font: inherit; line-height: 20px; color: var(--vscode-input-foreground); background: transparent; }
 .composer textarea:focus-visible { outline: 0; }
 /* The grey text lies where typed text would, over the box, and lets every click through. */
@@ -393,8 +393,8 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
   .effort, .effort.moving { --glide: 0s; }
   .swap, .slider .stop, .slider .knob, .slider .spark, .slider .filled::before { animation: none; }
 }
-.pick[data-mode="auto"], .menuitem[data-mode="auto"] .itemlabel { font-weight: 700; color: var(--warn-text); }
-.pick[data-mode="auto"] { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
+.pick:is([data-mode="auto"], [data-mode="all"]), .menuitem:is([data-mode="auto"], [data-mode="all"]) .itemlabel { font-weight: 700; color: var(--warn-text); }
+.pick:is([data-mode="auto"], [data-mode="all"]) { border-color: var(--vscode-editorWarning-foreground, var(--vscode-charts-orange)); }
 .send { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-left: auto; padding: 0; }
 
 .thumbs { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px; }
@@ -803,3 +803,6 @@ body.vscode-high-contrast .workplot, body.vscode-high-contrast-light .workplot {
   .worklight { display: none; }
   .workdot, .workdot.busy::after, .workline, .worktiles .mark, .worktoggle .icon { animation: none; transition: none; }
 }
+/* Nothing is asked any more: this must be seen at a glance. */
+.composer[data-mode="all"] { border-color: var(--vscode-errorForeground); }
+.pick[data-mode="all"] { color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }

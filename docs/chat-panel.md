@@ -344,7 +344,7 @@ Page to host, only accepted from the page in the side bar:
 - **Agent Board never sees a login.** Signing in is done by the program itself, in the browser. Its output is not read, kept or shown. Only ways to sign in with an account are offered: never one that takes a key.
 - **No API charges.** An agent other than Claude and Codex is started without every variable that looks like a key (`KEY_VARIABLE` in `lib/agents.js`). What it bills cannot be seen, so the user is told so and has to say yes before it is switched on.
 - **Local means local.** A model that Ollama itself runs somewhere else is not offered, and nothing is sent unless Codex says that it uses Ollama.
-- **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes that skip every question are never offered.
+- **It starts in the mode that asks.** If a program starts in another mode, it is put in its asking mode before anything is sent. If it has modes but none that is known to ask, nothing is sent. Modes of a program that skip every question are never offered. "Allow all" (`all`) is not one of them: the program hears `ask`, and the host answers `allow`. Such an `ask` event has `auto: true`: it never counts as open, so the page shows only its outcome.
 - **Unknown requests are refused**, and an answer that would last longer than one conversation is not offered.
 
 Local models, found by trying them with Codex and Ollama for real:
